@@ -9,7 +9,7 @@
         try {
           var mode = localStorage.getItem('mode') || 'dark';
           var preset = localStorage.getItem('preset') || 'midnight';
-          var accent = localStorage.getItem('accent_hex') || '#3B82F6';
+          var accent = localStorage.getItem('accent_hex') || '';
           var resolved = mode;
           if (mode === 'system') {
             resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';

@@ -1,0 +1,71 @@
+package space
+
+import (
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func TestPersonalSpaceAdminCannotAccessOthers(t *testing.T) {
+	owner := uuid.New()
+	admin := Actor{ID: uuid.New(), GlobalRole: RoleAdmin}
+	sp := Space{ID: uuid.New(), SpaceType: TypePersonal, Visibility: VisPrivate, OwnerID: owner}
+
+	if CanAccess(admin, sp, nil) {
+		t.Fatal("admin must not access another user's personal space")
+	}
+	if CanManage(admin, sp, nil) {
+		t.Fatal("admin must not manage another user's personal space")
+	}
+	if CanManageMembers(admin, sp, nil) {
+		t.Fatal("personal space must reject member management")
+	}
+}
+
+func TestPersonalSpaceOwnerCanAccess(t *testing.T) {
+	ownerID := uuid.New()
+	owner := Actor{ID: ownerID, GlobalRole: "member"}
+	sp := Space{ID: uuid.New(), SpaceType: TypePersonal, Visibility: VisPrivate, OwnerID: ownerID}
+	if !CanAccess(owner, sp, nil) {
+		t.Fatal("owner should access personal space")
+	}
+}
+
+func TestTeamVisibilityMatrix(t *testing.T) {
+	ownerID := uuid.New()
+	memberID := uuid.New()
+	stranger := Actor{ID: uuid.New(), GlobalRole: "member"}
+	member := Actor{ID: memberID, GlobalRole: "member"}
+	admin := Actor{ID: uuid.New(), GlobalRole: RoleAdmin}
+
+	privateTeam := Space{ID: uuid.New(), SpaceType: TypeTeam, Visibility: VisPrivate, OwnerID: ownerID}
+	if CanAccess(stranger, privateTeam, nil) {
+		t.Fatal("stranger must not access private team space")
+	}
+	if !CanAccess(member, privateTeam, &Membership{Role: RoleEditor}) {
+		t.Fatal("member should access private team space")
+	}
+
+	internalTeam := Space{ID: uuid.New(), SpaceType: TypeTeam, Visibility: VisInternal, OwnerID: ownerID}
+	if !CanAccess(stranger, internalTeam, nil) {
+		t.Fatal("authenticated user should access internal team space")
+	}
+
+	if !CanAccess(admin, privateTeam, nil) {
+		t.Fatal("admin should access private team space")
+	}
+}
+
+func TestLinkAndPublicTeamReadableWhenAuthenticated(t *testing.T) {
+	ownerID := uuid.New()
+	stranger := Actor{ID: uuid.New(), GlobalRole: "viewer"}
+	linkTeam := Space{ID: uuid.New(), SpaceType: TypeTeam, Visibility: VisLink, OwnerID: ownerID}
+	publicTeam := Space{ID: uuid.New(), SpaceType: TypeTeam, Visibility: VisPublic, OwnerID: ownerID}
+
+	if CanAccess(stranger, linkTeam, nil) {
+		t.Fatal("link visibility should not grant workspace access without membership")
+	}
+	if !CanAccess(stranger, publicTeam, nil) {
+		t.Fatal("public team space should be readable by authenticated users")
+	}
+}

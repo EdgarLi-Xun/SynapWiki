@@ -1,0 +1,123 @@
+package space
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/httpx"
+	"github.com/synapwiki/synapwiki/server/internal/middleware"
+)
+
+// Handler 暴露空间 HTTP 接口。
+type Handler struct {
+	svc *Service
+}
+
+// NewHandler 创建空间处理器。
+func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: svc}
+}
+
+// List 返回分组空间列表。
+func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	grouped, err := h.svc.List(r.Context(), actorFrom(r))
+	if err != nil {
+		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "无法读取空间列表")
+		return
+	}
+	httpx.Data(w, http.StatusOK, grouped)
+}
+
+// Create 创建团队空间。
+func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+	var input CreateInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	space, err := h.svc.Create(r.Context(), actorFrom(r), input)
+	if err != nil {
+		writeSpaceError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusCreated, space)
+}
+
+// Update 更新空间设置。
+func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
+	spaceID, err := ParseID(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "空间标识无效")
+		return
+	}
+	var input UpdateInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	space, err := h.svc.Update(r.Context(), actorFrom(r), spaceID, input)
+	if err != nil {
+		writeSpaceError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, space)
+}
+
+// AddMember 添加团队空间成员。
+func (h *Handler) AddMember(w http.ResponseWriter, r *http.Request) {
+	spaceID, err := ParseID(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "空间标识无效")
+		return
+	}
+	var input MemberInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	if err := h.svc.AddMember(r.Context(), actorFrom(r), spaceID, input); err != nil {
+		writeSpaceError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// RemoveMember 移除团队空间成员。
+func (h *Handler) RemoveMember(w http.ResponseWriter, r *http.Request) {
+	spaceID, err := ParseID(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "空间标识无效")
+		return
+	}
+	userID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "用户标识无效")
+		return
+	}
+	if err := h.svc.RemoveMember(r.Context(), actorFrom(r), spaceID, userID); err != nil {
+		writeSpaceError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func actorFrom(r *http.Request) Actor {
+	user, _ := middleware.UserFrom(r.Context())
+	return Actor{ID: user.ID, GlobalRole: user.Role}
+}
+
+func writeSpaceError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		httpx.Error(w, r, http.StatusNotFound, "SPACE_NOT_FOUND", "空间不存在或无权访问")
+	case errors.Is(err, ErrForbidden):
+		httpx.Error(w, r, http.StatusForbidden, "FORBIDDEN", "无权执行该操作")
+	case errors.Is(err, ErrInvalid):
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_SPACE", "空间信息不完整")
+	default:
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
+	}
+}

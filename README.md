@@ -25,7 +25,7 @@ SynapWiki 是面向开发者与技术团队的开源知识库。它把 Markdown 
 docker compose -f deploy/docker-compose.dev.yml up -d
 ```
 
-默认把 PostgreSQL 映射到本机 `5432`。请通过环境变量提供数据库口令，不要把真实密码写进仓库。
+默认把 PostgreSQL 映射到本机 `5432`。请通过环境变量提供数据库口令，不要把真实密码写进仓库。也可复制 `deploy/.env.example` 为本地 `.env`，把 `DATABASE_URL` 指向实际数据库。
 
 ### 自托管
 
@@ -46,7 +46,7 @@ npm install
 npm run build
 ```
 
-3. 启动后端：
+3. 启动后端（需提供 `DATABASE_URL`、`JWT_SECRET`、`ENCRYPTION_KEY`）：
 
 ```powershell
 cd server

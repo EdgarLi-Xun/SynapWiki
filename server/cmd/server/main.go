@@ -1,101 +1,69 @@
 package main
 
 import (
-	"encoding/json"
-	"io/fs"
-	"log"
+	"context"
+	"log/slog"
 	"net/http"
 	"os"
-	"path"
-	"strings"
+	"os/signal"
+	"syscall"
+	"time"
 
-	"github.com/synapwiki/synapwiki/server/internal/webui"
+	"github.com/synapwiki/synapwiki/server/internal/app"
+	"github.com/synapwiki/synapwiki/server/internal/auth"
+	"github.com/synapwiki/synapwiki/server/internal/config"
+	"github.com/synapwiki/synapwiki/server/internal/platform/db"
+	"github.com/synapwiki/synapwiki/server/internal/platform/db/dbgen"
+	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
 func main() {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", handleHealthz)
-	mux.HandleFunc("/api/v1/setup/status", handleSetupStatus)
-	mux.HandleFunc("/mcp", handleMCPPlaceholder)
-	mux.Handle("/", spaHandler())
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
-	addr := os.Getenv("HTTP_ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
-
-	log.Printf("synapwiki server listening on %s", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func handleHealthz(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"data": map[string]any{"status": "ok"},
-	})
-}
-
-func handleSetupStatus(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"data": map[string]any{"initialized": false},
-	})
-}
-
-func handleMCPPlaceholder(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusNotImplemented, map[string]any{
-		"error": map[string]any{
-			"code":    "MCP_NOT_IMPLEMENTED",
-			"message": "MCP server is not implemented yet",
-		},
-	})
-}
-
-func spaHandler() http.Handler {
-	dist, err := fs.Sub(webui.DistFS, "dist")
+	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("embed dist: %v", err)
+		slog.Error("load config", "err", err)
+		os.Exit(1)
 	}
-	fileServer := http.FileServer(http.FS(dist))
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || r.URL.Path == "/healthz" {
-			http.NotFound(w, r)
-			return
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if cfg.MigrateOnStart {
+		if err := db.Migrate(cfg.DatabaseURL); err != nil {
+			slog.Error("migrate", "err", err)
+			os.Exit(1)
 		}
+	}
 
-		reqPath := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		if reqPath == "" || reqPath == "." {
-			serveIndex(w, r, dist)
-			return
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		slog.Error("open db", "err", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	queries := dbgen.New(pool)
+	authSvc := auth.NewService(pool, queries, cfg)
+	authHandler := auth.NewHandler(authSvc, cfg.CookieSecure, cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
+	spaceHandler := space.NewHandler(space.NewService(queries))
+
+	server := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           app.NewRouter(cfg, authHandler, spaceHandler),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		slog.Info("synapwiki server listening", "addr", cfg.HTTPAddr)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("listen", "err", err)
+			os.Exit(1)
 		}
+	}()
 
-		f, err := dist.Open(reqPath)
-		if err != nil {
-			serveIndex(w, r, dist)
-			return
-		}
-		_ = f.Close()
-		fileServer.ServeHTTP(w, r)
-	})
-}
-
-func serveIndex(w http.ResponseWriter, r *http.Request, dist fs.FS) {
-	r2 := r.Clone(r.Context())
-	r2.URL.Path = "/"
-	http.ServeFileFS(w, r2, dist, "index.html")
-}
-
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = server.Shutdown(shutdownCtx)
 }
