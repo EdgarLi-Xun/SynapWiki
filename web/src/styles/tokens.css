@@ -1,0 +1,56 @@
+:root,
+html[data-mode='dark'] {
+  --bg-canvas: #0f141e;
+  --bg-surface: #161d2b;
+  --bg-elevated: #1c2536;
+  --border-subtle: #2a3548;
+  --accent-primary: #3b82f6;
+  --accent-success: #10b981;
+  --accent-warning: #f59e0b;
+  --text-primary: #e2e8f0;
+  --text-muted: #94a3b8;
+}
+
+html[data-mode='light'] {
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --border-subtle: #e2e8f0;
+  --accent-primary: #2563eb;
+  --accent-success: #059669;
+  --accent-warning: #d97706;
+  --text-primary: #0f172a;
+  --text-muted: #64748b;
+}
+
+html[data-preset='midnight'] {
+  --accent-primary: #3b82f6;
+}
+
+html[data-preset='emerald'] {
+  --accent-primary: #10b981;
+}
+
+html[data-preset='slate'] {
+  --accent-primary: #64748b;
+}
+
+html[data-preset='paper'] {
+  --bg-canvas: #f7f3ea;
+  --bg-surface: #fffdf8;
+  --bg-elevated: #efe8d8;
+  --border-subtle: #e4dcc8;
+  --text-primary: #1f2933;
+  --text-muted: #6b7280;
+  --accent-primary: #b45309;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+  margin: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+}
