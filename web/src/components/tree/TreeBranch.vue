@@ -200,12 +200,13 @@ function openMore(event: MouseEvent) {
   padding: 5px 6px;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 13px;
-  color: var(--text-primary);
+  font-size: 12px;
+  color: var(--text-secondary);
   border: 1px solid transparent;
 }
-.node:hover { background: var(--bg-elevated); }
-.node.active { background: color-mix(in srgb, var(--accent-primary) 16%, transparent); border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent); }
+.node:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.node.active { background: var(--accent-soft); color: var(--accent-primary); font-weight: 600; }
+.node.active .node-icon { color: var(--accent-primary); }
 .node.drop-inside { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 14%, transparent); }
 .node.drop-before::before,
 .node.drop-after::after {

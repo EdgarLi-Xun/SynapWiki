@@ -531,20 +531,22 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .editor { display: grid; gap: 12px; }
-.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.mode-group { display: inline-flex; border: 1px solid var(--border-subtle); border-radius: 8px; overflow: hidden; }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 0; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
+.mode-group { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface); }
 .mode-group button {
   border: 0;
-  border-right: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-muted);
-  padding: 6px 10px;
+  padding: 4px 10px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 11.5px;
+  font-weight: 500;
 }
-.mode-group button:last-child { border-right: 0; }
-.mode-group button.active { background: color-mix(in srgb, var(--accent-primary) 18%, transparent); color: var(--text-primary); }
-.ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
+.mode-group button:hover { color: var(--text-primary); }
+.mode-group button.active { background: var(--accent-soft); color: var(--accent-primary); font-weight: 600; }
+.ghost { border: 1px solid transparent; background: transparent; color: var(--text-muted); border-radius: 6px; padding: 4px 8px; cursor: pointer; font-size: 11.5px; }
+.ghost:hover { background: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary); }
 .frontmatter {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { BookOpen, Bot, Download, FileCode2, FileQuestion, FolderTree, HelpCircle, History, Inbox, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
+import { BookOpen, Bot, Download, FileCode2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, ListTree, Map, Menu, Moon, Plus, RefreshCw, Search, Settings, Share2, ShieldAlert, Sparkles, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
@@ -293,6 +293,13 @@ async function loadTree() {
 
 const latestBackup = ref<{ status: string; created_at: string } | null>(null)
 const spaceDocCount = computed(() => nodes.value.filter((n) => !n.is_folder).length)
+const userInitial = computed(() => (auth.user?.display_name || auth.user?.username || 'U').slice(0, 1).toUpperCase())
+const presetColors: Record<ThemePreset, string> = {
+  midnight: '#3b82f6',
+  emerald: '#10b981',
+  slate: '#64748b',
+  paper: '#d97706',
+}
 
 async function loadLatestBackup() {
   if (!auth.isAdmin) return
@@ -660,73 +667,86 @@ async function createInvite() {
 <template>
   <div class="shell" @paste="onPaste">
     <header class="topbar">
-      <button type="button" class="icon mobile-menu" title="切换目录" @click="mobileSidebarOpen = !mobileSidebarOpen">
+      <button type="button" class="icon-ghost mobile-menu" title="切换目录" @click="mobileSidebarOpen = !mobileSidebarOpen">
         <X v-if="mobileSidebarOpen" :size="16" />
         <Menu v-else :size="16" />
       </button>
-      <strong class="logo">SynapWiki</strong>
+      <div class="brand">
+        <span class="brand-mark"><Sparkles :size="14" /></span>
+        <strong class="logo">SynapWiki</strong>
+      </div>
       <button type="button" class="search" @click="paletteOpen = true">
-        <Search :size="16" />
-        <span class="search-placeholder">全局搜索与混合检索 (Ctrl + K)</span>
+        <Search :size="15" />
+        <span class="search-placeholder">全局搜索与混合检索</span>
+        <kbd class="kbd">⌘K</kbd>
       </button>
       <div class="top-actions">
-        <button type="button" class="icon" title="闪念收集箱" @click="inboxOpen = true">
-          <Inbox :size="16" />
+        <button type="button" class="icon-ghost" title="闪念收集箱" @click="inboxOpen = true">
+          <Inbox :size="15" />
         </button>
-        <RouterLink to="/app/snippets" class="icon" title="命令与代码片段库">
-          <Terminal :size="16" />
+        <RouterLink to="/app/snippets" class="icon-ghost" title="命令与代码片段库">
+          <Terminal :size="15" />
         </RouterLink>
-        <RouterLink to="/app/database" class="icon" title="Frontmatter 数据库与看板视图">
-          <Table2 :size="16" />
+        <RouterLink to="/app/database" class="icon-ghost" title="Frontmatter 数据库与看板视图">
+          <Table2 :size="15" />
         </RouterLink>
-        <RouterLink to="/app/requests" class="icon" title="求补档与知识洞察">
-          <FileQuestion :size="16" />
+        <RouterLink to="/app/requests" class="icon-ghost" title="求补档与知识洞察">
+          <FileQuestion :size="15" />
         </RouterLink>
-        <RouterLink to="/app/settings" class="badge badge-link" :class="modelBadge.cls">{{ modelBadge.label }}</RouterLink>
-        <RouterLink to="/app/settings" class="icon" title="系统设置与模型管理">
-          <Settings :size="16" />
+        <RouterLink to="/app/settings" class="model-pill" :class="modelBadge.cls">
+          <span class="status-dot" />
+          {{ modelBadge.label }}
         </RouterLink>
-        <button type="button" class="icon" title="切换亮/暗模式" @click="toggleMode">
-          <Sun v-if="theme.resolvedMode === 'dark'" :size="16" />
-          <Moon v-else :size="16" />
-        </button>
-        <div class="preset-group">
+        <div class="preset-dots" title="切换预设主题色">
           <button
             v-for="preset in presets"
             :key="preset"
             type="button"
+            class="preset-dot"
             :class="{ active: theme.preset === preset }"
+            :style="{ background: presetColors[preset] }"
+            :title="preset"
             @click="changePreset(preset)"
-          >
-            {{ preset }}
-          </button>
+          />
         </div>
-        <span class="user-name">{{ auth.user?.display_name }}</span>
-        <button type="button" class="ghost" @click="logout">退出</button>
+        <button type="button" class="icon-ghost" title="切换亮/暗模式" @click="toggleMode">
+          <Sun v-if="theme.resolvedMode === 'dark'" :size="15" />
+          <Moon v-else :size="15" />
+        </button>
+        <RouterLink to="/app/settings" class="icon-ghost" title="系统设置">
+          <Settings :size="15" />
+        </RouterLink>
+        <span class="user-chip" :title="auth.user?.display_name || ''">
+          <span class="app-avatar">{{ userInitial }}</span>
+          <span class="user-name">{{ auth.user?.display_name }}</span>
+        </span>
+        <button type="button" class="ghost-btn" @click="logout">退出</button>
       </div>
     </header>
 
     <div class="crumb">
-      <span>{{ currentName }}</span>
-      <span>›</span>
-      <span>{{ view === 'roadmap' ? '学习路线图' : current?.title || '工作台' }}</span>
+      <div class="crumb-path">
+        <span class="muted">{{ currentName }}</span>
+        <span class="muted">›</span>
+        <strong class="crumb-current">{{ view === 'roadmap' ? '学习路线图' : current?.title || '工作台' }}</strong>
+      </div>
       <span class="spacer" />
-      <span v-if="hasActiveDoc" class="muted">{{ saveState }}</span>
-      <button v-if="spaces.currentId" type="button" class="ghost" @click="templatesOpen = true">
-        <FileCode2 :size="14" />
+      <span v-if="hasActiveDoc" class="save-pill">{{ saveState }}</span>
+      <button v-if="spaces.currentId" type="button" class="ghost-btn" @click="templatesOpen = true">
+        <FileCode2 :size="13" />
         模板
       </button>
-      <button v-if="hasActiveDoc" type="button" class="ghost" @click="revisionsOpen = true">
-        <History :size="14" />
+      <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="revisionsOpen = true">
+        <History :size="13" />
         版本
       </button>
-      <button v-if="spaces.currentId" type="button" class="ghost" @click="importOpen = true">
-        <Upload :size="14" />
+      <button v-if="spaces.currentId" type="button" class="ghost-btn" @click="importOpen = true">
+        <Upload :size="13" />
         导入
       </button>
       <div v-if="spaces.currentId" class="export-wrap">
-        <button type="button" class="ghost" @click.stop="exportMenuOpen = !exportMenuOpen">
-          <Download :size="14" />
+        <button type="button" class="ghost-btn" @click.stop="exportMenuOpen = !exportMenuOpen">
+          <Download :size="13" />
           导出
         </button>
         <div v-if="exportMenuOpen" class="export-menu">
@@ -742,78 +762,77 @@ async function createInvite() {
           <button type="button" @click="exportSpace">导出整个空间 (.zip)</button>
         </div>
       </div>
-      <button v-if="hasActiveDoc" type="button" class="ghost" @click="openShare('document')">
-        <Share2 :size="14" />
+      <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="openShare('document')">
+        <Share2 :size="13" />
         分享
       </button>
-      <button v-else-if="spaces.currentId" type="button" class="ghost" @click="openShare('space')">
-        <Share2 :size="14" />
+      <button v-else-if="spaces.currentId" type="button" class="ghost-btn" @click="openShare('space')">
+        <Share2 :size="13" />
         公开/分享
       </button>
-      <button v-if="hasActiveDoc" type="button" class="ghost" @click="tocOpen = !tocOpen">
-        <ListTree :size="14" />
+      <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="tocOpen = !tocOpen">
+        <ListTree :size="13" />
         大纲
       </button>
-      <button v-if="hasActiveDoc" type="button" class="ghost" @click="saveDraft">保存</button>
-      <button v-if="hasActiveDoc" type="button" class="ghost" @click="publishDoc()">发布</button>
-      <button v-if="auth.isAdmin" type="button" class="ghost" @click="createInvite">生成邀请链接</button>
-      <span v-if="inviteUrl" class="invite">{{ inviteUrl }}</span>
+      <button v-if="auth.isAdmin" type="button" class="ghost-btn" @click="createInvite">邀请</button>
+      <span v-if="inviteUrl" class="invite" :title="inviteUrl">已生成邀请</span>
+      <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="saveDraft">保存</button>
+      <button v-if="hasActiveDoc" type="button" class="btn-primary-sm" @click="publishDoc()">发布</button>
     </div>
 
-    <div class="body" :class="{ 'qa-collapsed': !qaOpen, 'toc-visible': showToc }">
+    <div class="body" :class="{ 'qa-collapsed': !qaOpen }">
       <aside class="sidebar" :class="{ 'mobile-open': mobileSidebarOpen }">
-        <p class="section-label">空间</p>
-        <button
-          v-for="item in spaces.personal"
-          :key="item.id"
-          type="button"
-          class="space"
-          :class="{ active: item.id === spaces.currentId }"
-          @click="spaces.select(item.id)"
-        >
-          {{ item.name }} · 个人
-        </button>
-        <button
-          v-for="item in spaces.team"
-          :key="item.id"
-          type="button"
-          class="space"
-          :class="{ active: item.id === spaces.currentId }"
-          @click="spaces.select(item.id)"
-        >
-          {{ item.name }} · 团队
-        </button>
-        <p class="section-label">知识视图</p>
-        <button
-          v-for="item in views"
-          :key="item.id"
-          type="button"
-          class="view"
-          :class="{ active: view === item.id }"
-          @click="view = item.id"
-        >
-          <component :is="item.icon" :size="14" />
-          {{ item.label }}
-        </button>
-        <div class="tree-actions">
-          <button type="button" class="ghost" @click="createNode({ is_folder: true })">新建文件夹</button>
-          <button type="button" class="ghost" @click="createNode({ is_folder: false })">新建文档</button>
+        <div class="sidebar-scroll">
+          <div class="space-picker-wrap">
+            <select
+              class="space-picker"
+              :value="spaces.currentId"
+              aria-label="切换知识空间"
+              @change="spaces.select(($event.target as HTMLSelectElement).value)"
+            >
+              <optgroup v-if="spaces.personal.length" label="个人私有空间">
+                <option v-for="item in spaces.personal" :key="item.id" :value="item.id">{{ item.name }}（个人）</option>
+              </optgroup>
+              <optgroup v-if="spaces.team.length" label="团队共享空间">
+                <option v-for="item in spaces.team" :key="item.id" :value="item.id">{{ item.name }}（团队）</option>
+              </optgroup>
+            </select>
+          </div>
+          <p class="section-label">知识视图 (Views)</p>
+          <button
+            v-for="item in views"
+            :key="item.id"
+            type="button"
+            class="view"
+            :class="{ active: view === item.id }"
+            @click="view = item.id"
+          >
+            <component :is="item.icon" :size="14" />
+            {{ item.label }}
+          </button>
+          <div class="tree-header">
+            <p class="section-label">目录树 (Directory)</p>
+            <div class="tree-mini-actions">
+              <button type="button" class="icon-mini" title="新建文件夹" @click="createNode({ is_folder: true })"><FolderPlus :size="13" /></button>
+              <button type="button" class="icon-mini" title="新建文档" @click="createNode({ is_folder: false })"><Plus :size="13" /></button>
+            </div>
+          </div>
+          <DocTree
+            :nodes="nodes"
+            :current-id="current?.id"
+            @select="openDoc"
+            @create="createNode"
+            @rename="renameNode"
+            @remove="removeNode"
+            @move="moveNode"
+          />
         </div>
-        <DocTree
-          :nodes="nodes"
-          :current-id="current?.id"
-          @select="openDoc"
-          @create="createNode"
-          @rename="renameNode"
-          @remove="removeNode"
-          @move="moveNode"
-        />
         <div class="sidebar-foot">
           <div class="sf-row"><span>当前视图文档</span><strong>{{ spaceDocCount }} 篇</strong></div>
           <div v-if="auth.isAdmin" class="sf-row">
             <span>最近备份</span>
             <RouterLink class="sf-link" to="/app/settings">
-              {{ latestBackup ? `${latestBackup.status === 'ready' ? '正常' : latestBackup.status} · ${new Date(latestBackup.created_at).toLocaleDateString()}` : '暂无' }}
+              {{ latestBackup ? `${latestBackup.status === 'ready' ? '已就绪' : latestBackup.status} · ${new Date(latestBackup.created_at).toLocaleDateString()}` : '暂无' }}
             </RouterLink>
           </div>
         </div>
@@ -826,82 +845,76 @@ async function createInvite() {
           :space-id="spaces.currentId"
           @open-doc="openDoc"
         />
-        <template v-else-if="current && !current.is_folder">
-          <input
-            v-model="current.title"
-            class="doc-title-input"
-            placeholder="输入文档标题"
-            @blur="saveDraft"
-          />
-          <div class="meta">
-            <span class="badge badge-ok">{{ current.status }}</span>
-            <span class="badge" :class="indexStatusMap[current.index_status]?.cls || 'badge-muted'" :title="current.index_error || ''">
-              AI: {{ indexStatusMap[current.index_status]?.label || current.index_status }}
-            </span>
-            <button
-              v-if="!current.exclude_from_ai && (current.index_status === 'failed' || current.index_status === 'pending')"
-              type="button"
-              class="meta-btn"
-              @click="reindexDoc"
+        <div v-else-if="current && !current.is_folder" class="ws-doc-scroll" :class="{ 'no-toc': !showToc }">
+          <article class="doc-article">
+            <input
+              v-model="current.title"
+              class="doc-title-input"
+              placeholder="输入文档标题"
+              @blur="saveDraft"
+            />
+            <div class="meta">
+              <span class="badge badge-ok">{{ current.status }}</span>
+              <span class="badge" :class="indexStatusMap[current.index_status]?.cls || 'badge-muted'" :title="current.index_error || ''">
+                AI: {{ indexStatusMap[current.index_status]?.label || current.index_status }}
+              </span>
+              <span class="muted-meta">Owner {{ current.owner_id.slice(0, 8) }}</span>
+              <span class="muted-meta">{{ current.visibility || '继承空间' }}</span>
+              <span v-for="tag in current.tags || []" :key="tag" class="tag">#{{ tag }}</span>
+            </div>
+            <div class="meta-ops">
+              <button
+                v-if="!current.exclude_from_ai && (current.index_status === 'failed' || current.index_status === 'pending')"
+                type="button"
+                class="meta-btn"
+                @click="reindexDoc"
+              >
+                <RefreshCw :size="12" />
+                重试索引
+              </button>
+              <button type="button" class="meta-btn" @click="toggleExcludeAI">
+                {{ current.exclude_from_ai ? '恢复 AI 索引' : '排除 AI' }}
+              </button>
+              <button type="button" class="meta-btn" @click="runSecretScan">
+                <ShieldAlert :size="12" />
+                密钥扫描
+              </button>
+              <button type="button" class="meta-btn" @click="setReviewCycle">
+                {{ current.review_cycle_days ? `复审 ${current.review_cycle_days} 天` : '设复审周期' }}
+              </button>
+              <button v-if="current.status !== 'deprecated'" type="button" class="meta-btn" @click="deprecateDoc">
+                标为废弃
+              </button>
+            </div>
+            <div v-if="current.stale || current.status === 'deprecated'" class="freshness-banner">
+              <span v-if="current.status === 'deprecated'">此文档已标记为废弃（Deprecated），AI 问答引用时会自动告警。</span>
+              <span v-else>此文档已超过复审周期（应复审 {{ current.next_review_at ? new Date(current.next_review_at).toLocaleDateString() : '' }}），请核验内容。</span>
+              <button type="button" class="meta-btn" @click="verifyFreshness">验证仍有效</button>
+            </div>
+            <p v-if="current.index_error" class="index-error">索引提示：{{ current.index_error }}</p>
+            <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" :space-id="current.space_id" @wikilink="openWikiLink" />
+            <DocCollabSection :doc-id="current.id" @open-doc="openDoc" />
+          </article>
+          <aside v-if="showToc" class="doc-toc">
+            <div class="doc-toc-title">本页大纲</div>
+            <a
+              v-for="item in toc"
+              :key="item.id"
+              :href="`#${item.id}`"
+              :class="{ active: activeHeadingId === item.id, sub: item.level > 2 }"
+              @click.prevent="jumpToHeading(item.id)"
             >
-              <RefreshCw :size="12" />
-              重试索引
-            </button>
-            <button type="button" class="meta-btn" @click="toggleExcludeAI">
-              {{ current.exclude_from_ai ? '恢复 AI 索引' : '排除 AI' }}
-            </button>
-            <button type="button" class="meta-btn" @click="runSecretScan">
-              <ShieldAlert :size="12" />
-              密钥扫描
-            </button>
-            <button type="button" class="meta-btn" @click="setReviewCycle">
-              {{ current.review_cycle_days ? `复审 ${current.review_cycle_days} 天` : '设复审周期' }}
-            </button>
-            <button v-if="current.status !== 'deprecated'" type="button" class="meta-btn" @click="deprecateDoc">
-              标为废弃
-            </button>
-            <span class="muted">Owner {{ current.owner_id.slice(0, 8) }}</span>
-            <span class="muted">{{ current.visibility || '继承空间' }}</span>
-            <span v-for="tag in current.tags || []" :key="tag" class="tag">#{{ tag }}</span>
-          </div>
-          <div v-if="current.stale || current.status === 'deprecated'" class="freshness-banner">
-            <span v-if="current.status === 'deprecated'">此文档已标记为废弃（Deprecated），AI 问答引用时会自动告警。</span>
-            <span v-else>此文档已超过复审周期（应复审 {{ current.next_review_at ? new Date(current.next_review_at).toLocaleDateString() : '' }}），请核验内容。</span>
-            <button type="button" class="meta-btn" @click="verifyFreshness">验证仍有效</button>
-          </div>
-          <p v-if="current.index_error" class="index-error">索引提示：{{ current.index_error }}</p>
-          <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" :space-id="current.space_id" @wikilink="openWikiLink" />
-          <DocCollabSection :doc-id="current.id" @open-doc="openDoc" />
-        </template>
+              {{ item.text }}
+            </a>
+          </aside>
+        </div>
         <div v-else class="empty-workspace">
           <h2>选择或新建一篇文档</h2>
           <p class="muted">支持块级 Tiptap、源码分屏对照、Shiki 高亮/Diff/代码 Tab、Mermaid 图表与 LaTeX 公式。</p>
         </div>
       </main>
 
-      <aside v-if="showToc" class="toc-panel">
-        <strong class="section-label">大纲 (TOC)</strong>
-        <a
-          v-for="item in toc"
-          :key="item.id"
-          :href="`#${item.id}`"
-          :class="{ active: activeHeadingId === item.id }"
-          :style="{ paddingLeft: `${8 + (item.level - 1) * 12}px` }"
-          @click.prevent="jumpToHeading(item.id)"
-        >
-          {{ item.text }}
-        </a>
-      </aside>
-
       <aside v-if="qaOpen" class="qa">
-        <div class="qa-head">
-          <Bot :size="16" />
-          <strong>AI 问答</strong>
-          <RouterLink to="/app/qa" class="qa-expand" title="打开独立问答页">
-            <Maximize2 :size="14" />
-          </RouterLink>
-          <button type="button" class="ghost" @click="qaOpen = false">收起</button>
-        </div>
         <QAPanel
           compact
           :current-space-id="spaces.currentId"
@@ -910,9 +923,13 @@ async function createInvite() {
           @open-doc="openDoc"
           @saved-note="onSavedNote"
           @consumed-question="pendingQuestion = ''"
+          @collapse="qaOpen = false"
+          @export-doc="exportMenuOpen = true"
         />
       </aside>
-      <button v-else type="button" class="qa-toggle" @click="qaOpen = true">AI</button>
+      <button v-else type="button" class="qa-toggle" title="展开 AI 问答" @click="qaOpen = true">
+        <Bot :size="15" />
+      </button>
     </div>
 
     <CommandPalette
@@ -968,116 +985,121 @@ async function createInvite() {
 </template>
 
 <style scoped>
-.shell { height: 100vh; display: grid; grid-template-rows: 56px 40px minmax(0, 1fr); background: var(--bg-canvas); color: var(--text-primary); }
-.topbar, .crumb { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); min-width: 0; }
-.logo { min-width: 104px; flex-shrink: 0; }
-.search { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 999px; padding: 6px 12px; min-width: 0; color: var(--text-muted); cursor: pointer; text-align: left; }
-.search-placeholder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.top-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.preset-group { display: flex; gap: 4px; }
-.tree-actions, .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.meta { margin-bottom: 12px; }
-.badge { background: color-mix(in srgb, var(--accent-success) 20%, transparent); color: var(--accent-success); border-radius: 999px; padding: 3px 10px; font-size: 12px; white-space: nowrap; }
-.badge-link { text-decoration: none; }
-.badge-ok { background: color-mix(in srgb, var(--accent-success) 20%, transparent); color: var(--accent-success); }
-.badge-warn { background: color-mix(in srgb, var(--accent-warning) 20%, transparent); color: var(--accent-warning); }
-.badge-err { background: color-mix(in srgb, #f87171 20%, transparent); color: #f87171; }
-.badge-muted { background: var(--bg-elevated); color: var(--text-muted); }
-.meta-btn { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 999px; padding: 2px 8px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
-.index-error { margin: 0 0 10px; font-size: 12px; color: var(--accent-warning); background: color-mix(in srgb, var(--accent-warning) 10%, transparent); border-radius: 6px; padding: 6px 10px; }
-.freshness-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; font-size: 12px; color: var(--accent-warning); background: color-mix(in srgb, var(--accent-warning) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent-warning) 40%, transparent); border-radius: 8px; padding: 6px 12px; }
-.tag { background: var(--bg-elevated); color: var(--accent-primary); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
-.body { display: grid; grid-template-columns: 272px minmax(0, 1fr) 300px; min-height: 0; position: relative; }
-.body.toc-visible { grid-template-columns: 272px minmax(0, 1fr) 200px 300px; }
-.body.qa-collapsed { grid-template-columns: 272px minmax(0, 1fr) 48px; }
-.body.toc-visible.qa-collapsed { grid-template-columns: 272px minmax(0, 1fr) 200px 48px; }
-.sidebar, .qa, .main, .toc-panel { padding: 16px; overflow: auto; min-width: 0; }
-.sidebar, .qa, .toc-panel { background: var(--bg-surface); }
-.sidebar { border-right: 1px solid var(--border-subtle); display: grid; align-content: start; gap: 6px; }
-.toc-panel { border-left: 1px solid var(--border-subtle); display: grid; align-content: start; gap: 4px; }
-.toc-panel a { color: var(--text-muted); text-decoration: none; font-size: 13px; padding: 4px 8px; border-radius: 6px; border-left: 2px solid transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toc-panel a.active { color: var(--text-primary); border-left-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 12%, transparent); }
-.qa { border-left: 1px solid var(--border-subtle); display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
-.qa-expand { margin-left: auto; color: var(--text-muted); display: inline-flex; align-items: center; }
-.qa-head button { margin-left: 0; }
-.section-label { color: var(--text-muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; margin: 8px 0 2px; }
-.space, .view, .ghost, .icon, .preset-group button, .qa-toggle {
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  border-radius: 8px;
-  padding: 6px 10px;
-  cursor: pointer;
-  text-align: left;
-  font-size: 13px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.shell { height: 100vh; display: grid; grid-template-rows: 52px 38px minmax(0, 1fr); background: var(--bg-canvas); color: var(--text-primary); }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); min-width: 0; }
+.crumb { display: flex; align-items: center; gap: 6px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-surface) 75%, var(--bg-canvas)); font-size: 12px; min-width: 0; overflow-x: auto; }
+.crumb-path { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.crumb-current { color: var(--text-primary); font-weight: 600; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.brand-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--accent-soft); color: var(--accent-primary); border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent); display: inline-flex; align-items: center; justify-content: center; }
+.logo { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+.search { flex: 1; max-width: 440px; height: 34px; display: flex; align-items: center; gap: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 0 10px 0 12px; min-width: 0; color: var(--text-muted); cursor: pointer; text-align: left; transition: border-color 0.14s ease; }
+.search:hover { border-color: var(--accent-primary); color: var(--text-secondary); }
+.search-placeholder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.kbd { padding: 1px 5px; border-radius: 4px; font-size: 10px; font-family: "JetBrains Mono", monospace; background: var(--bg-code); border: 1px solid var(--border-subtle); color: var(--text-muted); }
+.top-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.icon-ghost, .ghost-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid transparent;
+  background: transparent; color: var(--text-muted); cursor: pointer; font-size: 12px;
+  text-decoration: none; white-space: nowrap; transition: all 0.14s ease;
 }
-.preset-group button { padding: 4px 8px; font-size: 12px; }
-.space.active, .view.active, .preset-group button.active { border-color: var(--accent-primary); }
-.doc-title-input {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 26px;
-  font-weight: 700;
-  padding: 0 0 8px;
-  outline: none;
+.icon-ghost { width: 28px; padding: 0; }
+.icon-ghost:hover, .ghost-btn:hover { background: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary); }
+.btn-primary-sm {
+  height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--accent-primary);
+  background: var(--accent-primary); color: #fff; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
 }
-.muted { color: var(--text-muted); font-size: 13px; }
-.empty-workspace { max-width: 560px; margin: 60px auto; text-align: center; }
-.action-error { color: #f87171; background: color-mix(in srgb, #f87171 12%, transparent); border: 1px solid #f87171; border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
-.qa-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.qa-head button { margin-left: auto; }
-.invite { font-size: 12px; color: var(--accent-primary); }
+.btn-primary-sm:hover { filter: brightness(1.08); }
+.model-pill {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
+  border-radius: 99px; font-size: 11px; font-weight: 500; text-decoration: none; white-space: nowrap;
+  border: 1px solid var(--border-subtle); margin: 0 4px;
+}
+.status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; }
+.preset-dots { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 99px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); margin: 0 2px; }
+.preset-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; transition: transform 0.12s ease; }
+.preset-dot:hover { transform: scale(1.18); }
+.preset-dot.active { border-color: var(--text-primary); box-shadow: 0 0 0 1px var(--bg-canvas); }
+.user-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 2px 0 6px; }
+.app-avatar { width: 26px; height: 26px; border-radius: 50%; background: linear-gradient(135deg, #3b82f6, #8b5cf6); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex-shrink: 0; }
+.user-name { font-size: 12px; color: var(--text-secondary); max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save-pill { font-size: 11px; color: var(--accent-success); margin-right: 4px; white-space: nowrap; }
+.badge { display: inline-flex; align-items: center; border-radius: 99px; padding: 2px 8px; font-size: 11px; font-weight: 500; white-space: nowrap; border: 1px solid transparent; }
+.badge-ok { background: var(--accent-success-soft); color: var(--accent-success); border-color: color-mix(in srgb, var(--accent-success) 35%, transparent); }
+.badge-warn { background: var(--accent-warning-soft); color: var(--accent-warning); border-color: color-mix(in srgb, var(--accent-warning) 35%, transparent); }
+.badge-err { background: var(--accent-danger-soft); color: var(--accent-danger); border-color: color-mix(in srgb, var(--accent-danger) 35%, transparent); }
+.badge-muted { background: var(--bg-elevated); color: var(--text-muted); border-color: var(--border-subtle); }
+.muted-meta { font-size: 11.5px; color: var(--text-muted); }
+.meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.meta-ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.meta-btn { border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-secondary); border-radius: 6px; padding: 2px 8px; font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.meta-btn:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.index-error { margin: 0 0 10px; font-size: 12px; color: var(--accent-warning); background: var(--accent-warning-soft); border-radius: 7px; padding: 6px 10px; }
+.freshness-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; font-size: 12px; color: var(--text-primary); background: var(--accent-warning-soft); border: 1px solid color-mix(in srgb, var(--accent-warning) 35%, transparent); border-left: 3px solid var(--accent-warning); border-radius: 8px; padding: 8px 12px; }
+.tag { background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--accent-primary); border-radius: 5px; padding: 1px 7px; font-size: 11px; }
+
+.body { display: grid; grid-template-columns: 256px minmax(0, 1fr) 364px; min-height: 0; position: relative; }
+.body.qa-collapsed { grid-template-columns: 256px minmax(0, 1fr) 40px; }
+.sidebar { background: var(--bg-surface); border-right: 1px solid var(--border-subtle); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+.space-picker-wrap { margin-bottom: 10px; }
+.space-picker { width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-primary); font-size: 12.5px; font-weight: 600; cursor: pointer; outline: none; }
+.space-picker:focus { border-color: var(--accent-primary); }
+.section-label { color: var(--text-muted); font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin: 10px 6px 4px; }
+.view { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--text-secondary); font-size: 12.5px; cursor: pointer; text-align: left; }
+.view:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.view.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent); color: var(--accent-primary); font-weight: 600; }
+.tree-header { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding-right: 2px; }
+.tree-header .section-label { margin: 4px 6px; }
+.tree-mini-actions { display: inline-flex; gap: 2px; }
+.icon-mini { width: 22px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.icon-mini:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.sidebar-foot { flex-shrink: 0; padding: 10px 12px; border-top: 1px solid var(--border-subtle); background: var(--bg-code); display: grid; gap: 5px; font-size: 11px; color: var(--text-muted); }
+.sf-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.sf-row strong { color: var(--text-secondary); font-weight: 600; }
+.sf-link { color: var(--accent-primary); text-decoration: none; }
+
+.main { overflow-y: auto; padding: 20px 28px 48px; min-width: 0; background: var(--bg-canvas); }
+.ws-doc-scroll { display: grid; grid-template-columns: minmax(0, 1fr) 172px; gap: 24px; align-items: start; max-width: 1020px; margin: 0 auto; }
+.ws-doc-scroll.no-toc { grid-template-columns: minmax(0, 1fr); max-width: 820px; }
+.doc-article { min-width: 0; max-width: 820px; width: 100%; }
+.doc-title-input { width: 100%; border: 0; background: transparent; color: var(--text-primary); font-size: 24px; font-weight: 700; letter-spacing: -0.02em; padding: 0 0 8px; outline: none; }
+.doc-toc { position: sticky; top: 0; border-left: 1px solid var(--border-subtle); padding-left: 12px; display: grid; gap: 2px; font-size: 11.5px; }
+.doc-toc-title { font-weight: 700; font-size: 10.5px; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
+.doc-toc a { display: block; color: var(--text-muted); padding: 3px 0; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-toc a:hover { color: var(--text-primary); }
+.doc-toc a.active { color: var(--accent-primary); font-weight: 600; }
+.doc-toc a.sub { padding-left: 10px; font-size: 11px; }
+
+.qa { background: var(--bg-surface); border-left: 1px solid var(--border-subtle); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.qa-toggle { border: 0; border-left: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-muted); cursor: pointer; display: flex; align-items: flex-start; justify-content: center; padding-top: 14px; }
+.qa-toggle:hover { color: var(--accent-primary); background: var(--accent-soft); }
+
+.muted { color: var(--text-muted); font-size: 12.5px; }
+.empty-workspace { max-width: 560px; margin: 72px auto; text-align: center; }
+.action-error { color: var(--accent-danger); background: var(--accent-danger-soft); border: 1px solid color-mix(in srgb, var(--accent-danger) 40%, transparent); border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
+.invite { font-size: 11px; color: var(--accent-success); }
 .export-wrap { position: relative; }
-.export-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  min-width: 200px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  padding: 6px;
-  display: grid;
-  gap: 2px;
-  z-index: 60;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
-}
-.export-menu button {
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  text-align: left;
-  padding: 7px 10px;
-  border-radius: 6px;
-  font-size: 13px;
-  cursor: pointer;
-}
+.export-menu { position: absolute; top: calc(100% + 4px); right: 0; min-width: 210px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 6px; display: grid; gap: 2px; z-index: 60; box-shadow: var(--shadow-md); }
+.export-menu button { border: 0; background: transparent; color: var(--text-primary); text-align: left; padding: 7px 10px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
 .export-menu button:hover { background: var(--bg-elevated); }
 .export-divider { height: 1px; background: var(--border-subtle); margin: 4px 0; }
 .spacer { flex: 1; }
 .mobile-menu { display: none; }
-.qa-toggle { border-radius: 0; border-right: 0; border-top: 0; border-bottom: 0; justify-content: center; writing-mode: vertical-rl; }
 
-@media (max-width: 1180px) {
-  .body.toc-visible { grid-template-columns: 248px minmax(0, 1fr) 260px; }
-  .body.toc-visible.qa-collapsed { grid-template-columns: 248px minmax(0, 1fr) 48px; }
-  .toc-panel { display: none; }
-  .preset-group, .user-name { display: none; }
+@media (max-width: 1240px) {
+  .ws-doc-scroll { grid-template-columns: minmax(0, 1fr); }
+  .doc-toc { display: none; }
+  .preset-dots, .user-name { display: none; }
+  .body { grid-template-columns: 240px minmax(0, 1fr) 320px; }
 }
 @media (max-width: 960px) {
   .mobile-menu { display: inline-flex; }
-  .body, .body.qa-collapsed, .body.toc-visible, .body.toc-visible.qa-collapsed { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { display: none; position: fixed; top: 96px; left: 0; bottom: 0; width: min(290px, 85vw); z-index: 50; box-shadow: 8px 0 28px rgba(0, 0, 0, 0.4); }
-  .sidebar.mobile-open { display: grid; }
-  .qa, .qa-toggle, .toc-panel { display: none; }
+  .body, .body.qa-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { display: none; position: fixed; top: 90px; left: 0; bottom: 0; width: min(290px, 85vw); z-index: 50; box-shadow: var(--shadow-lg); }
+  .sidebar.mobile-open { display: flex; }
+  .qa, .qa-toggle { display: none; }
+  .main { padding: 16px; }
 }
-.sidebar-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border-subtle); display: grid; gap: 6px; font-size: 11px; color: var(--text-muted); }
-.sf-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-.sf-row strong { color: var(--text-primary); font-weight: 600; }
-.sf-link { color: var(--accent-primary); text-decoration: none; }
 </style>

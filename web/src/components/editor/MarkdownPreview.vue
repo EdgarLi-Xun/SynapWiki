@@ -230,8 +230,8 @@ watch([() => theme.shikiLight, () => theme.shikiDark], () => void render())
 .markdown-body :deep(details) { border: 1px solid var(--border-subtle); border-radius: 8px; padding: 8px 12px; margin: 12px 0; }
 .markdown-body :deep(img) { max-width: 100%; border-radius: 8px; }
 
-.markdown-body :deep(.code-card) { border: 1px solid var(--border-subtle); border-radius: 10px; overflow: hidden; margin: 14px 0; background: var(--bg-elevated); }
-.markdown-body :deep(.code-card-head) { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-muted); }
+.markdown-body :deep(.code-card) { border: 1px solid var(--border-subtle); border-radius: 9px; overflow: hidden; margin: 12px 0; background: var(--bg-code); }
+.markdown-body :deep(.code-card-head) { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: color-mix(in srgb, var(--bg-elevated) 65%, var(--bg-code)); border-bottom: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-muted); }
 .markdown-body :deep(.code-copy-btn) { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
 .markdown-body :deep(.code-card-body pre) { margin: 0; padding: 12px 0; overflow-x: auto; font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace; font-size: 13px; }
 .markdown-body :deep(.code-card-body code) { counter-reset: line; display: grid; }

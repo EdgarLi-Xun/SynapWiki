@@ -14,10 +14,10 @@ html[data-mode='dark'] .shiki span {
 }
 
 @media print {
-  .topbar, .crumb, .sidebar, .qa, .qa-toggle, .toc-panel, .toolbar, .ai-bar, .ai-popover {
+  .topbar, .crumb, .sidebar, .qa, .qa-toggle, .doc-toc, .toolbar, .ai-bar, .ai-popover {
     display: none !important;
   }
-  body, .shell, .body, .main {
+  body, .shell, .body, .main, .ws-doc-scroll {
     height: auto !important;
     overflow: visible !important;
     display: block !important;

@@ -323,8 +323,14 @@ async function submitRestore() {
 </template>
 
 <style scoped>
-.page { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-.card { width: min(560px, 100%); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 28px; }
+.page {
+  min-height: 100vh; display: grid; place-items: center; padding: 24px;
+  background:
+    radial-gradient(circle at 20% 10%, var(--accent-soft), transparent 42%),
+    radial-gradient(circle at 80% 90%, var(--accent-purple-soft), transparent 38%),
+    var(--bg-canvas);
+}
+.card { width: min(720px, 100%); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 28px; box-shadow: var(--shadow-lg); }
 .eyebrow { color: var(--accent-primary); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; }
 h1 { margin: 8px 0 16px; }
 .tabs, .actions { display: flex; gap: 8px; margin-bottom: 16px; }
