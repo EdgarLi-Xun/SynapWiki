@@ -99,6 +99,8 @@ func main() {
 	impSvc.SetVaultDeps(store, collabSvc.SyncDocLinks)
 	inboxSvc := inbox.NewService(runtime, docSvc, modelSvc)
 	roadmapSvc := roadmap.NewService(runtime, spaceSvc)
+	roadmapHandler := roadmap.NewHandler(roadmapSvc)
+	roadmapHandler.SetQuizDeps(modelSvc)
 	mcpHandler := mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc)
 	mcpHandler.SetWriteServices(inboxSvc, roadmapSvc)
 	publicSiteHandler := publicsite.NewHandler(runtime, cfg, store)
@@ -113,7 +115,7 @@ func main() {
 			Model:      modelcfg.NewHandler(modelSvc),
 			Search:     ragretriever.NewHandler(retrieverSvc),
 			QA:         ragqa.NewHandler(ragqa.NewService(runtime, modelSvc, retrieverSvc)),
-			Roadmap:    roadmap.NewHandler(roadmapSvc),
+			Roadmap:    roadmapHandler,
 			Import:     importer.NewHandler(impSvc),
 			Export:     exporter.NewHandler(exporter.NewService(runtime, spaceSvc, docSvc, store)),
 			Share:      share.NewHandler(share.NewService(runtime, spaceSvc, cfg), cfg.CookieSecure),

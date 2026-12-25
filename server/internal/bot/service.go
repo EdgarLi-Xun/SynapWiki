@@ -165,7 +165,7 @@ func (h *Handler) answerWithLLM(ctx context.Context, provider, question string, 
 	llmCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var buf strings.Builder
-	_, err = h.llmCli.ChatStream(llmCtx, chatModel.Endpoint, msgs, 1024, func(delta string) error {
+	_, err = h.llmCli.ChatStream(llmCtx, chatModel.Endpoint, msgs, 4096, func(delta string) error {
 		buf.WriteString(delta)
 		return nil
 	})

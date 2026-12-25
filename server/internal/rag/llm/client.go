@@ -31,6 +31,13 @@ type RerankItem struct {
 	Score float64
 }
 
+var (
+	// ErrEmptyContent 表示模型流正常结束但未产出任何正文 content。
+	ErrEmptyContent = errors.New("model returned empty content")
+	// ErrReasoningCutoff 表示模型思考内容耗尽 max_tokens 上限，未产出正文 content。
+	ErrReasoningCutoff = errors.New("model reasoning exhausted max_tokens without producing content")
+)
+
 const (
 	defaultEmbedBatchSize = 24
 	defaultMaxRetries     = 3
@@ -45,6 +52,8 @@ type Endpoint struct {
 	APIKey          string
 	ModelType       string
 	IsLocal         bool
+	ReasoningEffort string
+	MaxTokens       int
 }
 
 // Client 是统一的 OpenAI-Compatible 与 Ollama HTTP 客户端。
@@ -306,6 +315,7 @@ func (c *Client) ChatStream(ctx context.Context, ep Endpoint, messages []Message
 		payload map[string]any
 		native  = isOllamaNative(ep)
 	)
+	effectiveMaxTokens, reasoningEffort := resolveChatStreamParams(ep, maxTokens)
 	if native {
 		url = base + "/api/chat"
 		payload = map[string]any{
@@ -324,8 +334,11 @@ func (c *Client) ChatStream(ctx context.Context, ep Endpoint, messages []Message
 			"stream_options": map[string]any{"include_usage": true},
 			"messages":       messages,
 		}
-		if maxTokens > 0 {
-			payload["max_tokens"] = maxTokens
+		if effectiveMaxTokens > 0 {
+			payload["max_tokens"] = effectiveMaxTokens
+		}
+		if reasoningEffort != "" {
+			payload["reasoning_effort"] = reasoningEffort
 		}
 	}
 
@@ -354,7 +367,13 @@ func (c *Client) ChatStream(ctx context.Context, ep Endpoint, messages []Message
 		return ChatUsage{}, fmt.Errorf("upstream status %d: %s", resp.StatusCode, sanitizeSnippet(string(data), ep.APIKey))
 	}
 
-	var usage ChatUsage
+	var (
+		usage        ChatUsage
+		contentBytes int
+		sawReasoning bool
+		finishReason string
+		rawError     string
+	)
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 
@@ -369,19 +388,32 @@ func (c *Client) ChatStream(ctx context.Context, ep Endpoint, messages []Message
 			}
 			var chunk struct {
 				Message struct {
-					Content string `json:"content"`
+					Content  string `json:"content"`
+					Thinking string `json:"thinking"`
 				} `json:"message"`
-				PromptEvalCount int  `json:"prompt_eval_count"`
-				EvalCount       int  `json:"eval_count"`
-				Done            bool `json:"done"`
+				Error           json.RawMessage `json:"error"`
+				DoneReason      string          `json:"done_reason"`
+				PromptEvalCount int             `json:"prompt_eval_count"`
+				EvalCount       int             `json:"eval_count"`
+				Done            bool            `json:"done"`
 			}
 			if err := json.Unmarshal(line, &chunk); err != nil {
 				continue
 			}
+			if errMsg := parseStreamError(chunk.Error); errMsg != "" {
+				return usage, fmt.Errorf("upstream stream error: %s", sanitizeSnippet(errMsg, ep.APIKey))
+			}
+			if chunk.Message.Thinking != "" {
+				sawReasoning = true
+			}
 			if chunk.Message.Content != "" && onDelta != nil {
+				contentBytes += len(chunk.Message.Content)
 				if err := onDelta(chunk.Message.Content); err != nil {
 					return usage, err
 				}
+			}
+			if chunk.DoneReason != "" {
+				finishReason = chunk.DoneReason
 			}
 			if chunk.Done {
 				usage.PromptTokens = chunk.PromptEvalCount
@@ -389,7 +421,10 @@ func (c *Client) ChatStream(ctx context.Context, ep Endpoint, messages []Message
 				break
 			}
 		}
-		return usage, sanitizeErr(scanner.Err(), ep.APIKey)
+		if err := sanitizeErr(scanner.Err(), ep.APIKey); err != nil {
+			return usage, err
+		}
+		return usage, validateStreamResult(contentBytes, sawReasoning, finishReason, effectiveMaxTokens, usage)
 	}
 
 	for scanner.Scan() {
@@ -398,6 +433,14 @@ func (c *Client) ChatStream(ctx context.Context, ep Endpoint, messages []Message
 		}
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
+			if rawError == "" && strings.HasPrefix(line, "{") {
+				var errPayload struct {
+					Error json.RawMessage `json:"error"`
+				}
+				if err := json.Unmarshal([]byte(line), &errPayload); err == nil {
+					rawError = parseStreamError(errPayload.Error)
+				}
+			}
 			continue
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
@@ -410,9 +453,13 @@ func (c *Client) ChatStream(ctx context.Context, ep Endpoint, messages []Message
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
-					Content string `json:"content"`
+					Content          string `json:"content"`
+					ReasoningContent string `json:"reasoning_content"`
+					Reasoning        string `json:"reasoning"`
 				} `json:"delta"`
+				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
+			Error json.RawMessage `json:"error"`
 			Usage *struct {
 				PromptTokens     int `json:"prompt_tokens"`
 				CompletionTokens int `json:"completion_tokens"`
@@ -421,17 +468,94 @@ func (c *Client) ChatStream(ctx context.Context, ep Endpoint, messages []Message
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
 		}
+		if errMsg := parseStreamError(chunk.Error); errMsg != "" {
+			return usage, fmt.Errorf("upstream stream error: %s", sanitizeSnippet(errMsg, ep.APIKey))
+		}
 		if chunk.Usage != nil {
 			usage.PromptTokens = chunk.Usage.PromptTokens
 			usage.CompletionTokens = chunk.Usage.CompletionTokens
 		}
 		for _, ch := range chunk.Choices {
+			if ch.Delta.ReasoningContent != "" || ch.Delta.Reasoning != "" {
+				sawReasoning = true
+			}
+			if ch.FinishReason != "" {
+				finishReason = ch.FinishReason
+			}
 			if ch.Delta.Content != "" && onDelta != nil {
+				contentBytes += len(ch.Delta.Content)
 				if err := onDelta(ch.Delta.Content); err != nil {
 					return usage, err
 				}
 			}
 		}
 	}
-	return usage, sanitizeErr(scanner.Err(), ep.APIKey)
+	if err := sanitizeErr(scanner.Err(), ep.APIKey); err != nil {
+		return usage, err
+	}
+	if rawError != "" && contentBytes == 0 {
+		return usage, fmt.Errorf("upstream stream error: %s", sanitizeSnippet(rawError, ep.APIKey))
+	}
+	return usage, validateStreamResult(contentBytes, sawReasoning, finishReason, effectiveMaxTokens, usage)
+}
+
+func isMiniMaxM4(model string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "minimax-m4")
+}
+
+func resolveChatStreamParams(ep Endpoint, fallbackMaxTokens int) (int, string) {
+	effectiveMax := fallbackMaxTokens
+	if ep.MaxTokens > 0 {
+		effectiveMax = ep.MaxTokens
+	}
+	effort := strings.TrimSpace(ep.ReasoningEffort)
+	if isMiniMaxM4(ep.ModelIdentifier) {
+		if ep.MaxTokens <= 0 && effectiveMax < 16384 {
+			effectiveMax = 16384
+		}
+		if effort == "" {
+			effort = "low"
+		}
+	}
+	return effectiveMax, effort
+}
+
+func parseStreamError(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var msg string
+	if err := json.Unmarshal(trimmed, &msg); err == nil {
+		return strings.TrimSpace(msg)
+	}
+	var obj struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+	}
+	if err := json.Unmarshal(trimmed, &obj); err == nil {
+		if m := strings.TrimSpace(obj.Message); m != "" {
+			return m
+		}
+		if t := strings.TrimSpace(obj.Type); t != "" {
+			return t
+		}
+	}
+	return string(trimmed)
+}
+
+func validateStreamResult(contentBytes int, sawReasoning bool, finishReason string, maxTokens int, usage ChatUsage) error {
+	if contentBytes > 0 {
+		return nil
+	}
+	if finishReason == "length" || (maxTokens > 0 && usage.CompletionTokens >= maxTokens) {
+		if sawReasoning {
+			return fmt.Errorf("%w (max_tokens=%d, completion_tokens=%d)", ErrReasoningCutoff, maxTokens, usage.CompletionTokens)
+		}
+		return fmt.Errorf("%w: finish_reason=length without content (max_tokens=%d, completion_tokens=%d)", ErrEmptyContent, maxTokens, usage.CompletionTokens)
+	}
+	if sawReasoning {
+		return fmt.Errorf("%w: reasoning content received without final content", ErrEmptyContent)
+	}
+	return nil
 }

@@ -1,8 +1,12 @@
 package qa
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
 )
 
 func TestBuildRAGPromptsGroundedAndFallback(t *testing.T) {
@@ -32,5 +36,22 @@ func TestBuildAssistPrompts(t *testing.T) {
 	msgs, err := BuildAssistPrompts("explain_code", "fmt.Println(1)", "ctx")
 	if err != nil || len(msgs) != 2 || !strings.Contains(msgs[1].Content, "fmt.Println(1)") {
 		t.Fatalf("assist msgs = %+v err=%v", msgs, err)
+	}
+}
+
+func TestStreamErrorPayload(t *testing.T) {
+	code, msg := streamErrorPayload(fmt.Errorf("wrap: %w", llm.ErrReasoningCutoff), "fallback")
+	if code != "LLM_REASONING_EXHAUSTED" || !strings.Contains(msg, "思考内容耗尽") {
+		t.Fatalf("unexpected reasoning cutoff payload: code=%s msg=%s", code, msg)
+	}
+
+	code, msg = streamErrorPayload(fmt.Errorf("wrap: %w", llm.ErrEmptyContent), "fallback")
+	if code != "LLM_EMPTY_CONTENT" || !strings.Contains(msg, "未返回正文") {
+		t.Fatalf("unexpected empty content payload: code=%s msg=%s", code, msg)
+	}
+
+	code, msg = streamErrorPayload(errors.New("network timeout"), "AI 辅助生成失败")
+	if code != "LLM_STREAM_FAILED" || msg != "AI 辅助生成失败" {
+		t.Fatalf("unexpected default payload: code=%s msg=%s", code, msg)
 	}
 }

@@ -206,7 +206,7 @@ func (s *Service) ClusterToDoc(ctx context.Context, actor space.Actor, spaceID u
 				msgs, _ = security.RedactMessages(msgs)
 			}
 			var aiBuf strings.Builder
-			if _, sErr := s.llmCli.ChatStream(ctx, chatModel.Endpoint, msgs, 1536, func(delta string) error {
+			if _, sErr := s.llmCli.ChatStream(ctx, chatModel.Endpoint, msgs, 4096, func(delta string) error {
 				aiBuf.WriteString(delta)
 				return nil
 			}); sErr == nil && strings.TrimSpace(aiBuf.String()) != "" {

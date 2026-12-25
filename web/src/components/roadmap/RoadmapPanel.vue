@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,11 +11,15 @@ import {
   FileText,
   Flame,
   GitFork,
+  History,
   Layers,
   Map as MapIcon,
+  Maximize2,
   Plus,
+  RotateCw,
   Search,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   Users,
@@ -27,6 +31,7 @@ import { sanitizeHtml } from '../../lib/sanitize'
 import { postSSE } from '../../lib/sse'
 import RoadmapGraph from './RoadmapGraph.vue'
 import RoadmapImportModal from './RoadmapImportModal.vue'
+import RoadmapQuizModal, { type QuizRecordItem } from './RoadmapQuizModal.vue'
 import { confirmDialog } from '../ui/dialog'
 
 type RoadmapSummary = {
@@ -52,6 +57,7 @@ type NodeView = {
   graph_pos?: { x: number; y: number } | null
   external_resources: { title?: string; url?: string }[]
   progress_status: 'todo' | 'learning' | 'mastered' | 'review'
+  quiz_count?: number
 }
 
 type StageView = {
@@ -167,9 +173,36 @@ const nodeFormOpen = ref(false)
 const collapsedStages = ref<Record<string, boolean>>({})
 
 const quizOpen = ref(false)
-const quizTitle = ref('')
-const quizText = ref('')
+const quizExpanded = ref(false)
+const quizNode = ref<NodeView | null>(null)
+const quizRecords = ref<QuizRecordItem[]>([])
+const quizSelectedId = ref<string | null>(null)
+const quizDraft = ref('')
+const quizError = ref('')
 const quizBusy = ref(false)
+const quizLoadingList = ref(false)
+const quizCardRef = ref<HTMLElement | null>(null)
+let quizAbort: AbortController | null = null
+let quizListToken = 0
+
+const activeQuizRecord = computed(() =>
+  quizSelectedId.value && quizSelectedId.value !== 'draft'
+    ? quizRecords.value.find((r) => r.id === quizSelectedId.value) ?? null
+    : null,
+)
+
+const quizDisplayText = computed(() => {
+  if (quizSelectedId.value === 'draft') return quizDraft.value
+  return activeQuizRecord.value?.content_md ?? ''
+})
+
+const quizNodeMeta = computed(() => {
+  const n = quizNode.value
+  if (!n) return ''
+  const parts = [diffLabels[n.difficulty] || n.difficulty]
+  if (n.estimated_hours) parts.push(`${n.estimated_hours}h`)
+  return parts.join(' · ')
+})
 
 const error = ref('')
 const notice = ref('')
@@ -483,9 +516,7 @@ function resetDetailState() {
   stageFormOpen.value = false
   nodeFormOpen.value = false
   collapsedStages.value = {}
-  quizOpen.value = false
-  quizTitle.value = ''
-  quizText.value = ''
+  closeQuiz()
   checkinOpen.value = false
   checkinNodeId.value = null
 }
@@ -527,7 +558,7 @@ async function openRoadmap(id: string) {
     stageFormOpen.value = false
     nodeFormOpen.value = false
     collapsedStages.value = {}
-    quizOpen.value = false
+    closeQuiz()
     checkinOpen.value = false
   }
   try {
@@ -669,6 +700,7 @@ async function deleteNode(nodeId: string) {
   error.value = ''
   try {
     await api(`/api/v1/roadmaps/${activeId.value}/nodes/${nodeId}`, { method: 'DELETE' })
+    if (quizNode.value?.id === nodeId) closeQuiz()
     await openRoadmap(activeId.value)
     await loadList()
   } catch (err) {
@@ -676,29 +708,197 @@ async function deleteNode(nodeId: string) {
   }
 }
 
-async function openNodeQuiz(node: NodeView) {
-  quizOpen.value = true
-  quizTitle.value = node.title
-  quizText.value = ''
-  quizBusy.value = true
+function stopQuizGeneration() {
+  quizAbort?.abort()
+  quizAbort = null
+  quizBusy.value = false
+}
+
+function closeQuiz() {
+  stopQuizGeneration()
+  quizListToken++
+  quizOpen.value = false
+  quizExpanded.value = false
+  quizNode.value = null
+  quizRecords.value = []
+  quizSelectedId.value = null
+  quizDraft.value = ''
+  quizError.value = ''
+  quizLoadingList.value = false
+}
+
+onBeforeUnmount(() => {
+  stopQuizGeneration()
+})
+
+function setNodeQuizCount(nodeId: string, deltaOrValue: { delta?: number; value?: number }) {
+  if (!detail.value) return
+  const allNodes = [
+    ...detail.value.unstaged_nodes,
+    ...detail.value.stages.flatMap((s) => s.nodes),
+  ]
+  const found = allNodes.find((n) => n.id === nodeId)
+  if (!found) return
+  if (typeof deltaOrValue.value === 'number') {
+    found.quiz_count = Math.max(0, deltaOrValue.value)
+  } else if (typeof deltaOrValue.delta === 'number') {
+    found.quiz_count = Math.max(0, (found.quiz_count ?? 0) + deltaOrValue.delta)
+  }
+}
+
+function formatQuizTime(raw: string): string {
+  const dt = new Date(raw)
+  if (Number.isNaN(dt.getTime())) return raw
+  const m = String(dt.getMonth() + 1).padStart(2, '0')
+  const d = String(dt.getDate()).padStart(2, '0')
+  const hh = String(dt.getHours()).padStart(2, '0')
+  const mm = String(dt.getMinutes()).padStart(2, '0')
+  return `${m}/${d} ${hh}:${mm}`
+}
+
+async function fetchQuizHistory(roadmapId: string, nodeId: string, selectLatestIfIdle: boolean) {
+  const token = ++quizListToken
+  quizLoadingList.value = true
   try {
+    const items = await api<QuizRecordItem[]>(`/api/v1/roadmaps/${roadmapId}/nodes/${nodeId}/quizzes`)
+    if (token !== quizListToken || activeId.value !== roadmapId || quizNode.value?.id !== nodeId) return
+    const existingIds = new Set(items.map((x) => x.id))
+    const merged = [
+      ...quizRecords.value.filter((x) => !existingIds.has(x.id)),
+      ...items,
+    ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    quizRecords.value = merged
+    setNodeQuizCount(nodeId, { value: merged.length })
+    if (selectLatestIfIdle && !quizSelectedId.value && merged.length) {
+      quizSelectedId.value = merged[0].id
+    }
+  } catch (err) {
+    if (token !== quizListToken) return
+    if (!quizError.value) {
+      quizError.value = err instanceof ApiClientError ? err.message : '加载自测历史记录失败'
+    }
+  } finally {
+    if (token === quizListToken) {
+      quizLoadingList.value = false
+    }
+  }
+}
+
+async function openNodeQuizHistory(node: NodeView) {
+  if (!activeId.value) return
+  const switching = quizNode.value?.id !== node.id
+  if (switching) {
+    stopQuizGeneration()
+    quizRecords.value = []
+    quizSelectedId.value = null
+    quizDraft.value = ''
+  }
+  quizNode.value = node
+  quizError.value = ''
+  quizOpen.value = true
+  await nextTick()
+  if (!quizExpanded.value) {
+    quizCardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
+  await fetchQuizHistory(activeId.value, node.id, true)
+}
+
+async function generateQuizForNode(node: NodeView) {
+  if (!activeId.value) return
+  const roadmapId = activeId.value
+  const switching = quizNode.value?.id !== node.id
+  stopQuizGeneration()
+  const ctrl = new AbortController()
+  quizAbort = ctrl
+  if (switching) {
+    quizRecords.value = []
+  }
+  quizNode.value = node
+  quizOpen.value = true
+  quizDraft.value = ''
+  quizError.value = ''
+  quizSelectedId.value = 'draft'
+  quizBusy.value = true
+
+  await nextTick()
+  if (quizAbort !== ctrl || ctrl.signal.aborted) return
+  if (!quizExpanded.value) {
+    quizCardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
+
+  void fetchQuizHistory(roadmapId, node.id, false)
+
+  try {
+    let savedItem: QuizRecordItem | null = null
     await postSSE(
-      '/api/v1/ai/assist',
-      {
-        action: 'quiz',
-        selection_md: `学习节点：${node.title}\n难度：${diffLabels[node.difficulty] || node.difficulty}\n预计学时：${node.estimated_hours ?? '未指定'} 小时`,
-      },
+      `/api/v1/roadmaps/${roadmapId}/nodes/${node.id}/quizzes`,
+      {},
       ({ event, data }) => {
+        if (quizAbort !== ctrl) return
         if (event === 'delta') {
           const payload = data as { content?: string }
-          if (payload?.content) quizText.value += payload.content
+          if (payload?.content) quizDraft.value += payload.content
+        } else if (event === 'error') {
+          const payload = data as { message?: string }
+          quizError.value = payload?.message || '生成自测题失败，请稍后重试'
+        } else if (event === 'done') {
+          const payload = data as { quiz?: QuizRecordItem }
+          if (payload?.quiz) {
+            savedItem = payload.quiz
+          }
         }
       },
+      ctrl.signal,
     )
+    if (quizAbort !== ctrl) return
+    if (savedItem) {
+      const saved: QuizRecordItem = savedItem
+      const next = [saved, ...quizRecords.value.filter((x) => x.id !== saved.id)]
+      quizRecords.value = next
+      setNodeQuizCount(node.id, { value: next.length })
+      if (quizSelectedId.value === 'draft') {
+        quizSelectedId.value = saved.id
+      }
+      quizDraft.value = ''
+    } else if (!quizDraft.value.trim() && !quizError.value) {
+      quizError.value = '模型未返回自测题内容，请检查模型配置或稍后重试'
+    }
   } catch (err) {
-    quizText.value = err instanceof ApiClientError ? err.message : '生成自测题失败（请确认已配置 Chat 模型）'
+    if (quizAbort !== ctrl || (err as Error)?.name === 'AbortError') return
+    quizError.value = err instanceof ApiClientError ? err.message : '生成自测题请求失败（请检查网络连接或后端服务）'
   } finally {
-    quizBusy.value = false
+    if (quizAbort === ctrl) {
+      quizBusy.value = false
+      quizAbort = null
+    }
+  }
+}
+
+async function openNodeQuiz(node: NodeView) {
+  await generateQuizForNode(node)
+}
+
+async function deleteQuizRecord(quizId: string) {
+  if (!activeId.value || !quizNode.value) return
+  const ok = await confirmDialog({
+    title: '删除自测记录',
+    message: '确定删除这条已保存的自测题记录吗？删除后无法恢复。',
+    confirmText: '删除',
+    tone: 'danger',
+  })
+  if (!ok) return
+  const roadmapId = activeId.value
+  const nodeId = quizNode.value.id
+  try {
+    await api(`/api/v1/roadmaps/${roadmapId}/nodes/${nodeId}/quizzes/${quizId}`, { method: 'DELETE' })
+    const next = quizRecords.value.filter((r) => r.id !== quizId)
+    quizRecords.value = next
+    setNodeQuizCount(nodeId, { value: next.length })
+    if (quizSelectedId.value === quizId) {
+      quizSelectedId.value = next[0]?.id ?? (quizBusy.value ? 'draft' : null)
+    }
+  } catch (err) {
+    quizError.value = err instanceof ApiClientError ? err.message : '删除自测记录失败'
   }
 }
 
@@ -1333,7 +1533,17 @@ onMounted(() => void loadList())
                   </div>
 
                   <div class="rm-node-actions">
-                    <button type="button" class="rm-mini-btn" title="AI 生成本节点自测题" @click="openNodeQuiz(node)">
+                    <button
+                      v-if="(node.quiz_count ?? 0) > 0"
+                      type="button"
+                      class="rm-mini-btn quiz-hist"
+                      title="查看本节点已生成的自测题记录"
+                      @click="openNodeQuizHistory(node)"
+                    >
+                      <History :size="12" />
+                      <span>记录 {{ node.quiz_count }}</span>
+                    </button>
+                    <button type="button" class="rm-mini-btn" title="AI 新生成一份本节点自测题" @click="openNodeQuiz(node)">
                       <Sparkles :size="12" />
                       <span>自测</span>
                     </button>
@@ -1354,15 +1564,93 @@ onMounted(() => void loadList())
           </div>
 
           <aside class="rm-split-side">
-            <section v-if="quizOpen" class="rm-side-card rm-quiz-card">
+            <section v-if="quizOpen" ref="quizCardRef" class="rm-side-card rm-quiz-card">
               <div class="rm-side-head">
                 <h3><Sparkles :size="13" class="rm-spark" /> 节点自测</h3>
-                <button type="button" class="rm-icon-btn" aria-label="关闭自测" @click="quizOpen = false"><X :size="13" /></button>
+                <div class="rm-quiz-head-btns">
+                  <button
+                    type="button"
+                    class="rm-icon-btn"
+                    title="放大查看与管理历史记录"
+                    aria-label="放大自测"
+                    @click="quizExpanded = true"
+                  >
+                    <Maximize2 :size="13" />
+                  </button>
+                  <button type="button" class="rm-icon-btn" aria-label="关闭自测" @click="closeQuiz"><X :size="13" /></button>
+                </div>
               </div>
-              <p class="rm-quiz-target">{{ quizTitle }}</p>
+              <p class="rm-quiz-target">{{ quizNode?.title || '' }}</p>
+
+              <div class="rm-quiz-toolbar">
+                <button
+                  v-if="quizBusy"
+                  type="button"
+                  class="rm-mini-btn danger"
+                  @click="stopQuizGeneration"
+                >
+                  <Square :size="11" />
+                  <span>停止</span>
+                </button>
+                <button
+                  v-else-if="quizNode"
+                  type="button"
+                  class="rm-mini-btn"
+                  title="再生成一份新自测题"
+                  @click="generateQuizForNode(quizNode)"
+                >
+                  <RotateCw :size="11" />
+                  <span>再次生成</span>
+                </button>
+                <button
+                  type="button"
+                  class="rm-mini-btn"
+                  @click="quizExpanded = true"
+                >
+                  <Maximize2 :size="11" />
+                  <span>放大</span>
+                </button>
+                <button
+                  v-if="activeQuizRecord"
+                  type="button"
+                  class="rm-mini-btn icon danger"
+                  title="删除当前记录"
+                  aria-label="删除当前记录"
+                  @click="deleteQuizRecord(activeQuizRecord.id)"
+                >
+                  <Trash2 :size="12" />
+                </button>
+              </div>
+
+              <div v-if="quizRecords.length || quizBusy" class="rm-quiz-history">
+                <button
+                  v-if="quizBusy || (quizSelectedId === 'draft' && quizDraft)"
+                  type="button"
+                  class="rm-quiz-chip"
+                  :class="{ active: quizSelectedId === 'draft' }"
+                  @click="quizSelectedId = 'draft'"
+                >
+                  {{ quizBusy ? '生成中…' : '草稿' }}
+                </button>
+                <button
+                  v-for="(rec, idx) in quizRecords"
+                  :key="rec.id"
+                  type="button"
+                  class="rm-quiz-chip"
+                  :class="{ active: quizSelectedId === rec.id }"
+                  :title="`${rec.model_name ? rec.model_name + ' · ' : ''}${formatQuizTime(rec.created_at)}`"
+                  @click="quizSelectedId = rec.id"
+                >
+                  #{{ quizRecords.length - idx }} · {{ formatQuizTime(rec.created_at) }}
+                </button>
+              </div>
+
+              <p v-if="quizError" class="rm-err">{{ quizError }}</p>
               <!-- eslint-disable-next-line vue/no-v-html -->
-              <div v-if="quizText" class="rm-md rm-quiz-out" v-html="renderMarkdown(quizText)" />
+              <div v-if="quizDisplayText" class="rm-md rm-quiz-out" v-html="renderMarkdown(quizDisplayText)" />
               <p v-else-if="quizBusy" class="rm-sub">AI 正在生成自测题…</p>
+              <p v-else-if="quizLoadingList" class="rm-sub">正在加载历史记录…</p>
+              <p v-else-if="!quizError" class="rm-sub">暂无已保存的自测题记录，点击「再次生成」开始。</p>
             </section>
 
             <section v-if="checkinOpen" class="rm-side-card">
@@ -1457,6 +1745,24 @@ onMounted(() => void loadList())
       :space-id="props.spaceId"
       @close="importOpen = false"
       @imported="onRoadmapImported"
+    />
+
+    <RoadmapQuizModal
+      :open="quizExpanded && quizOpen"
+      :node-title="quizNode?.title || ''"
+      :node-meta="quizNodeMeta"
+      :records="quizRecords"
+      :selected-id="quizSelectedId"
+      :draft-text="quizDraft"
+      :busy="quizBusy"
+      :loading-list="quizLoadingList"
+      :error="quizError"
+      @close="closeQuiz"
+      @restore="quizExpanded = false"
+      @select="quizSelectedId = $event"
+      @generate="quizNode && generateQuizForNode(quizNode)"
+      @stop="stopQuizGeneration"
+      @delete="deleteQuizRecord"
     />
   </div>
 </template>
@@ -2544,7 +2850,7 @@ onMounted(() => void loadList())
 /* 详情主侧分栏（基于容器宽度自适应，避免右侧 AI 栏展开时挤爆） */
 .rm-split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 296px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 16px;
   align-items: start;
   min-width: 0;
@@ -2936,10 +3242,121 @@ onMounted(() => void loadList())
   background: var(--accent-soft);
 }
 
+.rm-quiz-head-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rm-quiz-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rm-quiz-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 76px;
+  overflow: auto;
+}
+
+.rm-quiz-chip {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.rm-quiz-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.rm-quiz-chip.active {
+  border-color: var(--accent-primary);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.rm-mini-btn.quiz-hist {
+  border-color: color-mix(in srgb, var(--accent-primary) 35%, var(--border-subtle));
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
 .rm-quiz-out {
-  max-height: 360px;
+  max-height: 520px;
   overflow: auto;
   color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.68;
+  padding-right: 4px;
+}
+
+.rm-quiz-out :deep(h1),
+.rm-quiz-out :deep(h2),
+.rm-quiz-out :deep(h3),
+.rm-quiz-out :deep(h4) {
+  margin: 12px 0 6px;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.rm-quiz-out :deep(*:first-child) {
+  margin-top: 0;
+}
+
+.rm-quiz-out :deep(p) {
+  margin: 0 0 8px;
+}
+
+.rm-quiz-out :deep(pre) {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  overflow: auto;
+}
+
+.rm-quiz-out :deep(pre code) {
+  padding: 0;
+  background: transparent;
+}
+
+.rm-quiz-out :deep(blockquote) {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent-primary);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+}
+
+.rm-quiz-out :deep(details) {
+  margin: 8px 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-canvas);
+}
+
+.rm-quiz-out :deep(summary) {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent-primary);
+}
+
+.rm-quiz-out :deep(details[open] summary) {
+  margin-bottom: 6px;
 }
 
 .rm-checkin-form {

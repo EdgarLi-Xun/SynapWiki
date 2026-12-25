@@ -13,12 +13,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
+	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
+	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
 // Handler 暴露路线图与学习打卡 HTTP 接口。
 type Handler struct {
-	svc *Service
+	svc    *Service
+	models *modelcfg.Service
+	llmCli *llm.Client
 }
 
 // NewHandler 创建处理器。

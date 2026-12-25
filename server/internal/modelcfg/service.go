@@ -404,7 +404,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (PublicModel, e
 	if len(extra) == 0 {
 		extra = json.RawMessage(`{}`)
 	}
-	if !json.Valid(extra) {
+	if _, _, err := parseEndpointExtra(extra); err != nil {
 		return PublicModel{}, ErrInvalid
 	}
 	var encrypted []byte
@@ -509,7 +509,7 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, input UpdateInput) (
 	}
 	extra := raw.extraConfig
 	if len(input.ExtraConfig) > 0 {
-		if !json.Valid(input.ExtraConfig) {
+		if _, _, err := parseEndpointExtra(input.ExtraConfig); err != nil {
 			return PublicModel{}, ErrInvalid
 		}
 		extra = input.ExtraConfig
@@ -774,6 +774,10 @@ func (s *Service) resolveByID(ctx context.Context, id uuid.UUID, modelType strin
 	if epType == "" && len(raw.modelTypes) > 0 {
 		epType = raw.modelTypes[0]
 	}
+	reasoningEffort, maxTokens, err := parseEndpointExtra(raw.extraConfig)
+	if err != nil {
+		return ResolvedModel{}, fmt.Errorf("parse extra_config: %w", err)
+	}
 	return ResolvedModel{
 		ID:           raw.id,
 		EmbeddingDim: dim,
@@ -784,8 +788,49 @@ func (s *Service) resolveByID(ctx context.Context, id uuid.UUID, modelType strin
 			APIKey:          apiKey,
 			ModelType:       epType,
 			IsLocal:         raw.isLocal,
+			ReasoningEffort: reasoningEffort,
+			MaxTokens:       maxTokens,
 		},
 	}, nil
+}
+
+func parseEndpointExtra(raw json.RawMessage) (string, int, error) {
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return "", 0, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return "", 0, ErrInvalid
+	}
+	var (
+		effort    string
+		maxTokens int
+	)
+	if v, ok := obj["reasoning_effort"]; ok {
+		trimmed := strings.TrimSpace(string(v))
+		if trimmed != "" && trimmed != "null" {
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return "", 0, ErrInvalid
+			}
+			s = strings.TrimSpace(s)
+			if len(s) > 32 || strings.ContainsAny(s, " \t\r\n") {
+				return "", 0, ErrInvalid
+			}
+			effort = s
+		}
+	}
+	if v, ok := obj["max_tokens"]; ok {
+		trimmed := strings.TrimSpace(string(v))
+		if trimmed != "" && trimmed != "null" {
+			var n int64
+			if err := json.Unmarshal(v, &n); err != nil || n <= 0 {
+				return "", 0, ErrInvalid
+			}
+			maxTokens = int(n)
+		}
+	}
+	return effort, maxTokens, nil
 }
 
 type scanner interface {

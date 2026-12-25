@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
+	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
 	"github.com/synapwiki/synapwiki/server/internal/rag/retriever"
 	"github.com/synapwiki/synapwiki/server/internal/security"
 )
@@ -255,7 +256,7 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 	ttftMs := -1
 	var answerBuf strings.Builder
 
-	usage, streamErr := h.svc.llmCli.ChatStream(r.Context(), chatModel.Endpoint, messages, 2048, func(delta string) error {
+	usage, streamErr := h.svc.llmCli.ChatStream(r.Context(), chatModel.Endpoint, messages, 4096, func(delta string) error {
 		if ttftMs < 0 {
 			ttftMs = int(time.Since(start).Milliseconds())
 		}
@@ -264,8 +265,15 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if streamErr != nil && r.Context().Err() == nil {
-		slog.Error("qa stream error", "request_id", httpx.RequestIDFrom(r), "err", streamErr)
-		writeSSE(w, flusher, "error", map[string]any{"code": "LLM_STREAM_FAILED", "message": "模型生成中断，请检查模型配置后重试"})
+		slog.Error("qa stream error",
+			"request_id", httpx.RequestIDFrom(r),
+			"model", chatModel.Endpoint.ModelIdentifier,
+			"prompt_tokens", usage.PromptTokens,
+			"completion_tokens", usage.CompletionTokens,
+			"err", streamErr,
+		)
+		code, msg := streamErrorPayload(streamErr, "模型生成中断，请检查模型配置后重试")
+		writeSSE(w, flusher, "error", map[string]any{"code": code, "message": msg})
 	}
 	if ttftMs < 0 {
 		ttftMs = int(time.Since(start).Milliseconds())
@@ -299,7 +307,12 @@ func (h *Handler) Assist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	chatModel, hasChat, err := h.svc.models.DefaultChat(r.Context())
-	if err != nil || !hasChat {
+	if err != nil {
+		slog.Error("load default chat model error", "request_id", httpx.RequestIDFrom(r), "err", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "读取默认 Chat 模型失败")
+		return
+	}
+	if !hasChat {
 		httpx.Error(w, r, http.StatusServiceUnavailable, "NO_CHAT_MODEL", "请先在系统设置中配置默认 Chat 对话模型")
 		return
 	}
@@ -319,18 +332,46 @@ func (h *Handler) Assist(w http.ResponseWriter, r *http.Request) {
 	}
 	writeSSE(w, flusher, "meta", map[string]any{"action": input.Action, "redacted_count": redactedCount})
 	start := time.Now()
-	usage, streamErr := h.svc.llmCli.ChatStream(r.Context(), chatModel.Endpoint, messages, 1024, func(delta string) error {
+	ttftMs := int64(-1)
+	contentBytes := 0
+	usage, streamErr := h.svc.llmCli.ChatStream(r.Context(), chatModel.Endpoint, messages, 4096, func(delta string) error {
+		if ttftMs < 0 {
+			ttftMs = time.Since(start).Milliseconds()
+		}
+		contentBytes += len(delta)
 		writeSSE(w, flusher, "delta", map[string]any{"content": delta})
 		return nil
 	})
+	if ttftMs < 0 {
+		ttftMs = time.Since(start).Milliseconds()
+	}
 	if streamErr != nil && r.Context().Err() == nil {
-		slog.Error("ai assist error", "request_id", httpx.RequestIDFrom(r), "err", streamErr)
-		writeSSE(w, flusher, "error", map[string]any{"code": "LLM_STREAM_FAILED", "message": "AI 辅助生成失败"})
+		slog.Error("ai assist error",
+			"request_id", httpx.RequestIDFrom(r),
+			"action", input.Action,
+			"model", chatModel.Endpoint.ModelIdentifier,
+			"prompt_tokens", usage.PromptTokens,
+			"completion_tokens", usage.CompletionTokens,
+			"content_bytes", contentBytes,
+			"err", streamErr,
+		)
+		code, msg := streamErrorPayload(streamErr, "AI 辅助生成失败")
+		writeSSE(w, flusher, "error", map[string]any{"code": code, "message": msg})
+	} else {
+		slog.Info("ai assist completed",
+			"request_id", httpx.RequestIDFrom(r),
+			"action", input.Action,
+			"model", chatModel.Endpoint.ModelIdentifier,
+			"prompt_tokens", usage.PromptTokens,
+			"completion_tokens", usage.CompletionTokens,
+			"content_bytes", contentBytes,
+			"duration_ms", time.Since(start).Milliseconds(),
+		)
 	}
 	writeSSE(w, flusher, "done", map[string]any{
 		"prompt_tokens":     usage.PromptTokens,
 		"completion_tokens": usage.CompletionTokens,
-		"ttft_ms":           time.Since(start).Milliseconds(),
+		"ttft_ms":           ttftMs,
 	})
 }
 
@@ -376,6 +417,17 @@ func (h *Handler) shouldRedactCloud(r *http.Request, items []retriever.ChunkHit,
 		}
 	}
 	return false
+}
+
+func streamErrorPayload(err error, fallback string) (string, string) {
+	switch {
+	case errors.Is(err, llm.ErrReasoningCutoff):
+		return "LLM_REASONING_EXHAUSTED", "模型思考内容耗尽输出上限，未生成正文；请重试或切换其他对话模型"
+	case errors.Is(err, llm.ErrEmptyContent):
+		return "LLM_EMPTY_CONTENT", "模型未返回正文内容，请稍后重试或检查模型配置"
+	default:
+		return "LLM_STREAM_FAILED", fallback
+	}
 }
 
 func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload any) {

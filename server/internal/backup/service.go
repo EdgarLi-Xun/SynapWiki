@@ -471,7 +471,7 @@ func spaceTableQuery(table string, scopeSpaceID *uuid.UUID) (whereClause string,
 		return " WHERE t.id = $1", false
 	case "space_members", "documents", "attachments", "roadmaps", "document_chunks":
 		return " WHERE t.space_id = $1", false
-	case "roadmap_stages", "roadmap_nodes":
+	case "roadmap_stages", "roadmap_nodes", "roadmap_node_quizzes":
 		return " WHERE t.roadmap_id IN (SELECT id FROM roadmaps WHERE space_id = $1)", false
 	case "user_node_progress":
 		return " WHERE t.node_id IN (SELECT rn.id FROM roadmap_nodes rn JOIN roadmaps r ON r.id = rn.roadmap_id WHERE r.space_id = $1)", false

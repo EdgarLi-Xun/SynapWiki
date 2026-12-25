@@ -25,6 +25,7 @@ export type ModelFormInitial = {
   model_identifier?: string
   embedding_dim?: number | null
   is_local?: boolean
+  extra_config?: Record<string, unknown> | null
 }
 
 const props = defineProps<{
@@ -54,6 +55,8 @@ const formBaseURL = ref('http://127.0.0.1:11434')
 const formIdentifier = ref('')
 const formAPIKey = ref('')
 const formEmbedDim = ref<number | undefined>(undefined)
+const formReasoningEffort = ref('')
+const formMaxTokens = ref<number | undefined>(undefined)
 const formIsLocal = ref(true)
 const formModelTypes = ref<ModelType[]>(['chat'])
 const formDefaultFor = ref<ModelType[]>([])
@@ -71,6 +74,9 @@ function hydrate() {
   formIdentifier.value = props.initial.model_identifier ?? defaultIdentifierFor(initTypes)
   formAPIKey.value = ''
   formEmbedDim.value = props.initial.embedding_dim ?? (initTypes.includes('embedding') ? 1024 : undefined)
+  const extra = props.initial.extra_config && typeof props.initial.extra_config === 'object' ? props.initial.extra_config : {}
+  formReasoningEffort.value = typeof extra.reasoning_effort === 'string' ? extra.reasoning_effort : ''
+  formMaxTokens.value = typeof extra.max_tokens === 'number' && Number.isInteger(extra.max_tokens) && extra.max_tokens > 0 ? extra.max_tokens : undefined
   formIsLocal.value = props.initial.is_local ?? true
   formModelTypes.value = initTypes
   formDefaultFor.value = orderTypes((props.initial.default_for ?? []).filter((t) => initTypes.includes(t)))
@@ -180,6 +186,25 @@ function handleSubmit() {
   if (selectedTypes.includes('embedding') && formEmbedDim.value) {
     payload.embedding_dim = Number(formEmbedDim.value)
   }
+  const nextExtra: Record<string, unknown> =
+    props.initial.extra_config && typeof props.initial.extra_config === 'object' && !Array.isArray(props.initial.extra_config)
+      ? { ...props.initial.extra_config }
+      : {}
+  if (selectedTypes.includes('chat')) {
+    const effort = formReasoningEffort.value.trim()
+    if (effort) {
+      nextExtra.reasoning_effort = effort
+    } else {
+      delete nextExtra.reasoning_effort
+    }
+    const maxTok = Number(formMaxTokens.value)
+    if (Number.isInteger(maxTok) && maxTok > 0) {
+      nextExtra.max_tokens = maxTok
+    } else {
+      delete nextExtra.max_tokens
+    }
+  }
+  payload.extra_config = nextExtra
   if (!props.isEdit || formAPIKey.value.trim()) {
     payload.api_key = formAPIKey.value.trim()
   }
@@ -260,6 +285,23 @@ function handleSubmit() {
         向量维度（可选，探活自动检测）
         <input v-model.number="formEmbedDim" type="number" min="1" placeholder="768 / 1024 / 1536" />
       </label>
+      <template v-if="formModelTypes.includes('chat')">
+        <label>
+          思考强度 reasoning_effort（可选）
+          <select v-model="formReasoningEffort">
+            <option value="">默认（MiniMax-M4 自动为 low）</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+            <option value="xhigh">xhigh</option>
+            <option value="max">max</option>
+          </select>
+        </label>
+        <label>
+          最大输出 max_tokens（可选）
+          <input v-model.number="formMaxTokens" type="number" min="1" step="1" placeholder="默认 4096（MiniMax-M4 为 16384）" />
+        </label>
+      </template>
       <label class="full">
         API Key {{ isEdit ? '（留空保留原密钥）' : '（本地 Ollama 可留空）' }}
         <input v-model="formAPIKey" type="password" autocomplete="new-password" placeholder="sk-..." />
@@ -289,7 +331,7 @@ function handleSubmit() {
 .grid-form label { display: grid; gap: 5px; font-size: 12px; color: var(--text-muted); }
 .grid-form label.full, .form-actions.full, .cap-section.full { grid-column: 1 / -1; }
 .grid-form label.checkbox { display: flex; align-items: center; gap: 8px; color: var(--text-primary); }
-.grid-form input[type='text'], .grid-form input[type='password'], .grid-form input[type='number'], .grid-form input:not([type]) { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.grid-form input[type='text'], .grid-form input[type='password'], .grid-form input[type='number'], .grid-form input:not([type]), .grid-form select { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
 .cap-section { display: grid; gap: 8px; }
 .cap-section-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .group-label { font-size: 12px; color: var(--text-muted); }

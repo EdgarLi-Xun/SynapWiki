@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -130,4 +131,165 @@ func TestChatStreamAndRerank(t *testing.T) {
 	if err != nil || len(items) != 2 || items[0].Index != 1 || items[0].Score < 0.9 {
 		t.Fatalf("rerank: %+v err=%v", items, err)
 	}
+}
+
+func TestChatStreamReasoningCutoffAndErrors(t *testing.T) {
+	t.Run("openai reasoning exhausts max_tokens", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking...\"},\"finish_reason\":\"length\"}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":257,\"completion_tokens\":1024}}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		}))
+		defer srv.Close()
+
+		client := NewClient(5 * time.Second)
+		usage, err := client.ChatStream(context.Background(), Endpoint{
+			Provider:        "openai",
+			BaseURL:         srv.URL + "/v1",
+			ModelIdentifier: "MiniMax-M4",
+		}, []Message{{Role: "user", Content: "quiz"}}, 1024, func(string) error { return nil })
+		if !errors.Is(err, ErrReasoningCutoff) {
+			t.Fatalf("expected ErrReasoningCutoff, got %v", err)
+		}
+		if usage.CompletionTokens != 1024 || usage.PromptTokens != 257 {
+			t.Fatalf("unexpected usage: %+v", usage)
+		}
+	})
+
+	t.Run("openai sse inline error redacts api key", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"error\":{\"message\":\"rate limit for sk-secret-abc\"}}\n\n"))
+		}))
+		defer srv.Close()
+
+		client := NewClient(5 * time.Second)
+		_, err := client.ChatStream(context.Background(), Endpoint{
+			Provider:        "openai",
+			BaseURL:         srv.URL + "/v1",
+			ModelIdentifier: "MiniMax-M4",
+			APIKey:          "sk-secret-abc",
+		}, []Message{{Role: "user", Content: "quiz"}}, 4096, func(string) error { return nil })
+		if err == nil || !strings.Contains(err.Error(), "upstream stream error") || strings.Contains(err.Error(), "sk-secret-abc") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("ollama thinking without content and inline error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/chat":
+				_, _ = w.Write([]byte("{\"message\":{\"thinking\":\"step 1\"},\"done\":false}\n"))
+				_, _ = w.Write([]byte("{\"message\":{\"content\":\"\"},\"done_reason\":\"length\",\"done\":true,\"prompt_eval_count\":10,\"eval_count\":50}\n"))
+			}
+		}))
+		defer srv.Close()
+
+		client := NewClient(5 * time.Second)
+		_, err := client.ChatStream(context.Background(), Endpoint{
+			Provider:        "ollama",
+			BaseURL:         srv.URL,
+			ModelIdentifier: "qwen3:8b",
+			IsLocal:         true,
+		}, []Message{{Role: "user", Content: "quiz"}}, 1024, func(string) error { return nil })
+		if !errors.Is(err, ErrReasoningCutoff) {
+			t.Fatalf("expected ErrReasoningCutoff for ollama, got %v", err)
+		}
+	})
+
+	t.Run("openai reasoning followed by content succeeds", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"plan\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"1. Q1\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		}))
+		defer srv.Close()
+
+		client := NewClient(5 * time.Second)
+		var out strings.Builder
+		_, err := client.ChatStream(context.Background(), Endpoint{
+			Provider:        "openai",
+			BaseURL:         srv.URL + "/v1",
+			ModelIdentifier: "MiniMax-M4",
+		}, []Message{{Role: "user", Content: "quiz"}}, 4096, func(delta string) error {
+			out.WriteString(delta)
+			return nil
+		})
+		if err != nil || out.String() != "1. Q1" {
+			t.Fatalf("out=%q err=%v", out.String(), err)
+		}
+	})
+
+	t.Run("openai non-sse json error body", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("{\"error\":{\"message\":\"quota exceeded\"}}\n"))
+		}))
+		defer srv.Close()
+
+		client := NewClient(5 * time.Second)
+		_, err := client.ChatStream(context.Background(), Endpoint{
+			Provider:        "openai",
+			BaseURL:         srv.URL + "/v1",
+			ModelIdentifier: "MiniMax-M4",
+		}, []Message{{Role: "user", Content: "quiz"}}, 4096, func(string) error { return nil })
+		if err == nil || !strings.Contains(err.Error(), "quota exceeded") {
+			t.Fatalf("expected quota exceeded error, got %v", err)
+		}
+	})
+}
+
+func TestChatStreamReasoningEffortAndMaxTokens(t *testing.T) {
+	captureBody := func(t *testing.T, ep Endpoint, fallbackMax int) map[string]any {
+		t.Helper()
+		var captured map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+				t.Errorf("decode req: %v", err)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		}))
+		defer srv.Close()
+
+		ep.BaseURL = srv.URL + "/v1"
+		client := NewClient(5 * time.Second)
+		if _, err := client.ChatStream(context.Background(), ep, []Message{{Role: "user", Content: "hi"}}, fallbackMax, func(string) error { return nil }); err != nil {
+			t.Fatalf("ChatStream: %v", err)
+		}
+		return captured
+	}
+
+	t.Run("minimax-m4 defaults", func(t *testing.T) {
+		body := captureBody(t, Endpoint{Provider: "openai", ModelIdentifier: "MiniMax-M4"}, 4096)
+		if body["max_tokens"] != float64(16384) || body["reasoning_effort"] != "low" {
+			t.Fatalf("unexpected defaults: %+v", body)
+		}
+	})
+
+	t.Run("minimax-m4 respects explicit extra config", func(t *testing.T) {
+		body := captureBody(t, Endpoint{
+			Provider:        "openai",
+			ModelIdentifier: "MiniMax-M4-Highspeed",
+			ReasoningEffort: "medium",
+			MaxTokens:       8192,
+		}, 4096)
+		if body["max_tokens"] != float64(8192) || body["reasoning_effort"] != "medium" {
+			t.Fatalf("unexpected overrides: %+v", body)
+		}
+	})
+
+	t.Run("standard model omits reasoning_effort when unset", func(t *testing.T) {
+		body := captureBody(t, Endpoint{Provider: "openai", ModelIdentifier: "gpt-4o-mini"}, 4096)
+		if body["max_tokens"] != float64(4096) {
+			t.Fatalf("unexpected max_tokens: %+v", body)
+		}
+		if _, exists := body["reasoning_effort"]; exists {
+			t.Fatalf("reasoning_effort must be omitted for non-reasoning default: %+v", body)
+		}
+	})
 }

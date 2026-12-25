@@ -1,6 +1,7 @@
 package modelcfg
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -163,5 +164,36 @@ func TestValidateBaseURLAndPresets(t *testing.T) {
 	}
 	if !hasVLM {
 		t.Fatal("expected ollama preset to provide default_vlm")
+	}
+}
+
+func TestParseEndpointExtra(t *testing.T) {
+	effort, maxTok, err := parseEndpointExtra(nil)
+	if err != nil || effort != "" || maxTok != 0 {
+		t.Fatalf("empty got effort=%q maxTok=%d err=%v", effort, maxTok, err)
+	}
+
+	effort, maxTok, err = parseEndpointExtra(json.RawMessage(`{"reasoning_effort":"medium","max_tokens":16384,"custom":"kept"}`))
+	if err != nil || effort != "medium" || maxTok != 16384 {
+		t.Fatalf("valid got effort=%q maxTok=%d err=%v", effort, maxTok, err)
+	}
+
+	effort, maxTok, err = parseEndpointExtra(json.RawMessage(`{"reasoning_effort":null,"max_tokens":null}`))
+	if err != nil || effort != "" || maxTok != 0 {
+		t.Fatalf("nulls got effort=%q maxTok=%d err=%v", effort, maxTok, err)
+	}
+
+	for _, bad := range []string{
+		`[]`,
+		`{"max_tokens":0}`,
+		`{"max_tokens":-5}`,
+		`{"max_tokens":12.5}`,
+		`{"max_tokens":"4096"}`,
+		`{"reasoning_effort":123}`,
+		`{"reasoning_effort":"low high"}`,
+	} {
+		if _, _, err := parseEndpointExtra(json.RawMessage(bad)); err == nil {
+			t.Fatalf("expected invalid extra_config rejected: %s", bad)
+		}
 	}
 }

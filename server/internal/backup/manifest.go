@@ -32,6 +32,7 @@ var ExportTables = []string{
 	"roadmaps",
 	"roadmap_stages",
 	"roadmap_nodes",
+	"roadmap_node_quizzes",
 	"user_node_progress",
 	"learning_checkins",
 	"qa_conversations",

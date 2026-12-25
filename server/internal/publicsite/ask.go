@@ -212,7 +212,7 @@ func (h *Handler) AskPublicShare(w http.ResponseWriter, r *http.Request) {
 
 	var ans strings.Builder
 	cli := llm.NewClient(30 * time.Second)
-	usage, err := cli.ChatStream(r.Context(), resolved.Endpoint, msgs, 600, func(delta string) error {
+	usage, err := cli.ChatStream(r.Context(), resolved.Endpoint, msgs, 4096, func(delta string) error {
 		ans.WriteString(delta)
 		return nil
 	})

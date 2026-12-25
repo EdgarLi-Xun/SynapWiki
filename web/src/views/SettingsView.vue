@@ -29,6 +29,7 @@ type PublicModel = {
   dim_warning?: string
   is_local: boolean
   is_default?: boolean
+  extra_config?: Record<string, unknown> | null
 }
 
 type ProtocolTestResult = {
@@ -220,6 +221,7 @@ function toggleEdit(item: PublicModel) {
     model_identifier: item.model_identifier,
     embedding_dim: item.embedding_dim,
     is_local: item.is_local,
+    extra_config: item.extra_config ?? {},
   }
   editingId.value = item.id
 }

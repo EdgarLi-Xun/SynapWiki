@@ -506,7 +506,7 @@ func (h *Handler) toolAsk(ctx context.Context, principal pat.Principal, raw json
 	}
 	msgs := qa.BuildRAGPrompts(q, citations, in.AllowGeneralFallback)
 	var buf strings.Builder
-	_, err = h.llmCli.ChatStream(ctx, chatModel.Endpoint, msgs, 1536, func(delta string) error {
+	_, err = h.llmCli.ChatStream(ctx, chatModel.Endpoint, msgs, 4096, func(delta string) error {
 		buf.WriteString(delta)
 		return nil
 	})
