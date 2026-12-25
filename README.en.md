@@ -100,4 +100,4 @@ Review the leak-prevention checklist in [CONTRIBUTING.md](./CONTRIBUTING.md) bef
 
 ## License
 
-A license file will be provided with the first public release.
+This project is licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE).
