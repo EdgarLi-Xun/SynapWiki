@@ -14,6 +14,7 @@ const emit = defineEmits<{ wikilink: [target: string] }>()
 const theme = useThemeStore()
 const articleRef = ref<HTMLElement | null>(null)
 const html = ref('')
+let renderSeq = 0
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] || char))
@@ -26,6 +27,7 @@ function preprocessCodeGroups(source: string) {
 }
 
 async function render() {
+  const seq = ++renderSeq
   const mathTokens: string[] = []
   const stashMath = (rendered: string) => {
     const key = `@@SW_MATH_${mathTokens.length}@@`
@@ -53,12 +55,19 @@ async function render() {
     .replace(/\$([^$\n]+?)\$/g, (_, expr) => stashMath(katex.renderToString(expr, { throwOnError: false, trust: false })))
 
   let output = sanitizeHtml(await marked.parse(prepared, { renderer }))
+  if (seq !== renderSeq) return
   mathTokens.forEach((token, idx) => {
     output = output.replace(`@@SW_MATH_${idx}@@`, token)
   })
+  const sameHtml = html.value === output
   html.value = output
   await nextTick()
+  if (seq !== renderSeq) return
+  if (sameHtml && articleRef.value) {
+    articleRef.value.innerHTML = output
+  }
   await enhanceCodeBlocks()
+  if (seq !== renderSeq) return
   enhanceCodeGroups()
   enhanceWikiLinks()
   const mermaidNodes = articleRef.value?.querySelectorAll('.mermaid')
@@ -233,7 +242,7 @@ watch([() => theme.shikiLight, () => theme.shikiDark], () => void render())
 .markdown-body :deep(.code-card) { border: 1px solid var(--border-subtle); border-radius: 9px; overflow: hidden; margin: 12px 0; background: var(--bg-code); }
 .markdown-body :deep(.code-card-head) { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: color-mix(in srgb, var(--bg-elevated) 65%, var(--bg-code)); border-bottom: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-muted); }
 .markdown-body :deep(.code-copy-btn) { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
-.markdown-body :deep(.code-card-body pre) { margin: 0; padding: 12px 0; overflow-x: auto; font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace; font-size: 13px; }
+.markdown-body :deep(.code-card-body pre) { margin: 0; padding: 12px 0; overflow-x: auto; font-family: var(--font-mono); font-size: 13px; }
 .markdown-body :deep(.code-card-body code) { counter-reset: line; display: grid; }
 .markdown-body :deep(.code-card-body .line) { padding: 0 14px 0 0; }
 .markdown-body :deep(.code-card-body .line::before) { counter-increment: line; content: counter(line); display: inline-block; width: 34px; padding-right: 10px; text-align: right; color: var(--text-muted); opacity: 0.65; user-select: none; }

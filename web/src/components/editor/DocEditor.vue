@@ -643,7 +643,7 @@ onBeforeUnmount(() => {
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-height: 460px; }
 .source-wrap { position: relative; min-height: 460px; }
 .source { border: 1px solid var(--border-subtle); border-radius: 10px; overflow: hidden; background: var(--bg-surface); min-height: 460px; }
-.source :deep(.cm-editor) { height: 100%; min-height: 460px; font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace; font-size: 13px; }
+.source :deep(.cm-editor) { height: 100%; min-height: 460px; font-family: var(--font-mono); font-size: 13px; }
 .preview-pane { border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); padding: 16px; overflow: auto; min-height: 460px; }
 .slash { position: absolute; left: 16px; bottom: 16px; z-index: 5; display: grid; gap: 4px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 6px; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3); }
 .slash button { border: 0; background: transparent; color: var(--text-primary); text-align: left; padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
