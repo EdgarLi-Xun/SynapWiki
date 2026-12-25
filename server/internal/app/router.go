@@ -11,43 +11,62 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/config"
+	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
+	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 	"github.com/synapwiki/synapwiki/server/internal/webui"
 )
 
 // NewRouter 组装 API、MCP 占位与内嵌 SPA。
-func NewRouter(cfg config.Config, authHandler *auth.Handler, spaceHandler *space.Handler) http.Handler {
+func NewRouter(cfg config.Config, rt *runtime.Runtime, authHandler *auth.Handler, spaceHandler *space.Handler, docHandler *doc.Handler, assetHandler *asset.Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(chimw.RealIP)
 	r.Use(chimw.Recoverer)
 	r.Use(requestLogger)
 
+	ready := func() bool { return rt != nil && rt.IsReady() }
+
 	r.Get("/healthz", handleHealthz)
 	r.Get("/api/v1/setup/status", authHandler.SetupStatus)
-	r.Post("/api/v1/setup/init", authHandler.SetupInit)
-	r.Post("/api/v1/auth/login", authHandler.Login)
-	r.Post("/api/v1/auth/logout", authHandler.Logout)
-	r.Post("/api/v1/auth/refresh", authHandler.Refresh)
-	r.Post("/api/v1/auth/register", authHandler.Register)
+	r.Post("/api/v1/setup/db/test", authHandler.SetupDBTest)
+	r.Post("/api/v1/setup/db/save", authHandler.SetupDBSave)
+	r.With(middleware.RequireRuntimeReady(ready)).Post("/api/v1/setup/init", authHandler.SetupInit)
 
 	r.Group(func(r chi.Router) {
-		r.Use(middleware.RequireJWT(cfg.JWTSecret))
-		r.With(middleware.RequireAdmin).Post("/api/v1/auth/invites", authHandler.CreateInvite)
-		r.Get("/api/v1/users/me", authHandler.Me)
-		r.Patch("/api/v1/users/me/preferences", authHandler.UpdatePreferences)
-		r.Get("/api/v1/spaces", spaceHandler.List)
-		r.Post("/api/v1/spaces", spaceHandler.Create)
-		r.Patch("/api/v1/spaces/{id}", spaceHandler.Update)
-		r.Post("/api/v1/spaces/{id}/members", spaceHandler.AddMember)
-		r.Delete("/api/v1/spaces/{id}/members/{userId}", spaceHandler.RemoveMember)
+		r.Use(middleware.RequireRuntimeReady(ready))
+		r.Post("/api/v1/auth/login", authHandler.Login)
+		r.Post("/api/v1/auth/logout", authHandler.Logout)
+		r.Post("/api/v1/auth/refresh", authHandler.Refresh)
+		r.Post("/api/v1/auth/register", authHandler.Register)
+
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.RequireJWT(cfg.JWTSecret))
+			r.With(middleware.RequireAdmin).Post("/api/v1/auth/invites", authHandler.CreateInvite)
+			r.Get("/api/v1/users/me", authHandler.Me)
+			r.Patch("/api/v1/users/me/preferences", authHandler.UpdatePreferences)
+			r.Get("/api/v1/spaces", spaceHandler.List)
+			r.Post("/api/v1/spaces", spaceHandler.Create)
+			r.Patch("/api/v1/spaces/{id}", spaceHandler.Update)
+			r.Post("/api/v1/spaces/{id}/members", spaceHandler.AddMember)
+			r.Delete("/api/v1/spaces/{id}/members/{userId}", spaceHandler.RemoveMember)
+			r.Get("/api/v1/spaces/{id}/tree", docHandler.Tree)
+			r.Post("/api/v1/spaces/{id}/documents", docHandler.Create)
+			r.Get("/api/v1/documents/{id}", docHandler.Get)
+			r.Patch("/api/v1/documents/{id}", docHandler.Update)
+			r.Delete("/api/v1/documents/{id}", docHandler.Delete)
+			r.Post("/api/v1/documents/{id}/publish", docHandler.Publish)
+			r.Post("/api/v1/assets", assetHandler.Upload)
+			r.Get("/api/v1/assets/{id}", assetHandler.Get)
+		})
 	})
 
-	r.HandleFunc("/mcp", handleMCPPlaceholder)
+	r.With(middleware.RequireRuntimeReady(ready)).HandleFunc("/mcp", handleMCPPlaceholder)
 	r.Handle("/*", spaHandler())
 	return r
 }

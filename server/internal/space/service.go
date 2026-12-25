@@ -11,22 +11,40 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/synapwiki/synapwiki/server/internal/platform/db/dbgen"
+	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 )
 
 var (
 	ErrNotFound  = errors.New("space not found")
 	ErrForbidden = errors.New("forbidden")
 	ErrInvalid   = errors.New("invalid space")
+	ErrConflict  = errors.New("space conflict")
 )
+
+func isValidVisibility(v string) bool {
+	return v == VisPrivate || v == VisInternal || v == VisLink || v == VisPublic
+}
+
+func isValidDefaultView(v string) bool {
+	return v == "rfc" || v == "tech_doc" || v == "faq" || v == "blog" || v == "roadmap"
+}
+
+func isValidMemberRole(v string) bool {
+	return v == RoleAdmin || v == RoleEditor || v == RoleViewer
+}
 
 // Service 处理空间与成员。
 type Service struct {
-	q *dbgen.Queries
+	rt *runtime.Runtime
 }
 
 // NewService 创建空间服务。
-func NewService(q *dbgen.Queries) *Service {
-	return &Service{q: q}
+func NewService(rt *runtime.Runtime) *Service {
+	return &Service{rt: rt}
+}
+
+func (s *Service) q() *dbgen.Queries {
+	return s.rt.Queries()
 }
 
 // PublicSpace 是对外返回的空间信息。
@@ -74,7 +92,7 @@ type MemberInput struct {
 
 // List 返回当前用户可见空间。
 func (s *Service) List(ctx context.Context, actor Actor) (GroupedSpaces, error) {
-	rows, err := s.q.ListVisibleSpaces(ctx, dbgen.ListVisibleSpacesParams{
+	rows, err := s.q().ListVisibleSpaces(ctx, dbgen.ListVisibleSpacesParams{
 		UserID:  actor.ID,
 		IsAdmin: actor.GlobalRole == RoleAdmin,
 	})
@@ -93,7 +111,7 @@ func (s *Service) List(ctx context.Context, actor Actor) (GroupedSpaces, error) 
 	return out, nil
 }
 
-// Create 创建团队空间。
+// Create 创建团队空间并同事务加入创建者为管理员。
 func (s *Service) Create(ctx context.Context, actor Actor, input CreateInput) (PublicSpace, error) {
 	name := strings.TrimSpace(input.Name)
 	slug := strings.TrimSpace(input.Slug)
@@ -104,11 +122,24 @@ func (s *Service) Create(ctx context.Context, actor Actor, input CreateInput) (P
 	if visibility == "" {
 		visibility = VisPrivate
 	}
+	if !isValidVisibility(visibility) {
+		return PublicSpace{}, ErrInvalid
+	}
 	view := input.DefaultView
 	if view == "" {
 		view = "tech_doc"
 	}
-	space, err := s.q.CreateSpace(ctx, dbgen.CreateSpaceParams{
+	if !isValidDefaultView(view) {
+		return PublicSpace{}, ErrInvalid
+	}
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return PublicSpace{}, err
+	}
+	defer tx.Rollback(ctx)
+	q := s.q().WithTx(tx)
+
+	space, err := q.CreateSpace(ctx, dbgen.CreateSpaceParams{
 		Slug:        slug,
 		Name:        name,
 		Description: textOrNull(input.Description),
@@ -119,13 +150,19 @@ func (s *Service) Create(ctx context.Context, actor Actor, input CreateInput) (P
 		Settings:    []byte(`{}`),
 	})
 	if err != nil {
+		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique") {
+			return PublicSpace{}, ErrConflict
+		}
 		return PublicSpace{}, err
 	}
-	if _, err := s.q.AddSpaceMember(ctx, dbgen.AddSpaceMemberParams{
+	if _, err := q.AddSpaceMember(ctx, dbgen.AddSpaceMemberParams{
 		SpaceID: space.ID,
 		UserID:  actor.ID,
 		Role:    RoleAdmin,
 	}); err != nil {
+		return PublicSpace{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return PublicSpace{}, err
 	}
 	return toPublicSpace(space), nil
@@ -150,17 +187,26 @@ func (s *Service) Update(ctx context.Context, actor Actor, spaceID uuid.UUID, in
 	}
 	view := current.DefaultView
 	if input.DefaultView != nil && *input.DefaultView != "" {
+		if !isValidDefaultView(*input.DefaultView) {
+			return PublicSpace{}, ErrInvalid
+		}
 		view = *input.DefaultView
 	}
 	visibility := current.Visibility
 	if input.Visibility != nil && *input.Visibility != "" {
+		if !isValidVisibility(*input.Visibility) {
+			return PublicSpace{}, ErrInvalid
+		}
 		visibility = *input.Visibility
 	}
 	settings := current.Settings
 	if len(input.Settings) > 0 {
+		if !json.Valid(input.Settings) {
+			return PublicSpace{}, ErrInvalid
+		}
 		settings = input.Settings
 	}
-	updated, err := s.q.UpdateSpace(ctx, dbgen.UpdateSpaceParams{
+	updated, err := s.q().UpdateSpace(ctx, dbgen.UpdateSpaceParams{
 		ID:          current.ID,
 		Name:        name,
 		Description: description,
@@ -190,11 +236,17 @@ func (s *Service) AddMember(ctx context.Context, actor Actor, spaceID uuid.UUID,
 	if role == "" {
 		role = RoleEditor
 	}
-	_, err = s.q.AddSpaceMember(ctx, dbgen.AddSpaceMemberParams{
+	if !isValidMemberRole(role) {
+		return ErrInvalid
+	}
+	_, err = s.q().AddSpaceMember(ctx, dbgen.AddSpaceMemberParams{
 		SpaceID: spaceID,
 		UserID:  input.UserID,
 		Role:    role,
 	})
+	if err != nil && (strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique")) {
+		return ErrConflict
+	}
 	return err
 }
 
@@ -210,11 +262,16 @@ func (s *Service) RemoveMember(ctx context.Context, actor Actor, spaceID, userID
 	if !CanManageMembers(actor, toAccessSpace(current), member) {
 		return ErrForbidden
 	}
-	return s.q.RemoveSpaceMember(ctx, dbgen.RemoveSpaceMemberParams{SpaceID: spaceID, UserID: userID})
+	return s.q().RemoveSpaceMember(ctx, dbgen.RemoveSpaceMemberParams{SpaceID: spaceID, UserID: userID})
+}
+
+// ResolveAccess 返回当前用户可访问的空间及成员角色。
+func (s *Service) ResolveAccess(ctx context.Context, actor Actor, spaceID uuid.UUID) (dbgen.Space, *Membership, error) {
+	return s.load(ctx, actor, spaceID)
 }
 
 func (s *Service) load(ctx context.Context, actor Actor, spaceID uuid.UUID) (dbgen.Space, *Membership, error) {
-	current, err := s.q.GetSpaceByID(ctx, spaceID)
+	current, err := s.q().GetSpaceByID(ctx, spaceID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return dbgen.Space{}, nil, ErrNotFound
@@ -222,7 +279,7 @@ func (s *Service) load(ctx context.Context, actor Actor, spaceID uuid.UUID) (dbg
 		return dbgen.Space{}, nil, err
 	}
 	var member *Membership
-	row, err := s.q.GetSpaceMember(ctx, dbgen.GetSpaceMemberParams{SpaceID: spaceID, UserID: actor.ID})
+	row, err := s.q().GetSpaceMember(ctx, dbgen.GetSpaceMemberParams{SpaceID: spaceID, UserID: actor.ID})
 	if err == nil {
 		member = &Membership{Role: row.Role}
 	} else if !errors.Is(err, pgx.ErrNoRows) {

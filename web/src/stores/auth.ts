@@ -12,18 +12,34 @@ export type AuthUser = {
   preferences: Record<string, unknown>
 }
 
+export type SetupStatus = {
+  db_configured: boolean
+  db_source: 'env' | 'file' | 'none'
+  initialized: boolean
+  setup_token_required: boolean
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
   const initialized = ref<boolean | null>(null)
+  const dbConfigured = ref<boolean | null>(null)
+  const dbSource = ref<SetupStatus['db_source']>('none')
+  const setupTokenRequired = ref(false)
+  const bootstrapError = ref('')
   const ready = ref(false)
 
   const isAuthenticated = computed(() => user.value !== null)
   const isAdmin = computed(() => user.value?.global_role === 'admin')
+  const needsSetup = computed(() => !bootstrapError.value && (dbConfigured.value === false || initialized.value === false))
 
   async function loadSetupStatus() {
-    const data = await api<{ initialized: boolean }>('/api/v1/setup/status')
+    const data = await api<SetupStatus>('/api/v1/setup/status')
+    dbConfigured.value = data.db_configured
+    dbSource.value = data.db_source
     initialized.value = data.initialized
-    return data.initialized
+    setupTokenRequired.value = data.setup_token_required
+    bootstrapError.value = ''
+    return data
   }
 
   async function fetchMe() {
@@ -42,7 +58,8 @@ export const useAuthStore = defineStore('auth', () => {
         await fetchMe()
       }
     } catch {
-      initialized.value = false
+      // 网络或服务不可用时保留 bootstrapError，避免误判为未初始化跳转 /setup。
+      bootstrapError.value = '无法连接后端服务，请稍后重试'
       user.value = null
     }
     ready.value = true
@@ -55,6 +72,8 @@ export const useAuthStore = defineStore('auth', () => {
     })
     user.value = data.user
     initialized.value = true
+    dbConfigured.value = true
+    bootstrapError.value = ''
     useThemeStore().hydrateFromPreferences(data.user.preferences)
   }
 
@@ -65,6 +84,9 @@ export const useAuthStore = defineStore('auth', () => {
     })
     user.value = data.user
     initialized.value = true
+    dbConfigured.value = true
+    bootstrapError.value = ''
+    useThemeStore().hydrateFromPreferences(data.user.preferences)
   }
 
   async function setupInit(payload: unknown) {
@@ -74,6 +96,9 @@ export const useAuthStore = defineStore('auth', () => {
     })
     user.value = data.user
     initialized.value = true
+    dbConfigured.value = true
+    bootstrapError.value = ''
+    useThemeStore().hydrateFromPreferences(data.user.preferences)
   }
 
   async function logout() {
@@ -84,9 +109,14 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     user,
     initialized,
+    dbConfigured,
+    dbSource,
+    setupTokenRequired,
+    bootstrapError,
     ready,
     isAuthenticated,
     isAdmin,
+    needsSetup,
     bootstrap,
     loadSetupStatus,
     fetchMe,

@@ -11,10 +11,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/platform/crypto"
 	"github.com/synapwiki/synapwiki/server/internal/platform/db/dbgen"
+	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 )
 
 var (
@@ -23,18 +23,29 @@ var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrInviteInvalid      = errors.New("invite invalid")
 	ErrConflict           = errors.New("conflict")
+	ErrRuntimeNotReady    = errors.New("runtime not ready")
 )
 
 // Service 处理初始化、登录、邀请与个人偏好。
 type Service struct {
-	pool *pgxpool.Pool
-	q    *dbgen.Queries
-	cfg  config.Config
+	rt  *rt.Runtime
+	cfg config.Config
 }
 
 // NewService 创建认证服务。
-func NewService(pool *pgxpool.Pool, q *dbgen.Queries, cfg config.Config) *Service {
-	return &Service{pool: pool, q: q, cfg: cfg}
+func NewService(runtime *rt.Runtime, cfg config.Config) *Service {
+	return &Service{rt: runtime, cfg: cfg}
+}
+
+func (s *Service) q() *dbgen.Queries {
+	return s.rt.Queries()
+}
+
+func (s *Service) ensureReady() error {
+	if s.rt == nil || !s.rt.IsReady() || s.rt.Queries() == nil {
+		return ErrRuntimeNotReady
+	}
+	return nil
 }
 
 // PublicUser 是对外返回的用户信息。
@@ -89,12 +100,18 @@ type Session struct {
 
 // Initialized 查询系统是否已有用户。
 func (s *Service) Initialized(ctx context.Context) (bool, error) {
-	count, err := s.q.CountUsers(ctx)
+	if err := s.ensureReady(); err != nil {
+		return false, nil
+	}
+	count, err := s.q().CountUsers(ctx)
 	return count > 0, err
 }
 
 // SetupInit 在空库上创建管理员、个人空间和可选模型。
 func (s *Service) SetupInit(ctx context.Context, input SetupInitInput) (Session, error) {
+	if err := s.ensureReady(); err != nil {
+		return Session{}, err
+	}
 	if err := validateAdmin(input.Admin); err != nil {
 		return Session{}, err
 	}
@@ -107,12 +124,12 @@ func (s *Service) SetupInit(ctx context.Context, input SetupInitInput) (Session,
 		spaceSlug = "personal-" + input.Admin.Username
 	}
 
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.rt.Pool().Begin(ctx)
 	if err != nil {
 		return Session{}, err
 	}
 	defer tx.Rollback(ctx)
-	q := s.q.WithTx(tx)
+	q := s.q().WithTx(tx)
 
 	count, err := q.CountUsers(ctx)
 	if err != nil {
@@ -157,7 +174,7 @@ func (s *Service) Login(ctx context.Context, login, password string) (Session, e
 	if !initialized {
 		return Session{}, ErrNotInitialized
 	}
-	user, err := s.q.GetUserByLogin(ctx, strings.TrimSpace(login))
+	user, err := s.q().GetUserByLogin(ctx, strings.TrimSpace(login))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Session{}, ErrInvalidCredentials
@@ -180,7 +197,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (Session, er
 	if err != nil {
 		return Session{}, ErrInvalidCredentials
 	}
-	user, err := s.q.GetUserByID(ctx, userID)
+	user, err := s.q().GetUserByID(ctx, userID)
 	if err != nil {
 		return Session{}, ErrInvalidCredentials
 	}
@@ -189,24 +206,49 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (Session, er
 
 // Me 返回当前用户。
 func (s *Service) Me(ctx context.Context, userID uuid.UUID) (PublicUser, error) {
-	user, err := s.q.GetUserByID(ctx, userID)
+	if err := s.ensureReady(); err != nil {
+		return PublicUser{}, err
+	}
+	user, err := s.q().GetUserByID(ctx, userID)
 	if err != nil {
 		return PublicUser{}, err
 	}
 	return toPublicUser(user), nil
 }
 
-// UpdatePreferences 覆盖写入用户偏好。
+// UpdatePreferences 按顶层 key 合并写入用户偏好，避免覆盖其他模块设置。
 func (s *Service) UpdatePreferences(ctx context.Context, userID uuid.UUID, preferences json.RawMessage) (PublicUser, error) {
+	if err := s.ensureReady(); err != nil {
+		return PublicUser{}, err
+	}
 	if len(preferences) == 0 {
 		preferences = []byte(`{}`)
 	}
 	if !json.Valid(preferences) {
 		return PublicUser{}, fmt.Errorf("invalid preferences")
 	}
-	user, err := s.q.UpdateUserPreferences(ctx, dbgen.UpdateUserPreferencesParams{
+	var patch map[string]json.RawMessage
+	if err := json.Unmarshal(preferences, &patch); err != nil {
+		return PublicUser{}, fmt.Errorf("invalid preferences object")
+	}
+	current, err := s.q().GetUserByID(ctx, userID)
+	if err != nil {
+		return PublicUser{}, err
+	}
+	merged := map[string]json.RawMessage{}
+	if len(current.Preferences) > 0 {
+		_ = json.Unmarshal(current.Preferences, &merged)
+	}
+	for k, v := range patch {
+		merged[k] = v
+	}
+	raw, err := json.Marshal(merged)
+	if err != nil {
+		return PublicUser{}, err
+	}
+	user, err := s.q().UpdateUserPreferences(ctx, dbgen.UpdateUserPreferencesParams{
 		ID:          userID,
-		Preferences: preferences,
+		Preferences: raw,
 	})
 	if err != nil {
 		return PublicUser{}, err
@@ -216,6 +258,9 @@ func (s *Service) UpdatePreferences(ctx context.Context, userID uuid.UUID, prefe
 
 // CreateInvite 由管理员签发一次性邀请码。
 func (s *Service) CreateInvite(ctx context.Context, adminID uuid.UUID, role string, ttl time.Duration) (string, dbgen.UserInvite, error) {
+	if err := s.ensureReady(); err != nil {
+		return "", dbgen.UserInvite{}, err
+	}
 	if role != "member" && role != "viewer" {
 		role = "member"
 	}
@@ -226,7 +271,7 @@ func (s *Service) CreateInvite(ctx context.Context, adminID uuid.UUID, role stri
 	if err != nil {
 		return "", dbgen.UserInvite{}, err
 	}
-	invite, err := s.q.CreateInvite(ctx, dbgen.CreateInviteParams{
+	invite, err := s.q().CreateInvite(ctx, dbgen.CreateInviteParams{
 		TokenHash:   crypto.SHA256Hex(raw),
 		TokenPrefix: raw[:8],
 		Role:        role,
@@ -247,6 +292,9 @@ type RegisterInput struct {
 
 // Register 消费邀请码并创建个人空间。
 func (s *Service) Register(ctx context.Context, input RegisterInput) (Session, error) {
+	if err := s.ensureReady(); err != nil {
+		return Session{}, err
+	}
 	if err := validateAdmin(AdminInput{
 		Email:       input.Email,
 		Username:    input.Username,
@@ -256,12 +304,12 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (Session, e
 		return Session{}, err
 	}
 
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.rt.Pool().Begin(ctx)
 	if err != nil {
 		return Session{}, err
 	}
 	defer tx.Rollback(ctx)
-	q := s.q.WithTx(tx)
+	q := s.q().WithTx(tx)
 
 	invite, err := q.GetInviteByHash(ctx, crypto.SHA256Hex(strings.TrimSpace(input.Invite)))
 	if err != nil {

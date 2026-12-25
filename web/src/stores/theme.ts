@@ -99,6 +99,8 @@ export const useThemeStore = defineStore('theme', () => {
     }
     if (theme.accent_hex && theme.accent_hex !== PRESET_ACCENT[preset.value]) {
       accentHex.value = theme.accent_hex
+    } else {
+      accentHex.value = ''
     }
     apply()
   }

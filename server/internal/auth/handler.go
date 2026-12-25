@@ -3,34 +3,123 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
+	"github.com/synapwiki/synapwiki/server/internal/platform/db"
+	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 )
 
 // Handler 暴露初始化与认证 HTTP 接口。
 type Handler struct {
 	svc          *Service
+	rt           *rt.Runtime
 	cookieSecure bool
 	accessTTL    time.Duration
 	refreshTTL   time.Duration
 }
 
 // NewHandler 创建认证处理器。
-func NewHandler(svc *Service, cookieSecure bool, accessTTL, refreshTTL time.Duration) *Handler {
-	return &Handler{svc: svc, cookieSecure: cookieSecure, accessTTL: accessTTL, refreshTTL: refreshTTL}
+func NewHandler(svc *Service, runtime *rt.Runtime, cookieSecure bool, accessTTL, refreshTTL time.Duration) *Handler {
+	return &Handler{svc: svc, rt: runtime, cookieSecure: cookieSecure, accessTTL: accessTTL, refreshTTL: refreshTTL}
 }
 
-// SetupStatus 返回系统是否已初始化。
+// SetupStatus 返回数据库与系统初始化状态。
 func (h *Handler) SetupStatus(w http.ResponseWriter, r *http.Request) {
-	initialized, err := h.svc.Initialized(r.Context())
+	initialized := false
+	if h.rt != nil && h.rt.IsReady() && h.svc != nil {
+		value, err := h.svc.Initialized(r.Context())
+		if err != nil {
+			httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "无法读取初始化状态")
+			return
+		}
+		initialized = value
+	}
+	source := "none"
+	configured := false
+	tokenRequired := true
+	if h.rt != nil {
+		source = h.rt.DatabaseSource()
+		configured = h.rt.IsReady()
+		tokenRequired = h.rt.SetupTokenRequired()
+	}
+	httpx.Data(w, http.StatusOK, map[string]any{
+		"db_configured":        configured,
+		"db_source":            source,
+		"initialized":          initialized,
+		"setup_token_required": tokenRequired,
+	})
+}
+
+// SetupDBTest 探测数据库连接与扩展，不落盘。
+func (h *Handler) SetupDBTest(w http.ResponseWriter, r *http.Request) {
+	input, token, err := decodeDBSetup(r)
 	if err != nil {
-		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "无法读取初始化状态")
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
 		return
 	}
-	httpx.Data(w, http.StatusOK, map[string]any{"initialized": initialized})
+	dsn, err := db.BuildDSN(input)
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_DSN", "数据库连接信息不完整")
+		return
+	}
+	result, err := h.rt.TestDatabase(r.Context(), token, dsn)
+	if err != nil {
+		writeSetupDBError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, result)
+}
+
+// SetupDBSave 保存数据库配置并激活运行时。
+func (h *Handler) SetupDBSave(w http.ResponseWriter, r *http.Request) {
+	input, token, err := decodeDBSetup(r)
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	dsn, err := db.BuildDSN(input)
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_DSN", "数据库连接信息不完整")
+		return
+	}
+	if err := h.rt.SaveAndActivate(r.Context(), token, dsn); err != nil {
+		writeSetupDBError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, map[string]any{"db_configured": true, "db_source": h.rt.DatabaseSource()})
+}
+
+func decodeDBSetup(r *http.Request) (db.ProbeInput, string, error) {
+	var payload struct {
+		db.ProbeInput
+		SetupToken string `json:"setup_token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		return db.ProbeInput{}, "", err
+	}
+	token := payload.SetupToken
+	if token == "" {
+		token = r.Header.Get("X-Setup-Token")
+	}
+	return payload.ProbeInput, token, nil
+}
+
+func writeSetupDBError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, rt.ErrInvalidSetupToken):
+		httpx.Error(w, r, http.StatusForbidden, "SETUP_TOKEN_INVALID", "Setup Token 无效")
+	case errors.Is(err, rt.ErrAlreadyConfigured):
+		httpx.Error(w, r, http.StatusConflict, "DB_ALREADY_CONFIGURED", "数据库已配置")
+	case errors.Is(err, rt.ErrSaveInProgress):
+		httpx.Error(w, r, http.StatusConflict, "DB_SAVE_IN_PROGRESS", "数据库配置正在保存")
+	default:
+		slog.Error("setup db error", "request_id", httpx.RequestIDFrom(r), "err", err)
+		httpx.Error(w, r, http.StatusBadRequest, "DB_TEST_FAILED", "数据库连接或扩展检测失败")
+	}
 }
 
 // SetupInit 执行首次初始化。
@@ -196,9 +285,12 @@ func writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, r, http.StatusUnauthorized, "INVALID_CREDENTIALS", "用户名或密码错误")
 	case errors.Is(err, ErrInviteInvalid):
 		httpx.Error(w, r, http.StatusBadRequest, "INVITE_INVALID", "邀请码无效或已过期")
+	case errors.Is(err, ErrRuntimeNotReady):
+		httpx.Error(w, r, http.StatusServiceUnavailable, "RUNTIME_NOT_READY", "请先完成数据库配置")
 	case errors.Is(err, ErrConflict):
 		httpx.Error(w, r, http.StatusConflict, "CONFLICT", "用户名或邮箱已存在")
 	default:
-		httpx.Error(w, r, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
+		slog.Error("auth request error", "request_id", httpx.RequestIDFrom(r), "err", err)
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无效或操作失败")
 	}
 }

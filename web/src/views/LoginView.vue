@@ -39,7 +39,7 @@ async function submit() {
         密码
         <input v-model="password" type="password" autocomplete="current-password" required />
       </label>
-      <p v-if="error" class="error">{{ error }}</p>
+      <p v-if="error || auth.bootstrapError" class="error">{{ error || auth.bootstrapError }}</p>
       <Button type="submit" :disabled="submitting">登录</Button>
       <RouterLink class="link" to="/register">持有邀请码？前往注册</RouterLink>
     </form>

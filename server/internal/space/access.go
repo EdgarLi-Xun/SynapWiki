@@ -70,3 +70,17 @@ func CanManageMembers(actor Actor, sp Space, member *Membership) bool {
 	}
 	return CanManage(actor, sp, member)
 }
+
+// CanWrite 判断用户能否在空间内创建或修改文档。
+func CanWrite(actor Actor, sp Space, member *Membership) bool {
+	if !CanAccess(actor, sp, member) {
+		return false
+	}
+	if sp.SpaceType == TypePersonal {
+		return actor.ID == sp.OwnerID
+	}
+	if sp.OwnerID == actor.ID || actor.GlobalRole == RoleAdmin {
+		return true
+	}
+	return member != nil && member.Role != RoleViewer
+}

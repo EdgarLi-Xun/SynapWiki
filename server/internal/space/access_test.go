@@ -56,6 +56,15 @@ func TestTeamVisibilityMatrix(t *testing.T) {
 	}
 }
 
+func TestViewerCannotWriteTeamSpace(t *testing.T) {
+	ownerID := uuid.New()
+	viewer := Actor{ID: uuid.New(), GlobalRole: "viewer"}
+	sp := Space{ID: uuid.New(), SpaceType: TypeTeam, Visibility: VisInternal, OwnerID: ownerID}
+	if CanWrite(viewer, sp, &Membership{Role: RoleViewer}) {
+		t.Fatal("viewer must not write team documents")
+	}
+}
+
 func TestLinkAndPublicTeamReadableWhenAuthenticated(t *testing.T) {
 	ownerID := uuid.New()
 	stranger := Actor{ID: uuid.New(), GlobalRole: "viewer"}

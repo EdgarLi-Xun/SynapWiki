@@ -3,6 +3,7 @@ package space
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -117,7 +118,10 @@ func writeSpaceError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, r, http.StatusForbidden, "FORBIDDEN", "无权执行该操作")
 	case errors.Is(err, ErrInvalid):
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_SPACE", "空间信息不完整")
+	case errors.Is(err, ErrConflict):
+		httpx.Error(w, r, http.StatusConflict, "CONFLICT", "空间或成员已存在")
 	default:
-		httpx.Error(w, r, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
+		slog.Error("space request error", "request_id", httpx.RequestIDFrom(r), "err", err)
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无效或操作失败")
 	}
 }

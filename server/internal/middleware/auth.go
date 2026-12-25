@@ -77,6 +77,19 @@ func RequireJWT(secret string) func(http.Handler) http.Handler {
 	}
 }
 
+// RequireRuntimeReady 在运行时未就绪时拦截业务接口。
+func RequireRuntimeReady(isReady func() bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isReady == nil || !isReady() {
+				httpx.Error(w, r, http.StatusServiceUnavailable, "RUNTIME_NOT_READY", "请先完成数据库配置")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // RequireAdmin 要求当前用户为全局管理员。
 func RequireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

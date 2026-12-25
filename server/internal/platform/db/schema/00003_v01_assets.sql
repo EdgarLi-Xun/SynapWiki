@@ -1,0 +1,13 @@
+CREATE TABLE attachments (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    space_id      UUID NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    document_id   UUID REFERENCES documents(id) ON DELETE SET NULL,
+    filename      TEXT NOT NULL,
+    content_type  TEXT NOT NULL,
+    size_bytes    BIGINT NOT NULL,
+    storage_key   TEXT NOT NULL UNIQUE,
+    created_by    UUID NOT NULL REFERENCES users(id),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_attachments_space ON attachments(space_id, created_at DESC);
+CREATE INDEX idx_attachments_document ON attachments(document_id);

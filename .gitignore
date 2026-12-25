@@ -15,5 +15,9 @@ server/internal/webui/dist/
 web/dist/
 web/node_modules/
 
+# Local runtime data and generated database config
+data/
+server/data/
+
 # Backup archives
 *.sw-backup.tar.gz*

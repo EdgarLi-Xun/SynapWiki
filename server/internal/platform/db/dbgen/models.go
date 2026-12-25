@@ -38,6 +38,18 @@ type ApiToken struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
+type Attachment struct {
+	ID          uuid.UUID          `json:"id"`
+	SpaceID     uuid.UUID          `json:"space_id"`
+	DocumentID  pgtype.UUID        `json:"document_id"`
+	Filename    string             `json:"filename"`
+	ContentType string             `json:"content_type"`
+	SizeBytes   int64              `json:"size_bytes"`
+	StorageKey  string             `json:"storage_key"`
+	CreatedBy   uuid.UUID          `json:"created_by"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type BackupRecord struct {
 	ID             uuid.UUID          `json:"id"`
 	BackupType     string             `json:"backup_type"`

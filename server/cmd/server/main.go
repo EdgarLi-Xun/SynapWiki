@@ -9,11 +9,15 @@ import (
 	"syscall"
 	"time"
 
+	"path/filepath"
+
 	"github.com/synapwiki/synapwiki/server/internal/app"
+	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/config"
-	"github.com/synapwiki/synapwiki/server/internal/platform/db"
-	"github.com/synapwiki/synapwiki/server/internal/platform/db/dbgen"
+	"github.com/synapwiki/synapwiki/server/internal/doc"
+	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
+	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -29,28 +33,32 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if cfg.MigrateOnStart {
-		if err := db.Migrate(cfg.DatabaseURL); err != nil {
-			slog.Error("migrate", "err", err)
+	runtime := rt.New(cfg)
+	defer runtime.Close()
+
+	if cfg.HasDatabaseConfig() {
+		if err := runtime.Activate(ctx, cfg.DatabaseURL); err != nil {
+			slog.Error("activate runtime", "err", err)
 			os.Exit(1)
 		}
+	} else {
+		slog.Info("bootstrap mode: open /setup to configure PostgreSQL", "setup_token", runtime.SetupToken())
 	}
 
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	authHandler := auth.NewHandler(auth.NewService(runtime, cfg), runtime, cfg.CookieSecure, cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
+	spaceSvc := space.NewService(runtime)
+	spaceHandler := space.NewHandler(spaceSvc)
+	docHandler := doc.NewHandler(doc.NewService(runtime, spaceSvc))
+	store, err := storage.NewLocalDisk(filepath.Join(cfg.DataDir, "assets"))
 	if err != nil {
-		slog.Error("open db", "err", err)
+		slog.Error("init storage", "err", err)
 		os.Exit(1)
 	}
-	defer pool.Close()
-
-	queries := dbgen.New(pool)
-	authSvc := auth.NewService(pool, queries, cfg)
-	authHandler := auth.NewHandler(authSvc, cfg.CookieSecure, cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
-	spaceHandler := space.NewHandler(space.NewService(queries))
+	assetHandler := asset.NewHandler(runtime, spaceSvc, store)
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           app.NewRouter(cfg, authHandler, spaceHandler),
+		Handler:           app.NewRouter(cfg, runtime, authHandler, spaceHandler, docHandler, assetHandler),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

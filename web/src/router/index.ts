@@ -22,7 +22,10 @@ router.beforeEach(async (to) => {
     await auth.bootstrap()
   }
 
-  if (!auth.initialized && to.name !== 'setup') {
+  if (auth.bootstrapError && to.name !== 'login') {
+    return { name: 'login' }
+  }
+  if (auth.needsSetup && to.name !== 'setup') {
     return { name: 'setup' }
   }
   if (auth.initialized && to.name === 'setup') {

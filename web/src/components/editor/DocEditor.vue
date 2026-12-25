@@ -1,0 +1,371 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { EditorContent, useEditor } from '@tiptap/vue-3'
+import StarterKit from '@tiptap/starter-kit'
+import { TableKit } from '@tiptap/extension-table'
+import TaskList from '@tiptap/extension-task-list'
+import TaskItem from '@tiptap/extension-task-item'
+import Image from '@tiptap/extension-image'
+import { Markdown } from 'tiptap-markdown'
+import { Callout, DetailsBlock, type CalloutKind } from './extensions'
+import { basicSetup } from 'codemirror'
+import { Compartment } from '@codemirror/state'
+import { EditorView, keymap } from '@codemirror/view'
+import { markdown } from '@codemirror/lang-markdown'
+import { defaultKeymap } from '@codemirror/commands'
+import { oneDark } from '@codemirror/theme-one-dark'
+import MarkdownPreview from './MarkdownPreview.vue'
+import { api } from '../../lib/api'
+import { joinFrontmatter, splitFrontmatter, type Frontmatter } from '../../lib/markdown'
+import { useThemeStore } from '../../stores/theme'
+
+const props = defineProps<{ modelValue: string; docId?: string }>()
+const emit = defineEmits<{ 'update:modelValue': [value: string]; save: [] }>()
+
+const theme = useThemeStore()
+const mode = ref<'visual' | 'split' | 'source'>('visual')
+const fmOpen = ref(false)
+const sourceHost = ref<HTMLDivElement | null>(null)
+const slashOpen = ref(false)
+const slashQuery = ref('')
+let sourceView: EditorView | null = null
+let syncing = false
+const themeCompartment = new Compartment()
+
+const slashItems = [
+  { id: 'h1', label: '一级标题' },
+  { id: 'bullet', label: '无序列表' },
+  { id: 'task', label: '任务列表' },
+  { id: 'table', label: '表格' },
+  { id: 'note', label: 'Callout Note' },
+  { id: 'tip', label: 'Callout Tip' },
+  { id: 'warning', label: 'Callout Warning' },
+  { id: 'danger', label: 'Callout Danger' },
+  { id: 'details', label: '折叠详情' },
+  { id: 'code', label: '代码块' },
+]
+
+const initial = splitFrontmatter(props.modelValue)
+const frontmatter = ref<Frontmatter>({ ...initial.frontmatter })
+const body = ref(initial.body)
+
+const editor = useEditor({
+  extensions: [
+    StarterKit,
+    TableKit,
+    TaskList,
+    TaskItem.configure({ nested: true }),
+    Image,
+    Callout,
+    DetailsBlock,
+    Markdown.configure({ html: true }),
+  ],
+  content: body.value,
+  onUpdate: ({ editor: current }) => {
+    if (syncing) return
+    const md = (current.storage as unknown as { markdown: { getMarkdown: () => string } }).markdown.getMarkdown()
+    body.value = md
+    updateSlash(current)
+    emitValue()
+  },
+})
+
+const filteredSlash = computed(() =>
+  slashItems.filter(
+    (item) =>
+      item.label.toLowerCase().includes(slashQuery.value.toLowerCase()) ||
+      item.id.includes(slashQuery.value.toLowerCase()),
+  ),
+)
+
+function updateSlash(current: { state: { selection: { $from: { parent: { textContent: string } } } } }) {
+  const text = current.state.selection.$from.parent.textContent
+  if (text.startsWith('/')) {
+    slashOpen.value = true
+    slashQuery.value = text.slice(1)
+    return
+  }
+  slashOpen.value = false
+  slashQuery.value = ''
+}
+
+function applySlash(id: string) {
+  const current = editor.value
+  if (!current) return
+  current
+    .chain()
+    .focus()
+    .clearNodes()
+    .deleteRange({ from: current.state.selection.$from.start(), to: current.state.selection.$from.end() })
+    .run()
+  if (id === 'h1') current.chain().focus().toggleHeading({ level: 1 }).run()
+  if (id === 'bullet') current.chain().focus().toggleBulletList().run()
+  if (id === 'task') current.chain().focus().toggleTaskList().run()
+  if (id === 'table') current.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+  if (id === 'code') current.chain().focus().toggleCodeBlock().run()
+  if (id === 'details') current.chain().focus().setDetails().run()
+  if (id === 'note' || id === 'tip' || id === 'warning' || id === 'danger') {
+    current.chain().focus().setCallout(id as CalloutKind).run()
+  }
+  slashOpen.value = false
+}
+
+function emitValue() {
+  emit('update:modelValue', joinFrontmatter(frontmatter.value, body.value))
+}
+
+function syncVisualFromBody() {
+  if (!editor.value) return
+  syncing = true
+  try {
+    editor.value.commands.setContent(body.value)
+  } finally {
+    syncing = false
+  }
+}
+
+function syncSourceFromBody() {
+  if (!sourceView) return
+  if (sourceView.state.doc.toString() === body.value) return
+  syncing = true
+  try {
+    sourceView.dispatch({ changes: { from: 0, to: sourceView.state.doc.length, insert: body.value } })
+  } finally {
+    syncing = false
+  }
+}
+
+function setBody(next: string) {
+  body.value = next
+  syncVisualFromBody()
+  syncSourceFromBody()
+  emitValue()
+}
+
+function themeExt() {
+  return theme.resolvedMode === 'dark' ? oneDark : []
+}
+
+function destroySource() {
+  sourceView?.destroy()
+  sourceView = null
+}
+
+function mountSource() {
+  if (!sourceHost.value) return
+  if (sourceView && sourceView.dom.parentElement === sourceHost.value) {
+    syncSourceFromBody()
+    return
+  }
+  destroySource()
+  sourceView = new EditorView({
+    doc: body.value,
+    extensions: [
+      basicSetup,
+      markdown(),
+      EditorView.lineWrapping,
+      themeCompartment.of(themeExt()),
+      keymap.of(defaultKeymap),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged && !syncing) {
+          body.value = update.state.doc.toString()
+          emitValue()
+        }
+      }),
+    ],
+    parent: sourceHost.value,
+  })
+}
+
+async function switchMode(next: 'visual' | 'split' | 'source') {
+  if (mode.value === next) return
+  mode.value = next
+  if (next === 'visual') {
+    destroySource()
+    slashOpen.value = false
+    await nextTick()
+    syncVisualFromBody()
+    return
+  }
+  await nextTick()
+  mountSource()
+}
+
+function toggleMode() {
+  if (mode.value === 'visual') void switchMode('split')
+  else if (mode.value === 'split') void switchMode('source')
+  else void switchMode('visual')
+}
+
+function wrap(before: string, after = before) {
+  if (mode.value === 'visual' && editor.value) {
+    if (before === '**') editor.value.chain().focus().toggleBold().run()
+    if (before === '*') editor.value.chain().focus().toggleItalic().run()
+    return
+  }
+  if (!sourceView) return
+  const { from, to } = sourceView.state.selection.main
+  const selected = sourceView.state.sliceDoc(from, to)
+  const insert = `${before}${selected}${after}`
+  sourceView.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: from + before.length, head: from + before.length + selected.length },
+  })
+  sourceView.focus()
+}
+
+async function uploadImage(file: File, spaceId: string, documentId?: string) {
+  const form = new FormData()
+  form.set('file', file)
+  form.set('space_id', spaceId)
+  if (documentId) form.set('document_id', documentId)
+  const data = await api<{ url: string }>('/api/v1/assets', { method: 'POST', body: form })
+  return data.url
+}
+
+function insertImage(url: string) {
+  setBody(`${body.value}\n\n![image](${url})\n`)
+}
+
+defineExpose({ toggleMode, switchMode, wrap, uploadImage, insertImage })
+
+watch(
+  () => props.docId,
+  () => {
+    const next = splitFrontmatter(props.modelValue)
+    frontmatter.value = { ...next.frontmatter }
+    body.value = next.body
+    syncVisualFromBody()
+    syncSourceFromBody()
+  },
+)
+
+watch(
+  () => props.modelValue,
+  (value) => {
+    const next = splitFrontmatter(value)
+    frontmatter.value = { ...next.frontmatter }
+    if (next.body !== body.value) {
+      body.value = next.body
+      syncVisualFromBody()
+      syncSourceFromBody()
+    }
+  },
+)
+
+watch(
+  () => theme.resolvedMode,
+  () => {
+    if (sourceView) {
+      sourceView.dispatch({ effects: themeCompartment.reconfigure(themeExt()) })
+    }
+  },
+)
+
+onMounted(() => {
+  if (mode.value !== 'visual') mountSource()
+})
+onBeforeUnmount(() => {
+  destroySource()
+  editor.value?.destroy()
+})
+</script>
+
+<template>
+  <div class="editor">
+    <div class="toolbar">
+      <div class="mode-group">
+        <button type="button" :class="{ active: mode === 'visual' }" @click="switchMode('visual')">块级 Tiptap</button>
+        <button type="button" :class="{ active: mode === 'split' }" @click="switchMode('split')">分屏对照</button>
+        <button type="button" :class="{ active: mode === 'source' }" @click="switchMode('source')">Markdown 源码</button>
+      </div>
+      <button type="button" class="ghost" @click="fmOpen = !fmOpen">
+        {{ fmOpen ? '收起属性' : 'YAML 属性' }}
+      </button>
+      <span class="hint">Ctrl/Cmd+S 保存 · Ctrl/Cmd+Shift+M 切模式</span>
+    </div>
+
+    <div v-if="fmOpen" class="frontmatter">
+      <label>标题<input v-model="frontmatter.title" @input="emitValue" /></label>
+      <label>状态<input v-model="frontmatter.status" placeholder="draft / in_review / approved" @input="emitValue" /></label>
+      <label>Owner<input v-model="frontmatter.owner" @input="emitValue" /></label>
+      <label>
+        标签
+        <input
+          :value="(Array.isArray(frontmatter.tags) ? frontmatter.tags : []).join(', ')"
+          placeholder="go, redis, k8s"
+          @input="frontmatter.tags = ($event.target as HTMLInputElement).value.split(',').map((item) => item.trim()).filter(Boolean); emitValue()"
+        />
+      </label>
+      <label>
+        技术栈
+        <input
+          :value="(Array.isArray(frontmatter.tech_stack) ? frontmatter.tech_stack : []).join(', ')"
+          placeholder="Go, PostgreSQL"
+          @input="frontmatter.tech_stack = ($event.target as HTMLInputElement).value.split(',').map((item) => item.trim()).filter(Boolean); emitValue()"
+        />
+      </label>
+    </div>
+
+    <div v-if="mode === 'visual'" class="visual-wrap">
+      <EditorContent :editor="editor" class="visual" />
+      <div v-if="slashOpen" class="slash">
+        <button v-for="item in filteredSlash" :key="item.id" type="button" @click="applySlash(item.id)">{{ item.label }}</button>
+      </div>
+    </div>
+
+    <div v-else-if="mode === 'split'" class="split">
+      <div ref="sourceHost" class="source" />
+      <div class="preview-pane">
+        <MarkdownPreview :source="body" />
+      </div>
+    </div>
+
+    <div v-else ref="sourceHost" class="source source-only" />
+  </div>
+</template>
+
+<style scoped>
+.editor { display: grid; gap: 12px; }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.mode-group { display: inline-flex; border: 1px solid var(--border-subtle); border-radius: 8px; overflow: hidden; }
+.mode-group button {
+  border: 0;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  padding: 6px 10px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.mode-group button:last-child { border-right: 0; }
+.mode-group button.active { background: color-mix(in srgb, var(--accent-primary) 18%, transparent); color: var(--text-primary); }
+.ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
+.frontmatter {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 12px;
+}
+.frontmatter label { display: grid; gap: 4px; color: var(--text-muted); font-size: 12px; }
+.frontmatter input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+.hint { color: var(--text-muted); font-size: 12px; margin-left: auto; }
+.visual-wrap { position: relative; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); padding: 16px; }
+.visual :deep(.ProseMirror) { min-height: 460px; outline: none; line-height: 1.7; }
+.visual :deep(.callout) { border-left: 4px solid var(--accent-primary); background: var(--bg-elevated); padding: 8px 12px; border-radius: 8px; }
+.visual :deep(.callout-warning), .visual :deep(.callout-danger) { border-left-color: var(--accent-warning); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-height: 460px; }
+.source { border: 1px solid var(--border-subtle); border-radius: 10px; overflow: hidden; background: var(--bg-surface); min-height: 460px; }
+.source :deep(.cm-editor) { height: 100%; min-height: 460px; font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace; font-size: 13px; }
+.preview-pane { border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); padding: 16px; overflow: auto; min-height: 460px; }
+.slash { position: absolute; left: 16px; bottom: 16px; z-index: 5; display: grid; gap: 4px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 6px; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3); }
+.slash button { border: 0; background: transparent; color: var(--text-primary); text-align: left; padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.slash button:hover { background: var(--bg-elevated); }
+@media (max-width: 960px) {
+  .split { grid-template-columns: 1fr; }
+  .hint { display: none; }
+}
+</style>

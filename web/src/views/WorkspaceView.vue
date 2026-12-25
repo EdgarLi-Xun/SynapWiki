@@ -1,27 +1,44 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import {
-  BookOpen,
-  Bot,
-  FolderTree,
-  HelpCircle,
-  Map,
-  Moon,
-  Search,
-  Sun,
-} from 'lucide-vue-next'
+import { BookOpen, Bot, FolderTree, HelpCircle, ListTree, Map, Menu, Moon, Search, Sun, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
-import { api } from '../lib/api'
+import { api, ApiClientError } from '../lib/api'
+import { extractToc, splitFrontmatter } from '../lib/markdown'
+import DocTree, { type MovePayload, type TreeNode } from '../components/tree/DocTree.vue'
+import DocEditor from '../components/editor/DocEditor.vue'
+
+type DocumentDetail = {
+  id: string
+  title: string
+  content_md: string
+  status: string
+  tags: string[]
+  visibility: string | null
+  owner_id: string
+  is_folder: boolean
+}
 
 const auth = useAuthStore()
 const spaces = useSpaceStore()
 const theme = useThemeStore()
 const router = useRouter()
+
 const qaOpen = ref(true)
+const tocOpen = ref(true)
+const mobileSidebarOpen = ref(false)
 const inviteUrl = ref('')
+const view = ref('tech_doc')
+const nodes = ref<TreeNode[]>([])
+const current = ref<DocumentDetail | null>(null)
+const draft = ref('')
+const saveState = ref<'已保存' | '保存中' | '未保存'>('已保存')
+const actionError = ref('')
+const activeHeadingId = ref('')
+const mainRef = ref<HTMLElement | null>(null)
+const editorRef = ref<InstanceType<typeof DocEditor> | null>(null)
 const presets: ThemePreset[] = ['midnight', 'emerald', 'slate', 'paper']
 
 const views = [
@@ -33,48 +50,290 @@ const views = [
 ]
 
 const currentName = computed(() => spaces.current?.name ?? '未选择空间')
+const toc = computed(() => extractToc(splitFrontmatter(draft.value).body))
 
 onMounted(async () => {
   await spaces.load()
+  await loadTree()
+  window.addEventListener('keydown', onKey)
+})
+onUnmounted(() => window.removeEventListener('keydown', onKey))
+
+watch(() => spaces.currentId, () => {
+  current.value = null
+  draft.value = ''
+  activeHeadingId.value = ''
+  void loadTree()
+})
+watch(view, () => void loadTree())
+watch(draft, (value) => {
+  if (current.value && value !== current.value.content_md) {
+    saveState.value = '未保存'
+  }
 })
 
+function reportError(err: unknown, fallback: string) {
+  actionError.value = err instanceof ApiClientError ? err.message : fallback
+}
+
+async function loadTree() {
+  if (!spaces.currentId) {
+    nodes.value = []
+    return
+  }
+  actionError.value = ''
+  try {
+    const query = view.value === 'roadmap' ? '' : `?doc_type=${view.value}`
+    nodes.value = await api<TreeNode[]>(`/api/v1/spaces/${spaces.currentId}/tree${query}`)
+  } catch (err) {
+    reportError(err, '加载目录树失败')
+  }
+}
+
+async function openDoc(id: string) {
+  actionError.value = ''
+  try {
+    const doc = await api<DocumentDetail>(`/api/v1/documents/${id}`)
+    current.value = doc
+    draft.value = doc.content_md
+    saveState.value = '已保存'
+    activeHeadingId.value = ''
+    mobileSidebarOpen.value = false
+  } catch (err) {
+    reportError(err, '加载文档失败')
+  }
+}
+
+async function createNode(payload: { parent_id?: string; is_folder: boolean }) {
+  if (!spaces.currentId) return
+  actionError.value = ''
+  try {
+    const title = payload.is_folder ? '新建文件夹' : '未命名文档'
+    const doc = await api<DocumentDetail>(`/api/v1/spaces/${spaces.currentId}/documents`, {
+      method: 'POST',
+      body: JSON.stringify({
+        parent_id: payload.parent_id,
+        is_folder: payload.is_folder,
+        title,
+        doc_type: view.value === 'roadmap' ? 'tech_doc' : view.value,
+        content_md: payload.is_folder ? '' : `# ${title}\n`,
+      }),
+    })
+    await loadTree()
+    if (!payload.is_folder) await openDoc(doc.id)
+  } catch (err) {
+    reportError(err, '创建失败')
+  }
+}
+
+async function renameNode(id: string) {
+  const title = window.prompt('新标题')
+  if (!title) return
+  actionError.value = ''
+  try {
+    await api(`/api/v1/documents/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) })
+    await loadTree()
+    if (current.value?.id === id) current.value.title = title
+  } catch (err) {
+    reportError(err, '重命名失败')
+  }
+}
+
+async function removeNode(id: string) {
+  if (!window.confirm('确认删除该节点及其子节点？')) return
+  actionError.value = ''
+  try {
+    await api(`/api/v1/documents/${id}`, { method: 'DELETE' })
+    if (current.value?.id === id) {
+      current.value = null
+      draft.value = ''
+    }
+    await loadTree()
+  } catch (err) {
+    reportError(err, '删除失败')
+  }
+}
+
+async function moveNode(payload: MovePayload) {
+  actionError.value = ''
+  try {
+    await api(`/api/v1/documents/${payload.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ move: true, parent_id: payload.parent_id, sort_order: payload.sort_order }),
+    })
+    await loadTree()
+  } catch (err) {
+    reportError(err, '移动失败')
+  }
+}
+
+async function saveDraft() {
+  if (!current.value) return
+  actionError.value = ''
+  saveState.value = '保存中'
+  try {
+    const parsed = splitFrontmatter(draft.value)
+    const tags = Array.isArray(parsed.frontmatter.tags)
+      ? parsed.frontmatter.tags.map(String).filter(Boolean)
+      : current.value.tags
+    const doc = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        content_md: draft.value,
+        title: current.value.title.trim() || '未命名文档',
+        frontmatter: parsed.frontmatter,
+        tags,
+      }),
+    })
+    current.value = doc
+    saveState.value = '已保存'
+    await loadTree()
+  } catch (err) {
+    saveState.value = '未保存'
+    reportError(err, '保存草稿失败')
+  }
+}
+
+async function publishDoc() {
+  if (!current.value) return
+  actionError.value = ''
+  try {
+    await saveDraft()
+    if (actionError.value) return
+    current.value = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}/publish`, { method: 'POST' })
+    await loadTree()
+  } catch (err) {
+    reportError(err, '发布文档失败')
+  }
+}
+
+async function onPaste(event: ClipboardEvent) {
+  const target = event.target as HTMLElement | null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+  const file = Array.from(event.clipboardData?.files ?? []).find((item) => item.type.startsWith('image/'))
+  if (!file || !spaces.currentId || !current.value || current.value.is_folder || !editorRef.value) return
+  event.preventDefault()
+  actionError.value = ''
+  try {
+    const url = await editorRef.value.uploadImage(file, spaces.currentId, current.value.id)
+    editorRef.value.insertImage(url)
+  } catch (err) {
+    reportError(err, '上传图片失败')
+  }
+}
+
+function isPlainInputTarget(target: EventTarget | null) {
+  const el = target as HTMLElement | null
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')
+}
+
+function onKey(event: KeyboardEvent) {
+  const meta = event.ctrlKey || event.metaKey
+  if (meta && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    void saveDraft()
+    return
+  }
+  if (meta && event.shiftKey && event.key.toLowerCase() === 'm') {
+    event.preventDefault()
+    editorRef.value?.toggleMode()
+    return
+  }
+  if (isPlainInputTarget(event.target)) return
+  if (meta && event.key.toLowerCase() === 'b') {
+    event.preventDefault()
+    editorRef.value?.wrap('**')
+  }
+  if (meta && event.key.toLowerCase() === 'i') {
+    event.preventDefault()
+    editorRef.value?.wrap('*')
+  }
+}
+
+function onMainScroll() {
+  const container = mainRef.value
+  if (!container) return
+  const headings = Array.from(container.querySelectorAll('h1[id], h2[id], h3[id]')) as HTMLElement[]
+  if (!headings.length) return
+  const containerTop = container.getBoundingClientRect().top + 96
+  let matched = headings[0].id
+  for (const h of headings) {
+    if (h.getBoundingClientRect().top <= containerTop) matched = h.id
+    else break
+  }
+  activeHeadingId.value = matched
+}
+
+function jumpToHeading(id: string) {
+  activeHeadingId.value = id
+  const target = mainRef.value?.querySelector(`[id="${CSS.escape(id)}"]`) as HTMLElement | null
+  target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function toggleMode() {
+  theme.mode = theme.resolvedMode === 'dark' ? 'light' : 'dark'
+  if (auth.isAuthenticated) {
+    try {
+      await theme.syncToServer()
+    } catch (err) {
+      reportError(err, '同步主题偏好失败')
+    }
+  }
+}
+
 async function logout() {
-  await auth.logout()
-  await router.push('/login')
+  try {
+    await auth.logout()
+    await router.push('/login')
+  } catch (err) {
+    reportError(err, '退出失败')
+  }
 }
 
 async function changePreset(preset: ThemePreset) {
   theme.setPreset(preset)
   if (auth.isAuthenticated) {
-    await theme.syncToServer()
+    try {
+      await theme.syncToServer()
+    } catch (err) {
+      reportError(err, '同步预设配色失败')
+    }
   }
 }
 
 async function createInvite() {
-  const data = await api<{ invite_url: string; token: string }>('/api/v1/auth/invites', {
-    method: 'POST',
-    body: JSON.stringify({ role: 'member', expires_in: '168h' }),
-  })
-  inviteUrl.value = `${window.location.origin}${data.invite_url}`
+  actionError.value = ''
+  try {
+    const data = await api<{ invite_url: string }>('/api/v1/auth/invites', {
+      method: 'POST',
+      body: JSON.stringify({ role: 'member', expires_in: '168h' }),
+    })
+    inviteUrl.value = `${window.location.origin}${data.invite_url}`
+  } catch (err) {
+    reportError(err, '生成邀请链接失败')
+  }
 }
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" @paste="onPaste">
     <header class="topbar">
+      <button type="button" class="icon mobile-menu" title="切换目录" @click="mobileSidebarOpen = !mobileSidebarOpen">
+        <X v-if="mobileSidebarOpen" :size="16" />
+        <Menu v-else :size="16" />
+      </button>
       <strong class="logo">SynapWiki</strong>
       <label class="search">
         <Search :size="16" />
         <input placeholder="全局搜索与混合检索 (Ctrl + K)" disabled />
-        <kbd>⌘K</kbd>
       </label>
       <div class="top-actions">
         <span class="badge">模型待配置</span>
-        <button type="button" class="icon" @click="theme.mode = theme.resolvedMode === 'dark' ? 'light' : 'dark'">
+        <button type="button" class="icon" title="切换亮/暗模式" @click="toggleMode">
           <Sun v-if="theme.resolvedMode === 'dark'" :size="16" />
           <Moon v-else :size="16" />
         </button>
-        <div class="presets">
+        <div class="preset-group">
           <button
             v-for="preset in presets"
             :key="preset"
@@ -85,7 +344,7 @@ async function createInvite() {
             {{ preset }}
           </button>
         </div>
-        <span class="user">{{ auth.user?.display_name }}</span>
+        <span class="user-name">{{ auth.user?.display_name }}</span>
         <button type="button" class="ghost" @click="logout">退出</button>
       </div>
     </header>
@@ -93,15 +352,22 @@ async function createInvite() {
     <div class="crumb">
       <span>{{ currentName }}</span>
       <span>›</span>
-      <span>工作台</span>
+      <span>{{ current?.title || '工作台' }}</span>
       <span class="spacer" />
+      <span class="muted">{{ saveState }}</span>
+      <button v-if="current && !current.is_folder" type="button" class="ghost" @click="tocOpen = !tocOpen">
+        <ListTree :size="14" />
+        大纲
+      </button>
+      <button v-if="current && !current.is_folder" type="button" class="ghost" @click="saveDraft">保存</button>
+      <button v-if="current && !current.is_folder" type="button" class="ghost" @click="publishDoc">发布</button>
       <button v-if="auth.isAdmin" type="button" class="ghost" @click="createInvite">生成邀请链接</button>
       <span v-if="inviteUrl" class="invite">{{ inviteUrl }}</span>
     </div>
 
-    <div class="body" :class="{ 'qa-collapsed': !qaOpen }">
-      <aside class="sidebar">
-        <p class="muted">空间</p>
+    <div class="body" :class="{ 'qa-collapsed': !qaOpen, 'toc-visible': tocOpen && current && !current.is_folder && toc.length > 0 }">
+      <aside class="sidebar" :class="{ 'mobile-open': mobileSidebarOpen }">
+        <p class="section-label">空间</p>
         <button
           v-for="item in spaces.personal"
           :key="item.id"
@@ -122,22 +388,69 @@ async function createInvite() {
         >
           {{ item.name }} · 团队
         </button>
-
-        <p class="muted">知识视图</p>
-        <button v-for="view in views" :key="view.id" type="button" class="view">
-          <component :is="view.icon" :size="14" />
-          {{ view.label }}
+        <p class="section-label">知识视图</p>
+        <button
+          v-for="item in views"
+          :key="item.id"
+          type="button"
+          class="view"
+          :class="{ active: view === item.id }"
+          @click="view = item.id"
+        >
+          <component :is="item.icon" :size="14" />
+          {{ item.label }}
         </button>
-
-        <p class="muted">目录树</p>
-        <div class="placeholder">目录树将在 Phase 1.2 接入</div>
-        <div class="footer muted">存储与备份状态将在后续阶段接入</div>
+        <div class="tree-actions">
+          <button type="button" class="ghost" @click="createNode({ is_folder: true })">新建文件夹</button>
+          <button type="button" class="ghost" @click="createNode({ is_folder: false })">新建文档</button>
+        </div>
+        <DocTree
+          :nodes="nodes"
+          :current-id="current?.id"
+          @select="openDoc"
+          @create="createNode"
+          @rename="renameNode"
+          @remove="removeNode"
+          @move="moveNode"
+        />
       </aside>
 
-      <section class="main">
-        <h1>{{ currentName }}</h1>
-        <p class="muted">Phase 1.1 主壳已就绪。文档编辑、检索与问答将在后续阶段接入。</p>
-      </section>
+      <main ref="mainRef" class="main" @scroll="onMainScroll">
+        <p v-if="actionError" class="action-error">{{ actionError }}</p>
+        <template v-if="current && !current.is_folder">
+          <input
+            v-model="current.title"
+            class="doc-title-input"
+            placeholder="输入文档标题"
+            @blur="saveDraft"
+          />
+          <div class="meta">
+            <span class="badge">{{ current.status }}</span>
+            <span class="muted">Owner {{ current.owner_id.slice(0, 8) }}</span>
+            <span class="muted">{{ current.visibility || '继承空间' }}</span>
+            <span v-for="tag in current.tags || []" :key="tag" class="tag">#{{ tag }}</span>
+          </div>
+          <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" />
+        </template>
+        <div v-else class="empty-workspace">
+          <h2>选择或新建一篇文档</h2>
+          <p class="muted">支持块级 Tiptap、源码分屏对照、Shiki 高亮/Diff/代码 Tab、Mermaid 图表与 LaTeX 公式。</p>
+        </div>
+      </main>
+
+      <aside v-if="tocOpen && current && !current.is_folder && toc.length > 0" class="toc-panel">
+        <strong class="section-label">大纲 (TOC)</strong>
+        <a
+          v-for="item in toc"
+          :key="item.id"
+          :href="`#${item.id}`"
+          :class="{ active: activeHeadingId === item.id }"
+          :style="{ paddingLeft: `${8 + (item.level - 1) * 12}px` }"
+          @click.prevent="jumpToHeading(item.id)"
+        >
+          {{ item.text }}
+        </a>
+      </aside>
 
       <aside v-if="qaOpen" class="qa">
         <div class="qa-head">
@@ -145,7 +458,7 @@ async function createInvite() {
           <strong>AI 问答</strong>
           <button type="button" class="ghost" @click="qaOpen = false">收起</button>
         </div>
-        <p class="muted">问答抽屉将在 Phase 1.4 接入。</p>
+        <p class="muted">问答抽屉与 RAG Inspector 将在 Phase 1.4 / 2.2 接入。</p>
       </aside>
       <button v-else type="button" class="qa-toggle" @click="qaOpen = true">AI</button>
     </div>
@@ -153,30 +466,75 @@ async function createInvite() {
 </template>
 
 <style scoped>
-.shell { min-height: 100vh; display: grid; grid-template-rows: 56px 40px 1fr; background: var(--bg-canvas); color: var(--text-primary); }
-.topbar, .crumb { display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); }
-.logo { min-width: 120px; }
-.search { flex: 1; display: flex; align-items: center; gap: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 999px; padding: 6px 12px; color: var(--text-muted); }
-.search input { flex: 1; border: 0; background: transparent; color: var(--text-primary); outline: none; }
-.top-actions, .presets { display: flex; align-items: center; gap: 8px; }
-.badge { background: color-mix(in srgb, var(--accent-success) 20%, transparent); color: var(--accent-success); border-radius: 999px; padding: 4px 10px; font-size: 12px; }
-.body { display: grid; grid-template-columns: 260px 1fr 320px; min-height: 0; }
-.body.qa-collapsed { grid-template-columns: 260px 1fr 48px; }
-.sidebar, .qa, .main { padding: 16px; }
-.sidebar, .qa { background: var(--bg-surface); }
-.sidebar { border-right: 1px solid var(--border-subtle); display: grid; align-content: start; gap: 8px; }
+.shell { height: 100vh; display: grid; grid-template-rows: 56px 40px minmax(0, 1fr); background: var(--bg-canvas); color: var(--text-primary); }
+.topbar, .crumb { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); min-width: 0; }
+.logo { min-width: 104px; flex-shrink: 0; }
+.search { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 999px; padding: 6px 12px; min-width: 0; }
+.search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text-primary); outline: none; font-size: 13px; }
+.top-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.preset-group { display: flex; gap: 4px; }
+.tree-actions, .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.meta { margin-bottom: 12px; }
+.badge { background: color-mix(in srgb, var(--accent-success) 20%, transparent); color: var(--accent-success); border-radius: 999px; padding: 3px 10px; font-size: 12px; white-space: nowrap; }
+.tag { background: var(--bg-elevated); color: var(--accent-primary); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
+.body { display: grid; grid-template-columns: 272px minmax(0, 1fr) 300px; min-height: 0; position: relative; }
+.body.toc-visible { grid-template-columns: 272px minmax(0, 1fr) 200px 300px; }
+.body.qa-collapsed { grid-template-columns: 272px minmax(0, 1fr) 48px; }
+.body.toc-visible.qa-collapsed { grid-template-columns: 272px minmax(0, 1fr) 200px 48px; }
+.sidebar, .qa, .main, .toc-panel { padding: 16px; overflow: auto; min-width: 0; }
+.sidebar, .qa, .toc-panel { background: var(--bg-surface); }
+.sidebar { border-right: 1px solid var(--border-subtle); display: grid; align-content: start; gap: 6px; }
+.toc-panel { border-left: 1px solid var(--border-subtle); display: grid; align-content: start; gap: 4px; }
+.toc-panel a { color: var(--text-muted); text-decoration: none; font-size: 13px; padding: 4px 8px; border-radius: 6px; border-left: 2px solid transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toc-panel a.active { color: var(--text-primary); border-left-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 12%, transparent); }
 .qa { border-left: 1px solid var(--border-subtle); }
-.space, .view, .ghost, .icon, .presets button, .qa-toggle { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 8px 10px; cursor: pointer; text-align: left; }
-.view { display: flex; align-items: center; gap: 8px; }
-.space.active, .presets button.active { border-color: var(--accent-primary); }
-.muted, .placeholder, .footer { color: var(--text-muted); }
-.footer { margin-top: 16px; font-size: 12px; }
+.section-label { color: var(--text-muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; margin: 8px 0 2px; }
+.space, .view, .ghost, .icon, .preset-group button, .qa-toggle {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.preset-group button { padding: 4px 8px; font-size: 12px; }
+.space.active, .view.active, .preset-group button.active { border-color: var(--accent-primary); }
+.doc-title-input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 26px;
+  font-weight: 700;
+  padding: 0 0 8px;
+  outline: none;
+}
+.muted { color: var(--text-muted); font-size: 13px; }
+.empty-workspace { max-width: 560px; margin: 60px auto; text-align: center; }
+.action-error { color: #f87171; background: color-mix(in srgb, #f87171 12%, transparent); border: 1px solid #f87171; border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
 .qa-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.qa-toggle { margin: 16px 8px; }
-.invite { font-size: 12px; color: var(--accent-primary); overflow: hidden; text-overflow: ellipsis; }
+.qa-head button { margin-left: auto; }
+.invite { font-size: 12px; color: var(--accent-primary); }
 .spacer { flex: 1; }
+.mobile-menu { display: none; }
+.qa-toggle { border-radius: 0; border-right: 0; border-top: 0; border-bottom: 0; justify-content: center; writing-mode: vertical-rl; }
+
+@media (max-width: 1180px) {
+  .body.toc-visible { grid-template-columns: 248px minmax(0, 1fr) 260px; }
+  .body.toc-visible.qa-collapsed { grid-template-columns: 248px minmax(0, 1fr) 48px; }
+  .toc-panel { display: none; }
+  .preset-group, .user-name { display: none; }
+}
 @media (max-width: 960px) {
-  .body, .body.qa-collapsed { grid-template-columns: 1fr; }
-  .sidebar, .qa { display: none; }
+  .mobile-menu { display: inline-flex; }
+  .body, .body.qa-collapsed, .body.toc-visible, .body.toc-visible.qa-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { display: none; position: fixed; top: 96px; left: 0; bottom: 0; width: min(290px, 85vw); z-index: 50; box-shadow: 8px 0 28px rgba(0, 0, 0, 0.4); }
+  .sidebar.mobile-open { display: grid; }
+  .qa, .qa-toggle, .toc-panel { display: none; }
 }
 </style>

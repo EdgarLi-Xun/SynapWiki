@@ -46,7 +46,7 @@ npm install
 npm run build
 ```
 
-3. 启动后端（需提供 `DATABASE_URL`、`JWT_SECRET`、`ENCRYPTION_KEY`）：
+3. 启动后端（需提供 `JWT_SECRET`、`ENCRYPTION_KEY`；`DATABASE_URL` 可选，未配置时进入 `/setup` 配库）：
 
 ```powershell
 cd server
