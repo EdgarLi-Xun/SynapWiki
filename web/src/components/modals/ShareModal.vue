@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Copy, Trash2, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
+import SecretScanModal, { type SecretScanResult } from './SecretScanModal.vue'
 
 type ShareItem = {
   id: string
@@ -27,6 +28,9 @@ const links = ref<ShareItem[]>([])
 const password = ref('')
 const err = ref('')
 const msg = ref('')
+const scanOpen = ref(false)
+const scanResult = ref<SecretScanResult | null>(null)
+const pendingBypass = ref<(() => Promise<void>) | null>(null)
 
 const publicURL = computed(() => (props.spaceSlug ? `${window.location.origin}/p/${props.spaceSlug}` : ''))
 
@@ -39,7 +43,7 @@ async function loadLinks() {
   }
 }
 
-async function saveVisibility() {
+async function saveVisibility(bypassSecretScan = false) {
   if (!props.targetId) return
   err.value = ''
   msg.value = ''
@@ -47,16 +51,25 @@ async function saveVisibility() {
     if (props.targetType === 'space') {
       await api(`/api/v1/spaces/${props.targetId}`, { method: 'PATCH', body: JSON.stringify({ visibility: vis.value }) })
     } else {
-      await api(`/api/v1/documents/${props.targetId}`, { method: 'PATCH', body: JSON.stringify({ visibility: vis.value }) })
+      await api(`/api/v1/documents/${props.targetId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ visibility: vis.value, bypass_secret_scan: bypassSecretScan }),
+      })
     }
     msg.value = '可见性已更新'
     emit('updatedVisibility', vis.value)
   } catch (e) {
+    if (e instanceof ApiClientError && e.code === 'SECRET_DETECTED' && e.details) {
+      scanResult.value = e.details as SecretScanResult
+      pendingBypass.value = () => saveVisibility(true)
+      scanOpen.value = true
+      return
+    }
     err.value = e instanceof ApiClientError ? e.message : '更新可见性失败'
   }
 }
 
-async function createShare() {
+async function createShare(bypassSecretScan = false) {
   if (!props.targetId) return
   err.value = ''
   try {
@@ -67,13 +80,27 @@ async function createShare() {
         target_id: props.targetId,
         password: password.value.trim(),
         allow_ai_qa: false,
+        bypass_secret_scan: bypassSecretScan,
       }),
     })
     password.value = ''
     await loadLinks()
   } catch (e) {
+    if (e instanceof ApiClientError && e.code === 'SECRET_DETECTED' && e.details) {
+      scanResult.value = e.details as SecretScanResult
+      pendingBypass.value = () => createShare(true)
+      scanOpen.value = true
+      return
+    }
     err.value = e instanceof ApiClientError ? e.message : '生成分享链接失败'
   }
+}
+
+async function onBypass() {
+  const fn = pendingBypass.value
+  scanOpen.value = false
+  pendingBypass.value = null
+  if (fn) await fn()
 }
 
 async function revoke(id: string) {
@@ -120,7 +147,7 @@ watch(
             <option value="link">凭链接访问 (Link)</option>
             <option value="public">公开访问 (Public)</option>
           </select>
-          <button type="button" class="primary" @click="saveVisibility">保存</button>
+          <button type="button" class="primary" @click="saveVisibility()">保存</button>
         </div>
 
         <div v-if="vis === 'public' && publicURL" class="pub-box">
@@ -134,7 +161,7 @@ watch(
         <p class="muted">生成临时/加密分享链接（默认关闭匿名 AI 问答）：</p>
         <div class="row">
           <input v-model="password" type="password" placeholder="可选访问密码" />
-          <button type="button" class="ghost" @click="createShare">生成链接</button>
+          <button type="button" class="ghost" @click="createShare()">生成链接</button>
         </div>
 
         <div class="links">
@@ -152,6 +179,14 @@ watch(
       </div>
     </div>
   </Teleport>
+  <SecretScanModal
+    :open="scanOpen"
+    title="公开/分享前检测到敏感凭证"
+    :result="scanResult"
+    :allow-bypass="true"
+    @close="scanOpen = false"
+    @bypass="onBypass"
+  />
 </template>
 
 <style scoped>

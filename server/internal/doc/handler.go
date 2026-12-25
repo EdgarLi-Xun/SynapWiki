@@ -114,12 +114,79 @@ func (h *Handler) Publish(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "文档标识无效")
 		return
 	}
-	doc, err := h.svc.Publish(r.Context(), actorFrom(r), id)
+	var in struct {
+		BypassSecretScan bool `json:"bypass_secret_scan"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&in)
+	}
+	doc, err := h.svc.PublishWithOptions(r.Context(), actorFrom(r), id, in.BypassSecretScan)
 	if err != nil {
 		writeDocError(w, r, err)
 		return
 	}
 	httpx.Data(w, http.StatusOK, doc)
+}
+
+// Scan 按需执行文档 Secret Scanning。
+func (h *Handler) Scan(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "文档标识无效")
+		return
+	}
+	res, err := h.svc.Scan(r.Context(), actorFrom(r), id)
+	if err != nil {
+		writeDocError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, res)
+}
+
+// Verify 一键「验证仍有效」并可选更新复审周期天数。
+func (h *Handler) Verify(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "文档标识无效")
+		return
+	}
+	var in struct {
+		ReviewCycleDays *int32 `json:"review_cycle_days"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&in)
+	}
+	doc, err := h.svc.VerifyFreshness(r.Context(), actorFrom(r), id, in.ReviewCycleDays)
+	if err != nil {
+		writeDocError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, doc)
+}
+
+// Deprecate 标记文档为已废弃。
+func (h *Handler) Deprecate(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "文档标识无效")
+		return
+	}
+	doc, err := h.svc.Deprecate(r.Context(), actorFrom(r), id)
+	if err != nil {
+		writeDocError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, doc)
+}
+
+// ListStale 返回待复核或已废弃文档清单。
+func (h *Handler) ListStale(w http.ResponseWriter, r *http.Request) {
+	items, err := h.svc.ListStale(r.Context(), actorFrom(r))
+	if err != nil {
+		writeDocError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, items)
 }
 
 // Reindex 手动重试文档向量化。
@@ -143,6 +210,11 @@ func actorFrom(r *http.Request) space.Actor {
 }
 
 func writeDocError(w http.ResponseWriter, r *http.Request, err error) {
+	var scanErr *SecretScanError
+	if errors.As(err, &scanErr) {
+		httpx.ErrorWithDetails(w, r, http.StatusConflict, "SECRET_DETECTED", "检测到疑似敏感凭证或私密连接串，已暂缓操作", scanErr.Result)
+		return
+	}
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, space.ErrNotFound):
 		httpx.Error(w, r, http.StatusNotFound, "DOC_NOT_FOUND", "文档不存在或无权访问")

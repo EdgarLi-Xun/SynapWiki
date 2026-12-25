@@ -11,6 +11,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
+	"github.com/synapwiki/synapwiki/server/internal/security"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -42,6 +43,34 @@ func (h *Handler) ExportDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle := q.Get("bundle_assets") == "true"
 	includeFM := q.Get("include_frontmatter") != "false"
+	bypassScan := q.Get("bypass_secret_scan") == "true"
+
+	if format == "pdf" || format == "docx" {
+		d, err := h.svc.docs.Get(r.Context(), actorFrom(r), id)
+		if err != nil {
+			if errors.Is(err, doc.ErrNotFound) {
+				httpx.Error(w, r, http.StatusNotFound, "DOC_NOT_FOUND", "文档不存在或无权访问")
+				return
+			}
+			httpx.Error(w, r, http.StatusBadRequest, "EXPORT_FAILED", "导出失败")
+			return
+		}
+		var rawSettings []byte
+		_ = h.svc.rt.Pool().QueryRow(r.Context(), `SELECT settings FROM spaces WHERE id = $1`, d.SpaceID).Scan(&rawSettings)
+		if security.ParseSpacePolicy(rawSettings).SecretScanEnabled {
+			res := security.Scan(d.Title + "\n" + d.ContentMd)
+			if res.HasBlockingFindings() {
+				if bypassScan {
+					slog.Warn("export secret scan bypassed", "user_id", actorFrom(r).ID, "doc_id", id, "format", format, "finding_count", len(res.Findings))
+					_, _ = h.svc.rt.Pool().Exec(r.Context(), `UPDATE documents SET secret_scan_state = 'bypassed' WHERE id = $1`, id)
+				} else {
+					_, _ = h.svc.rt.Pool().Exec(r.Context(), `UPDATE documents SET secret_scan_state = 'warning' WHERE id = $1`, id)
+					httpx.ErrorWithDetails(w, r, http.StatusConflict, "SECRET_DETECTED", "导出文档命中疑似敏感凭证，已暂缓外发导出", res)
+					return
+				}
+			}
+		}
+	}
 
 	file, err := h.svc.ExportDocument(r.Context(), actorFrom(r), id, format, bundle, includeFM)
 	if err != nil {

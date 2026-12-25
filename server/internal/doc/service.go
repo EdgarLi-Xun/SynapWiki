@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -13,6 +15,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/platform/crypto"
 	"github.com/synapwiki/synapwiki/server/internal/platform/db/dbgen"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
+	"github.com/synapwiki/synapwiki/server/internal/security"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -21,6 +24,28 @@ var (
 	ErrForbidden = errors.New("forbidden")
 	ErrInvalid   = errors.New("invalid document")
 )
+
+// SecretScanError 表示文档在公开/发布/分享/导出前命中高或中危敏感信息。
+type SecretScanError struct {
+	Result security.ScanResult
+}
+
+func (e *SecretScanError) Error() string {
+	return "secret detected in document"
+}
+
+// StaleDocItem 表示待复核或已废弃文档清单项。
+type StaleDocItem struct {
+	ID              uuid.UUID  `json:"id"`
+	SpaceID         uuid.UUID  `json:"space_id"`
+	SpaceName       string     `json:"space_name"`
+	Title           string     `json:"title"`
+	Status          string     `json:"status"`
+	ReviewCycleDays *int32     `json:"review_cycle_days"`
+	LastVerifiedAt  *time.Time `json:"last_verified_at"`
+	NextReviewAt    *time.Time `json:"next_review_at"`
+	SecretScanState string     `json:"secret_scan_state"`
+}
 
 // Indexer 抽象向量化任务入队与分块清理，避免 doc 包直接依赖 River Worker。
 type Indexer interface {
@@ -73,9 +98,14 @@ type Document struct {
 	Status      string          `json:"status"`
 	Visibility  *string         `json:"visibility"`
 	OwnerID       uuid.UUID       `json:"owner_id"`
-	ExcludeFromAI bool            `json:"exclude_from_ai"`
-	IndexStatus   string          `json:"index_status"`
-	IndexError    *string         `json:"index_error"`
+	ExcludeFromAI   bool            `json:"exclude_from_ai"`
+	IndexStatus     string          `json:"index_status"`
+	IndexError      *string         `json:"index_error"`
+	ReviewCycleDays *int32          `json:"review_cycle_days"`
+	LastVerifiedAt  *time.Time      `json:"last_verified_at"`
+	NextReviewAt    *time.Time      `json:"next_review_at"`
+	SecretScanState string          `json:"secret_scan_state"`
+	Stale           bool            `json:"stale"`
 }
 
 // CreateInput 是新建文档或文件夹请求。
@@ -94,11 +124,13 @@ type UpdateInput struct {
 	ContentMd   *string         `json:"content_md"`
 	Frontmatter json.RawMessage `json:"frontmatter"`
 	Tags        []string        `json:"tags"`
-	Visibility    *string         `json:"visibility"`
-	ExcludeFromAI *bool           `json:"exclude_from_ai"`
-	ParentID      *uuid.UUID      `json:"parent_id"`
-	SortOrder   *int32          `json:"sort_order"`
-	Move        bool            `json:"move"`
+	Visibility       *string         `json:"visibility"`
+	ExcludeFromAI    *bool           `json:"exclude_from_ai"`
+	ReviewCycleDays  *int32          `json:"review_cycle_days"`
+	BypassSecretScan bool            `json:"bypass_secret_scan"`
+	ParentID         *uuid.UUID      `json:"parent_id"`
+	SortOrder        *int32          `json:"sort_order"`
+	Move             bool            `json:"move"`
 }
 
 // Tree 返回空间目录树。
@@ -244,9 +276,17 @@ func (s *Service) Update(ctx context.Context, actor space.Actor, id uuid.UUID, i
 		tags = input.Tags
 	}
 	visibility := current.Visibility
+	scanState := ""
 	if input.Visibility != nil {
 		if *input.Visibility != "" && !isValidVisibility(*input.Visibility) {
 			return Document{}, ErrInvalid
+		}
+		if *input.Visibility == "public" {
+			state, err := s.enforceSecretScan(ctx, actor, current.SpaceID, current.ID, title+"\n"+content, input.BypassSecretScan)
+			if err != nil {
+				return Document{}, err
+			}
+			scanState = state
 		}
 		visibility = pgtype.Text{String: *input.Visibility, Valid: *input.Visibility != ""}
 	}
@@ -262,6 +302,16 @@ func (s *Service) Update(ctx context.Context, actor space.Actor, id uuid.UUID, i
 	if err != nil {
 		return Document{}, err
 	}
+	if scanState != "" {
+		_, _ = s.rt.Pool().Exec(ctx, `UPDATE documents SET secret_scan_state = $2 WHERE id = $1`, updated.ID, scanState)
+		updated.SecretScanState = scanState
+	}
+	if input.ReviewCycleDays != nil {
+		updated, err = s.setReviewCycle(ctx, updated, *input.ReviewCycleDays)
+		if err != nil {
+			return Document{}, err
+		}
+	}
 	if input.ExcludeFromAI != nil && *input.ExcludeFromAI != current.ExcludeFromAi {
 		updated, err = s.setExcludeFromAI(ctx, actor, updated, *input.ExcludeFromAI)
 		if err != nil {
@@ -269,6 +319,194 @@ func (s *Service) Update(ctx context.Context, actor space.Actor, id uuid.UUID, i
 		}
 	}
 	return toDocument(updated), nil
+}
+
+func (s *Service) enforceSecretScan(ctx context.Context, actor space.Actor, spaceID, docID uuid.UUID, text string, bypass bool) (string, error) {
+	if s.rt.Pool() == nil {
+		return "clean", nil
+	}
+	var rawSettings []byte
+	if err := s.rt.Pool().QueryRow(ctx, `SELECT settings FROM spaces WHERE id = $1`, spaceID).Scan(&rawSettings); err != nil {
+		return "", err
+	}
+	if !security.ParseSpacePolicy(rawSettings).SecretScanEnabled {
+		return "unchecked", nil
+	}
+	res := security.Scan(text)
+	if !res.HasBlockingFindings() {
+		return "clean", nil
+	}
+	if bypass {
+		slog.Warn("secret scan bypassed with audit", "user_id", actor.ID, "doc_id", docID, "finding_count", len(res.Findings))
+		return "bypassed", nil
+	}
+	_, _ = s.rt.Pool().Exec(ctx, `UPDATE documents SET secret_scan_state = 'warning' WHERE id = $1`, docID)
+	return "warning", &SecretScanError{Result: res}
+}
+
+func (s *Service) setReviewCycle(ctx context.Context, doc dbgen.Document, days int32) (dbgen.Document, error) {
+	if days < 0 || days > 3650 {
+		return dbgen.Document{}, ErrInvalid
+	}
+	var (
+		cyclePtr *int32
+		nextPtr  *time.Time
+	)
+	if days > 0 {
+		cyclePtr = &days
+		base := time.Now()
+		if doc.LastVerifiedAt.Valid {
+			base = doc.LastVerifiedAt.Time
+		}
+		t := base.Add(time.Duration(days) * 24 * time.Hour)
+		nextPtr = &t
+	}
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return dbgen.Document{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE documents SET review_cycle_days = $2, next_review_at = $3 WHERE id = $1`, doc.ID, cyclePtr, nextPtr); err != nil {
+		return dbgen.Document{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE document_chunks SET doc_next_review_at = $2 WHERE document_id = $1`, doc.ID, nextPtr); err != nil {
+		return dbgen.Document{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbgen.Document{}, err
+	}
+	return s.rt.Queries().GetDocumentByID(ctx, doc.ID)
+}
+
+// Scan 对文档执行按需 Secret Scanning（不修改正文，不回传明文）。
+func (s *Service) Scan(ctx context.Context, actor space.Actor, id uuid.UUID) (security.ScanResult, error) {
+	current, err := s.loadReadable(ctx, actor, id)
+	if err != nil {
+		return security.ScanResult{}, err
+	}
+	res := security.Scan(current.Title + "\n" + current.ContentMd)
+	if s.rt.Pool() != nil {
+		_, _ = s.rt.Pool().Exec(ctx, `UPDATE documents SET secret_scan_state = $2 WHERE id = $1`, current.ID, res.State)
+	}
+	return res, nil
+}
+
+// VerifyFreshness 一键「验证仍有效」：刷新 last_verified_at、重算 next_review_at 并同步分块保鲜时间。
+func (s *Service) VerifyFreshness(ctx context.Context, actor space.Actor, id uuid.UUID, reviewCycleDays *int32) (Document, error) {
+	current, err := s.loadWritable(ctx, actor, id)
+	if err != nil {
+		return Document{}, err
+	}
+	cycle := current.ReviewCycleDays
+	if reviewCycleDays != nil {
+		if *reviewCycleDays < 0 || *reviewCycleDays > 3650 {
+			return Document{}, ErrInvalid
+		}
+		if *reviewCycleDays == 0 {
+			cycle = pgtype.Int4{}
+		} else {
+			cycle = pgtype.Int4{Int32: *reviewCycleDays, Valid: true}
+		}
+	}
+	now := time.Now()
+	var nextPtr *time.Time
+	var cyclePtr *int32
+	if cycle.Valid && cycle.Int32 > 0 {
+		v := cycle.Int32
+		cyclePtr = &v
+		t := now.Add(time.Duration(v) * 24 * time.Hour)
+		nextPtr = &t
+	}
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return Document{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `
+		UPDATE documents
+		SET last_verified_at = $2, review_cycle_days = $3, next_review_at = $4, updated_by = $5, updated_at = now()
+		WHERE id = $1
+	`, current.ID, now, cyclePtr, nextPtr, actor.ID); err != nil {
+		return Document{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE document_chunks SET doc_next_review_at = $2 WHERE document_id = $1`, current.ID, nextPtr); err != nil {
+		return Document{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Document{}, err
+	}
+	updated, err := s.rt.Queries().GetDocumentByID(ctx, current.ID)
+	if err != nil {
+		return Document{}, err
+	}
+	return toDocument(updated), nil
+}
+
+// Deprecate 标记文档为 deprecated 并同步更新分块状态，令 RAG 立即告警。
+func (s *Service) Deprecate(ctx context.Context, actor space.Actor, id uuid.UUID) (Document, error) {
+	current, err := s.loadWritable(ctx, actor, id)
+	if err != nil {
+		return Document{}, err
+	}
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return Document{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE documents SET status = 'deprecated', updated_by = $2, updated_at = now() WHERE id = $1`, current.ID, actor.ID); err != nil {
+		return Document{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE document_chunks SET doc_status = 'deprecated' WHERE document_id = $1`, current.ID); err != nil {
+		return Document{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Document{}, err
+	}
+	updated, err := s.rt.Queries().GetDocumentByID(ctx, current.ID)
+	if err != nil {
+		return Document{}, err
+	}
+	return toDocument(updated), nil
+}
+
+// ListStale 返回当前用户有权限访问的已过期或已废弃文档清单。
+func (s *Service) ListStale(ctx context.Context, actor space.Actor) ([]StaleDocItem, error) {
+	rows, err := s.rt.Pool().Query(ctx, `
+		WITH accessible_spaces AS (
+			SELECT sp.id, sp.name
+			FROM spaces sp
+			LEFT JOIN space_members sm ON sm.space_id = sp.id AND sm.user_id = $1
+			WHERE (sp.space_type = 'personal' AND sp.owner_id = $1)
+			   OR (sp.space_type = 'team' AND (sm.user_id IS NOT NULL OR sp.visibility IN ('internal', 'public')))
+		)
+		SELECT d.id, d.space_id, a.name, d.title, d.status, d.review_cycle_days,
+		       d.last_verified_at, d.next_review_at, d.secret_scan_state
+		FROM documents d
+		JOIN accessible_spaces a ON a.id = d.space_id
+		WHERE d.deleted_at IS NULL
+		  AND d.is_folder = false
+		  AND (d.visibility IS NULL OR d.visibility <> 'private' OR d.owner_id = $1)
+		  AND (d.status = 'deprecated' OR (d.next_review_at IS NOT NULL AND d.next_review_at < now()))
+		ORDER BY d.next_review_at ASC NULLS LAST, d.updated_at DESC
+		LIMIT 100
+	`, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []StaleDocItem{}
+	for rows.Next() {
+		var item StaleDocItem
+		if err := rows.Scan(
+			&item.ID, &item.SpaceID, &item.SpaceName, &item.Title, &item.Status,
+			&item.ReviewCycleDays, &item.LastVerifiedAt, &item.NextReviewAt, &item.SecretScanState,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 func (s *Service) setExcludeFromAI(ctx context.Context, actor space.Actor, current dbgen.Document, exclude bool) (dbgen.Document, error) {
@@ -322,11 +560,32 @@ func (s *Service) Delete(ctx context.Context, actor space.Actor, id uuid.UUID) e
 	})
 }
 
-// Publish 发布文档并在同一事务内写入 content_hash 与异步索引任务。
+// Publish 发布文档并在同一事务内写入 content_hash 与异步索引任务（默认执行密钥扫描）。
 func (s *Service) Publish(ctx context.Context, actor space.Actor, id uuid.UUID) (Document, error) {
+	return s.PublishWithOptions(ctx, actor, id, false)
+}
+
+// PublishWithOptions 发布文档；当公开或空间开启扫描且命中敏感信息时阻断（可显式审计放行）。
+func (s *Service) PublishWithOptions(ctx context.Context, actor space.Actor, id uuid.UUID, bypassSecretScan bool) (Document, error) {
 	current, err := s.loadWritable(ctx, actor, id)
 	if err != nil {
 		return Document{}, err
+	}
+	scanState := current.SecretScanState
+	if !current.IsFolder {
+		var spaceVis string
+		_ = s.rt.Pool().QueryRow(ctx, `SELECT visibility FROM spaces WHERE id = $1`, current.SpaceID).Scan(&spaceVis)
+		effVis := spaceVis
+		if current.Visibility.Valid && current.Visibility.String != "" {
+			effVis = current.Visibility.String
+		}
+		if effVis == "public" {
+			st, err := s.enforceSecretScan(ctx, actor, current.SpaceID, current.ID, current.Title+"\n"+current.ContentMd, bypassSecretScan)
+			if err != nil {
+				return Document{}, err
+			}
+			scanState = st
+		}
 	}
 	tx, err := s.rt.Pool().Begin(ctx)
 	if err != nil {
@@ -347,7 +606,7 @@ func (s *Service) Publish(ctx context.Context, actor space.Actor, id uuid.UUID) 
 	if published.ExcludeFromAi || published.IsFolder {
 		indexStatus = "excluded"
 	}
-	if _, err := tx.Exec(ctx, `UPDATE documents SET index_status = $2, index_error = NULL WHERE id = $1`, published.ID, indexStatus); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE documents SET index_status = $2, index_error = NULL, secret_scan_state = $3 WHERE id = $1`, published.ID, indexStatus, scanState); err != nil {
 		return Document{}, err
 	}
 	if indexStatus == "pending" && s.indexer != nil {
@@ -360,6 +619,7 @@ func (s *Service) Publish(ctx context.Context, actor space.Actor, id uuid.UUID) 
 	}
 	published.IndexStatus = indexStatus
 	published.IndexError = pgtype.Text{}
+	published.SecretScanState = scanState
 	return toDocument(published), nil
 }
 
@@ -505,23 +765,44 @@ func toDocument(doc dbgen.Document) Document {
 	if doc.IndexError.Valid {
 		indexError = &doc.IndexError.String
 	}
+	var reviewCycle *int32
+	if doc.ReviewCycleDays.Valid {
+		v := doc.ReviewCycleDays.Int32
+		reviewCycle = &v
+	}
+	var lastVerified *time.Time
+	if doc.LastVerifiedAt.Valid {
+		t := doc.LastVerifiedAt.Time
+		lastVerified = &t
+	}
+	var nextReview *time.Time
+	if doc.NextReviewAt.Valid {
+		t := doc.NextReviewAt.Time
+		nextReview = &t
+	}
+	stale := doc.Status == "deprecated" || (nextReview != nil && nextReview.Before(time.Now()))
 	return Document{
-		ID:            doc.ID,
-		SpaceID:       doc.SpaceID,
-		ParentID:      uuidPtr(doc.ParentID),
-		Title:         doc.Title,
-		Slug:          doc.Slug,
-		DocType:       doc.DocType,
-		IsFolder:      doc.IsFolder,
-		ContentMd:     doc.ContentMd,
-		Frontmatter:   frontmatter,
-		Tags:          doc.Tags,
-		Status:        doc.Status,
-		Visibility:    visibility,
-		OwnerID:       doc.OwnerID,
-		ExcludeFromAI: doc.ExcludeFromAi,
-		IndexStatus:   doc.IndexStatus,
-		IndexError:    indexError,
+		ID:              doc.ID,
+		SpaceID:         doc.SpaceID,
+		ParentID:        uuidPtr(doc.ParentID),
+		Title:           doc.Title,
+		Slug:            doc.Slug,
+		DocType:         doc.DocType,
+		IsFolder:        doc.IsFolder,
+		ContentMd:       doc.ContentMd,
+		Frontmatter:     frontmatter,
+		Tags:            doc.Tags,
+		Status:          doc.Status,
+		Visibility:      visibility,
+		OwnerID:         doc.OwnerID,
+		ExcludeFromAI:   doc.ExcludeFromAi,
+		IndexStatus:     doc.IndexStatus,
+		IndexError:      indexError,
+		ReviewCycleDays: reviewCycle,
+		LastVerifiedAt:  lastVerified,
+		NextReviewAt:    nextReview,
+		SecretScanState: doc.SecretScanState,
+		Stale:           stale,
 	}
 }
 

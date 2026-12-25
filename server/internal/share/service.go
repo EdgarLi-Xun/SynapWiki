@@ -21,6 +21,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/platform/crypto"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
+	"github.com/synapwiki/synapwiki/server/internal/security"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -30,6 +31,13 @@ var (
 	ErrInvalid   = errors.New("invalid share link")
 	ErrBadPass   = errors.New("invalid password")
 )
+
+// SecretScanError 表示分享目标文档命中敏感信息。
+type SecretScanError struct {
+	Result security.ScanResult
+}
+
+func (e *SecretScanError) Error() string { return "secret detected in share target" }
 
 // ShareLinkView 对外展示分享链接（不含密码哈希）。
 type ShareLinkView struct {
@@ -86,12 +94,32 @@ func (s *Service) List(ctx context.Context, actor space.Actor, targetType string
 	return out, rows.Err()
 }
 
-func (s *Service) Create(ctx context.Context, actor space.Actor, targetType string, targetID uuid.UUID, password string, expiresAt *time.Time, allowAIQA bool) (ShareLinkView, error) {
+func (s *Service) Create(ctx context.Context, actor space.Actor, targetType string, targetID uuid.UUID, password string, expiresAt *time.Time, allowAIQA, bypassSecretScan bool) (ShareLinkView, error) {
 	if targetType != "space" && targetType != "document" && targetType != "roadmap" {
 		return ShareLinkView{}, ErrInvalid
 	}
 	if err := s.requireTargetWrite(ctx, actor, targetType, targetID); err != nil {
 		return ShareLinkView{}, err
+	}
+	if targetType == "document" {
+		var title, content string
+		var rawSettings []byte
+		if err := s.rt.Pool().QueryRow(ctx, `
+			SELECT d.title, d.content_md, sp.settings
+			FROM documents d JOIN spaces sp ON sp.id = d.space_id
+			WHERE d.id = $1 AND d.deleted_at IS NULL
+		`, targetID).Scan(&title, &content, &rawSettings); err == nil && security.ParseSpacePolicy(rawSettings).SecretScanEnabled {
+			res := security.Scan(title + "\n" + content)
+			if res.HasBlockingFindings() {
+				if bypassSecretScan {
+					slog.Warn("share secret scan bypassed", "user_id", actor.ID, "doc_id", targetID, "finding_count", len(res.Findings))
+					_, _ = s.rt.Pool().Exec(ctx, `UPDATE documents SET secret_scan_state = 'bypassed' WHERE id = $1`, targetID)
+				} else {
+					_, _ = s.rt.Pool().Exec(ctx, `UPDATE documents SET secret_scan_state = 'warning' WHERE id = $1`, targetID)
+					return ShareLinkView{}, &SecretScanError{Result: res}
+				}
+			}
+		}
 	}
 	token, err := crypto.RandomToken(16)
 	if err != nil {
@@ -248,17 +276,18 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		TargetType string     `json:"target_type"`
-		TargetID   uuid.UUID  `json:"target_id"`
-		Password   string     `json:"password"`
-		ExpiresAt  *time.Time `json:"expires_at"`
-		AllowAIQA  bool       `json:"allow_ai_qa"`
+		TargetType       string     `json:"target_type"`
+		TargetID         uuid.UUID  `json:"target_id"`
+		Password         string     `json:"password"`
+		ExpiresAt        *time.Time `json:"expires_at"`
+		AllowAIQA        bool       `json:"allow_ai_qa"`
+		BypassSecretScan bool       `json:"bypass_secret_scan"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
 		return
 	}
-	item, err := h.svc.Create(r.Context(), actorFrom(r), in.TargetType, in.TargetID, in.Password, in.ExpiresAt, in.AllowAIQA)
+	item, err := h.svc.Create(r.Context(), actorFrom(r), in.TargetType, in.TargetID, in.Password, in.ExpiresAt, in.AllowAIQA, in.BypassSecretScan)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -310,6 +339,11 @@ func min(a, b int) int {
 }
 
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	var scanErr *SecretScanError
+	if errors.As(err, &scanErr) {
+		httpx.ErrorWithDetails(w, r, http.StatusConflict, "SECRET_DETECTED", "目标文档检测到疑似敏感凭证，已暂缓生成分享链接", scanErr.Result)
+		return
+	}
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpx.Error(w, r, http.StatusNotFound, "SHARE_NOT_FOUND", "分享链接不存在或已失效")

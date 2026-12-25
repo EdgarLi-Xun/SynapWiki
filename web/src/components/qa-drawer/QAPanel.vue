@@ -32,6 +32,7 @@ type MessageItem = {
   is_no_answer: boolean
   used_general_fallback?: boolean
   has_stale?: boolean
+  redacted_count?: number
   feedback: 'up' | 'down' | null
   degrade_reason?: string
 }
@@ -182,12 +183,14 @@ async function send() {
             is_no_answer?: boolean
             used_general_fallback?: boolean
             has_stale?: boolean
+            redacted_count?: number
             degrade_reason?: string
           }
           if (meta.message_id) assistant.id = meta.message_id
           assistant.is_no_answer = Boolean(meta.is_no_answer)
           assistant.used_general_fallback = Boolean(meta.used_general_fallback)
           assistant.has_stale = Boolean(meta.has_stale)
+          if (meta.redacted_count) assistant.redacted_count = meta.redacted_count
           assistant.degrade_reason = meta.degrade_reason
         } else if (event === 'citations') {
           assistant.citations = Array.isArray(data) ? (data as Citation[]) : []
@@ -317,6 +320,7 @@ onMounted(() => void loadConversations())
               <span v-else-if="item.used_general_fallback" class="flag info">通用技术知识补充</span>
               <span v-else class="flag ok">库内依据</span>
               <span v-if="item.has_stale" class="flag warn">含超期文档</span>
+              <span v-if="item.redacted_count" class="flag info">云端脱敏 {{ item.redacted_count }} 处</span>
             </div>
             <p v-if="item.degrade_reason" class="degrade-note">{{ item.degrade_reason }}</p>
             <MarkdownPreview :source="item.content_md || (streaming ? '思考中…' : '')" />

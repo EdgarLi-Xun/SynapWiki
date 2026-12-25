@@ -2,16 +2,19 @@ export type ApiError = {
   code: string
   message: string
   request_id?: string
+  details?: unknown
 }
 
 export class ApiClientError extends Error {
   status: number
   code: string
+  details?: unknown
 
   constructor(status: number, error: ApiError) {
     super(error.message)
     this.status = status
     this.code = error.code
+    this.details = error.details
   }
 }
 

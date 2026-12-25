@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Archive, ArrowLeft, CheckCircle2, Cpu, KeyRound, Loader2, Plus, Star, Trash2, XCircle, Zap } from 'lucide-vue-next'
+import { Archive, ArrowLeft, CheckCircle2, Cpu, KeyRound, Loader2, Plus, ShieldCheck, Star, Trash2, XCircle, Zap } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import TokensPanel from '../components/settings/TokensPanel.vue'
 import BackupsPanel from '../components/settings/BackupsPanel.vue'
+import SecurityPanel from '../components/settings/SecurityPanel.vue'
 
 type ModelType = 'chat' | 'embedding' | 'rerank'
 
@@ -44,7 +45,7 @@ type TestResult = {
 }
 
 const auth = useAuthStore()
-const section = ref<'models' | 'tokens' | 'backups'>('models')
+const section = ref<'models' | 'tokens' | 'backups' | 'security'>('models')
 const activeType = ref<ModelType>('chat')
 const models = ref<PublicModel[]>([])
 const presets = ref<ModelPreset[]>([])
@@ -252,11 +253,16 @@ onMounted(() => void loadAll())
           <Archive :size="15" />
           系统备份与恢复
         </button>
+        <button type="button" class="nav-item" :class="{ active: section === 'security' }" @click="section = 'security'">
+          <ShieldCheck :size="15" />
+          安全与保鲜
+        </button>
       </aside>
 
       <main class="settings-main">
         <TokensPanel v-if="section === 'tokens'" />
         <BackupsPanel v-else-if="section === 'backups'" />
+        <SecurityPanel v-else-if="section === 'security'" />
         <template v-else>
         <div class="head-row">
           <div>

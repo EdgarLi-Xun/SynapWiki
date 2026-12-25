@@ -14,6 +14,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/rag/retriever"
+	"github.com/synapwiki/synapwiki/server/internal/security"
 )
 
 // Handler 暴露问答会话、SSE 流式 RAG 与划词 AI 辅助接口。
@@ -231,6 +232,23 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	messages := BuildRAGPrompts(question, citations, input.AllowGeneralFallback)
+	redactedCount := 0
+	if !chatModel.Endpoint.IsLocal && h.shouldRedactCloud(r, res.Items, scope) {
+		messages, redactedCount = security.RedactMessages(messages)
+		if redactedCount > 0 {
+			writeSSE(w, flusher, "meta", map[string]any{
+				"conversation_id":       conv.ID,
+				"message_id":            assistantID,
+				"retrieved_count":       len(citations),
+				"is_no_answer":          false,
+				"used_general_fallback": len(citations) == 0 && input.AllowGeneralFallback,
+				"has_stale":             res.HasStale,
+				"degraded":              res.Degraded,
+				"degrade_reason":        res.DegradeReason,
+				"redacted_count":        redactedCount,
+			})
+		}
+	}
 	start := time.Now()
 	ttftMs := -1
 	var answerBuf strings.Builder
@@ -293,7 +311,11 @@ func (h *Handler) Assist(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	writeSSE(w, flusher, "meta", map[string]any{"action": input.Action})
+	redactedCount := 0
+	if !chatModel.Endpoint.IsLocal {
+		messages, redactedCount = security.RedactMessages(messages)
+	}
+	writeSSE(w, flusher, "meta", map[string]any{"action": input.Action, "redacted_count": redactedCount})
 	start := time.Now()
 	usage, streamErr := h.svc.llmCli.ChatStream(r.Context(), chatModel.Endpoint, messages, 1024, func(delta string) error {
 		writeSSE(w, flusher, "delta", map[string]any{"content": delta})
@@ -308,6 +330,38 @@ func (h *Handler) Assist(w http.ResponseWriter, r *http.Request) {
 		"completion_tokens": usage.CompletionTokens,
 		"ttft_ms":           time.Since(start).Milliseconds(),
 	})
+}
+
+func (h *Handler) shouldRedactCloud(r *http.Request, items []retriever.ChunkHit, scope retriever.ScopeFilter) bool {
+	spaceIDs := make([]uuid.UUID, 0, len(items)+len(scope.SpaceIDs))
+	seen := map[uuid.UUID]bool{}
+	for _, id := range scope.SpaceIDs {
+		if !seen[id] {
+			seen[id] = true
+			spaceIDs = append(spaceIDs, id)
+		}
+	}
+	for _, it := range items {
+		if !seen[it.SpaceID] {
+			seen[it.SpaceID] = true
+			spaceIDs = append(spaceIDs, it.SpaceID)
+		}
+	}
+	if len(spaceIDs) == 0 || h.svc.rt.Pool() == nil {
+		return true
+	}
+	rows, err := h.svc.rt.Pool().Query(r.Context(), `SELECT settings FROM spaces WHERE id = ANY($1::uuid[])`, spaceIDs)
+	if err != nil {
+		return true
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err == nil && security.ParseSpacePolicy(raw).CloudRedactionEnabled {
+			return true
+		}
+	}
+	return false
 }
 
 func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload any) {

@@ -21,6 +21,7 @@ type ErrorDetail struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
 	RequestID string `json:"request_id,omitempty"`
+	Details   any    `json:"details,omitempty"`
 }
 
 // JSON 写出 JSON 响应。
@@ -41,6 +42,16 @@ func Error(w http.ResponseWriter, r *http.Request, status int, code, message str
 		Code:      code,
 		Message:   message,
 		RequestID: RequestIDFrom(r),
+	}})
+}
+
+// ErrorWithDetails 写出带结构化 details（如 Secret Scanning 命中行号/规则）的失败信封。
+func ErrorWithDetails(w http.ResponseWriter, r *http.Request, status int, code, message string, details any) {
+	JSON(w, status, ErrorBody{Error: ErrorDetail{
+		Code:      code,
+		Message:   message,
+		RequestID: RequestIDFrom(r),
+		Details:   details,
 	}})
 }
 

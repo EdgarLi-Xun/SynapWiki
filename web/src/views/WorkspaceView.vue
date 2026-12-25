@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { BookOpen, Bot, Download, FolderTree, HelpCircle, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Share2, Sun, Upload, X } from 'lucide-vue-next'
+import { BookOpen, Bot, Download, FolderTree, HelpCircle, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Upload, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
@@ -15,6 +15,7 @@ import QAPanel from '../components/qa-drawer/QAPanel.vue'
 import RoadmapPanel from '../components/roadmap/RoadmapPanel.vue'
 import ImportModal from '../components/modals/ImportModal.vue'
 import ShareModal from '../components/modals/ShareModal.vue'
+import SecretScanModal, { type SecretScanResult } from '../components/modals/SecretScanModal.vue'
 
 type DocumentDetail = {
   id: string
@@ -28,6 +29,11 @@ type DocumentDetail = {
   exclude_from_ai: boolean
   index_status: 'pending' | 'indexing' | 'ready' | 'failed' | 'excluded'
   index_error: string | null
+  review_cycle_days: number | null
+  last_verified_at: string | null
+  next_review_at: string | null
+  secret_scan_state: 'unchecked' | 'clean' | 'warning' | 'bypassed'
+  stale: boolean
 }
 
 type ModelSummary = {
@@ -49,6 +55,10 @@ const importOpen = ref(false)
 const shareOpen = ref(false)
 const shareTarget = ref<'space' | 'document'>('space')
 const exportMenuOpen = ref(false)
+const scanModalOpen = ref(false)
+const scanModalResult = ref<SecretScanResult | null>(null)
+const scanModalTitle = ref('')
+const scanBypassAction = ref<(() => Promise<void>) | null>(null)
 const pendingQuestion = ref('')
 const mobileSidebarOpen = ref(false)
 const keys = useMagicKeys()
@@ -173,6 +183,16 @@ async function downloadExport(url: string, init: RequestInit, fallbackName: stri
       if (text) {
         try {
           const parsed = JSON.parse(text)
+          if (parsed?.error?.code === 'SECRET_DETECTED' && parsed?.error?.details) {
+            scanModalTitle.value = '导出前检测到敏感凭证'
+            scanModalResult.value = parsed.error.details as SecretScanResult
+            scanBypassAction.value = async () => {
+              const sep = url.includes('?') ? '&' : '?'
+              await downloadExport(`${url}${sep}bypass_secret_scan=true`, init, fallbackName)
+            }
+            scanModalOpen.value = true
+            return
+          }
           message = parsed?.error?.message || message
         } catch {
           // ignore non-JSON error body
@@ -361,17 +381,92 @@ async function saveDraft() {
   }
 }
 
-async function publishDoc() {
+async function publishDoc(bypassSecretScan = false) {
   if (!current.value) return
   actionError.value = ''
   try {
     await saveDraft()
     if (actionError.value) return
-    current.value = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}/publish`, { method: 'POST' })
+    current.value = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ bypass_secret_scan: bypassSecretScan }),
+    })
     await loadTree()
   } catch (err) {
+    if (err instanceof ApiClientError && err.code === 'SECRET_DETECTED' && err.details) {
+      scanModalTitle.value = '发布前检测到敏感凭证'
+      scanModalResult.value = err.details as SecretScanResult
+      scanBypassAction.value = async () => {
+        await publishDoc(true)
+      }
+      scanModalOpen.value = true
+      return
+    }
     reportError(err, '发布文档失败')
   }
+}
+
+async function runSecretScan() {
+  if (!current.value) return
+  actionError.value = ''
+  try {
+    const res = await api<SecretScanResult>(`/api/v1/documents/${current.value.id}/scan`, { method: 'POST' })
+    scanModalTitle.value = res.findings.length ? '敏感凭证扫描结果' : '扫描通过（未发现敏感凭证）'
+    scanModalResult.value = res
+    scanBypassAction.value = null
+    scanModalOpen.value = true
+    current.value.secret_scan_state = res.state
+  } catch (err) {
+    reportError(err, '密钥扫描失败')
+  }
+}
+
+async function verifyFreshness() {
+  if (!current.value) return
+  actionError.value = ''
+  try {
+    current.value = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+  } catch (err) {
+    reportError(err, '续期复审失败')
+  }
+}
+
+async function setReviewCycle() {
+  if (!current.value) return
+  const raw = window.prompt('输入复审周期天数（0 表示关闭）', String(current.value.review_cycle_days ?? 90))
+  if (raw === null) return
+  const days = Number(raw)
+  if (!Number.isFinite(days) || days < 0) return
+  actionError.value = ''
+  try {
+    current.value = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ review_cycle_days: Math.round(days) }),
+    })
+  } catch (err) {
+    reportError(err, '更新复审周期失败')
+  }
+}
+
+async function deprecateDoc() {
+  if (!current.value || !window.confirm('确认将此文档标记为已废弃（Deprecated）？')) return
+  actionError.value = ''
+  try {
+    current.value = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}/deprecate`, { method: 'POST' })
+    await loadTree()
+  } catch (err) {
+    reportError(err, '标记废弃失败')
+  }
+}
+
+async function onSecretBypass() {
+  const fn = scanBypassAction.value
+  scanModalOpen.value = false
+  scanBypassAction.value = null
+  if (fn) await fn()
 }
 
 async function reindexDoc() {
@@ -591,7 +686,7 @@ async function createInvite() {
         大纲
       </button>
       <button v-if="hasActiveDoc" type="button" class="ghost" @click="saveDraft">保存</button>
-      <button v-if="hasActiveDoc" type="button" class="ghost" @click="publishDoc">发布</button>
+      <button v-if="hasActiveDoc" type="button" class="ghost" @click="publishDoc()">发布</button>
       <button v-if="auth.isAdmin" type="button" class="ghost" @click="createInvite">生成邀请链接</button>
       <span v-if="inviteUrl" class="invite">{{ inviteUrl }}</span>
     </div>
@@ -677,9 +772,24 @@ async function createInvite() {
             <button type="button" class="meta-btn" @click="toggleExcludeAI">
               {{ current.exclude_from_ai ? '恢复 AI 索引' : '排除 AI' }}
             </button>
+            <button type="button" class="meta-btn" @click="runSecretScan">
+              <ShieldAlert :size="12" />
+              密钥扫描
+            </button>
+            <button type="button" class="meta-btn" @click="setReviewCycle">
+              {{ current.review_cycle_days ? `复审 ${current.review_cycle_days} 天` : '设复审周期' }}
+            </button>
+            <button v-if="current.status !== 'deprecated'" type="button" class="meta-btn" @click="deprecateDoc">
+              标为废弃
+            </button>
             <span class="muted">Owner {{ current.owner_id.slice(0, 8) }}</span>
             <span class="muted">{{ current.visibility || '继承空间' }}</span>
             <span v-for="tag in current.tags || []" :key="tag" class="tag">#{{ tag }}</span>
+          </div>
+          <div v-if="current.stale || current.status === 'deprecated'" class="freshness-banner">
+            <span v-if="current.status === 'deprecated'">此文档已标记为废弃（Deprecated），AI 问答引用时会自动告警。</span>
+            <span v-else>此文档已超过复审周期（应复审 {{ current.next_review_at ? new Date(current.next_review_at).toLocaleDateString() : '' }}），请核验内容。</span>
+            <button type="button" class="meta-btn" @click="verifyFreshness">验证仍有效</button>
           </div>
           <p v-if="current.index_error" class="index-error">索引提示：{{ current.index_error }}</p>
           <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" />
@@ -748,6 +858,14 @@ async function createInvite() {
       @close="shareOpen = false"
       @updated-visibility="onVisibilityUpdated"
     />
+    <SecretScanModal
+      :open="scanModalOpen"
+      :title="scanModalTitle"
+      :result="scanModalResult"
+      :allow-bypass="Boolean(scanBypassAction)"
+      @close="scanModalOpen = false"
+      @bypass="onSecretBypass"
+    />
   </div>
 </template>
 
@@ -769,6 +887,7 @@ async function createInvite() {
 .badge-muted { background: var(--bg-elevated); color: var(--text-muted); }
 .meta-btn { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 999px; padding: 2px 8px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .index-error { margin: 0 0 10px; font-size: 12px; color: var(--accent-warning); background: color-mix(in srgb, var(--accent-warning) 10%, transparent); border-radius: 6px; padding: 6px 10px; }
+.freshness-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; font-size: 12px; color: var(--accent-warning); background: color-mix(in srgb, var(--accent-warning) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent-warning) 40%, transparent); border-radius: 8px; padding: 6px 12px; }
 .tag { background: var(--bg-elevated); color: var(--accent-primary); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
 .body { display: grid; grid-template-columns: 272px minmax(0, 1fr) 300px; min-height: 0; position: relative; }
 .body.toc-visible { grid-template-columns: 272px minmax(0, 1fr) 200px 300px; }
