@@ -1,6 +1,7 @@
 package doc
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -16,8 +17,9 @@ import (
 
 // Handler 暴露文档 HTTP 接口。
 type Handler struct {
-	svc   *Service
-	audit *audit.Service
+	svc      *Service
+	audit    *audit.Service
+	autoSync func(ctx context.Context, actor space.Actor, sourceKind string, sourceID uuid.UUID)
 }
 
 // NewHandler 创建文档处理器。
@@ -28,6 +30,11 @@ func NewHandler(svc *Service) *Handler {
 // SetAudit 注入审计日志服务。
 func (h *Handler) SetAudit(svc *audit.Service) {
 	h.audit = svc
+}
+
+// SetAutoSync 注入文档更新后自动推送到已绑定团队目标的回调。
+func (h *Handler) SetAutoSync(fn func(ctx context.Context, actor space.Actor, sourceKind string, sourceID uuid.UUID)) {
+	h.autoSync = fn
 }
 
 // Tree 返回空间目录树。
@@ -92,10 +99,14 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
 		return
 	}
-	doc, err := h.svc.Update(r.Context(), actorFrom(r), id, input)
+	actor := actorFrom(r)
+	doc, err := h.svc.Update(r.Context(), actor, id, input)
 	if err != nil {
 		writeDocError(w, r, err)
 		return
+	}
+	if h.autoSync != nil {
+		h.autoSync(r.Context(), actor, "document", doc.ID)
 	}
 	httpx.Data(w, http.StatusOK, doc)
 }

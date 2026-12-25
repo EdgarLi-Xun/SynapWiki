@@ -27,6 +27,9 @@ type NodeQuizView struct {
 	RoadmapID        uuid.UUID `json:"roadmap_id"`
 	NodeID           uuid.UUID `json:"node_id"`
 	UserID           uuid.UUID `json:"user_id"`
+	AuthorName       string    `json:"author_name,omitempty"`
+	CanEdit          bool      `json:"can_edit"`
+	Visibility       string    `json:"visibility"`
 	ContentMd        string    `json:"content_md"`
 	ModelName        string    `json:"model_name"`
 	PromptTokens     int       `json:"prompt_tokens"`
@@ -111,17 +114,18 @@ func (s *Service) getQuizTarget(ctx context.Context, actor space.Actor, roadmapI
 	return qt, nil
 }
 
-// ListNodeQuizzes 按时间倒序返回当前用户在某节点下的自测题历史记录。
+// ListNodeQuizzes 按时间倒序返回某节点下当前用户可见的自测题历史记录（本人记录 + 路线图共享记录）。
 func (s *Service) ListNodeQuizzes(ctx context.Context, actor space.Actor, roadmapID, nodeID uuid.UUID) ([]NodeQuizView, error) {
 	if _, err := s.getQuizTarget(ctx, actor, roadmapID, nodeID); err != nil {
 		return nil, err
 	}
 	rows, err := s.rt.Pool().Query(ctx, `
-		SELECT id, roadmap_id, node_id, user_id, content_md, model_name,
-		       prompt_tokens, completion_tokens, created_at
-		FROM roadmap_node_quizzes
-		WHERE roadmap_id = $1 AND node_id = $2 AND user_id = $3
-		ORDER BY created_at DESC
+		SELECT q.id, q.roadmap_id, q.node_id, q.user_id, COALESCE(u.display_name, u.username, ''),
+		       q.visibility, q.content_md, q.model_name, q.prompt_tokens, q.completion_tokens, q.created_at
+		FROM roadmap_node_quizzes q
+		LEFT JOIN users u ON u.id = q.user_id
+		WHERE q.roadmap_id = $1 AND q.node_id = $2 AND (q.user_id = $3 OR q.visibility = 'roadmap')
+		ORDER BY q.created_at DESC
 		LIMIT 100
 	`, roadmapID, nodeID, actor.ID)
 	if err != nil {
@@ -133,17 +137,19 @@ func (s *Service) ListNodeQuizzes(ctx context.Context, actor space.Actor, roadma
 	for rows.Next() {
 		var q NodeQuizView
 		if err := rows.Scan(
-			&q.ID, &q.RoadmapID, &q.NodeID, &q.UserID, &q.ContentMd, &q.ModelName,
+			&q.ID, &q.RoadmapID, &q.NodeID, &q.UserID, &q.AuthorName,
+			&q.Visibility, &q.ContentMd, &q.ModelName,
 			&q.PromptTokens, &q.CompletionTokens, &q.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
+		q.CanEdit = q.UserID == actor.ID
 		out = append(out, q)
 	}
 	return out, rows.Err()
 }
 
-// CreateNodeQuiz 持久化一条节点自测题记录。
+// CreateNodeQuiz 持久化一条节点自测题记录（默认仅作者可见）。
 func (s *Service) CreateNodeQuiz(ctx context.Context, userID, roadmapID, nodeID uuid.UUID, contentMd, modelName string, promptTokens, completionTokens int) (NodeQuizView, error) {
 	content := strings.TrimSpace(contentMd)
 	if content == "" {
@@ -152,15 +158,58 @@ func (s *Service) CreateNodeQuiz(ctx context.Context, userID, roadmapID, nodeID 
 	var q NodeQuizView
 	err := s.rt.Pool().QueryRow(ctx, `
 		INSERT INTO roadmap_node_quizzes (
-			roadmap_id, node_id, user_id, content_md, model_name, prompt_tokens, completion_tokens
+			roadmap_id, node_id, user_id, visibility, content_md, model_name, prompt_tokens, completion_tokens
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, roadmap_id, node_id, user_id, content_md, model_name,
+		VALUES ($1, $2, $3, 'private', $4, $5, $6, $7)
+		RETURNING id, roadmap_id, node_id, user_id, visibility, content_md, model_name,
 		          prompt_tokens, completion_tokens, created_at
 	`, roadmapID, nodeID, userID, content, strings.TrimSpace(modelName), promptTokens, completionTokens).Scan(
-		&q.ID, &q.RoadmapID, &q.NodeID, &q.UserID, &q.ContentMd, &q.ModelName,
+		&q.ID, &q.RoadmapID, &q.NodeID, &q.UserID, &q.Visibility, &q.ContentMd, &q.ModelName,
 		&q.PromptTokens, &q.CompletionTokens, &q.CreatedAt,
 	)
+	q.CanEdit = true
+	return q, err
+}
+
+// UpdateNodeQuizVisibility 切换本人自测题记录在所属路线图内的可见性（private / roadmap）。
+func (s *Service) UpdateNodeQuizVisibility(ctx context.Context, actor space.Actor, roadmapID, nodeID, quizID uuid.UUID, visibility string) (NodeQuizView, error) {
+	vis := strings.TrimSpace(visibility)
+	if !isValidNoteVisibility(vis) {
+		return NodeQuizView{}, ErrInvalid
+	}
+	if vis == "roadmap" {
+		if _, err := s.requireWritableRoadmap(ctx, actor, roadmapID); err != nil {
+			return NodeQuizView{}, err
+		}
+	} else {
+		if _, err := s.requireReadableRoadmap(ctx, actor, roadmapID); err != nil {
+			return NodeQuizView{}, err
+		}
+	}
+	var ownerID uuid.UUID
+	err := s.rt.Pool().QueryRow(ctx, `
+		SELECT user_id FROM roadmap_node_quizzes WHERE id = $1 AND roadmap_id = $2 AND node_id = $3
+	`, quizID, roadmapID, nodeID).Scan(&ownerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return NodeQuizView{}, ErrNotFound
+	}
+	if err != nil {
+		return NodeQuizView{}, err
+	}
+	if ownerID != actor.ID {
+		return NodeQuizView{}, ErrForbidden
+	}
+	var q NodeQuizView
+	err = s.rt.Pool().QueryRow(ctx, `
+		UPDATE roadmap_node_quizzes SET visibility = $4
+		WHERE id = $1 AND roadmap_id = $2 AND node_id = $3 AND user_id = $5
+		RETURNING id, roadmap_id, node_id, user_id, visibility, content_md, model_name,
+		          prompt_tokens, completion_tokens, created_at
+	`, quizID, roadmapID, nodeID, vis, actor.ID).Scan(
+		&q.ID, &q.RoadmapID, &q.NodeID, &q.UserID, &q.Visibility, &q.ContentMd, &q.ModelName,
+		&q.PromptTokens, &q.CompletionTokens, &q.CreatedAt,
+	)
+	q.CanEdit = true
 	return q, err
 }
 

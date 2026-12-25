@@ -14,6 +14,7 @@ export type SpaceItem = {
   settings?: Record<string, unknown>
   can_manage?: boolean
   can_manage_members?: boolean
+  can_write?: boolean
 }
 
 type GroupedSpaces = {
@@ -27,6 +28,10 @@ export const useSpaceStore = defineStore('space', () => {
   const currentId = ref<string>('')
 
   const current = computed(() => [...personal.value, ...team.value].find((item) => item.id === currentId.value) ?? null)
+  const writableTeams = computed(() => team.value.filter((item) => item.can_write !== false))
+  const hasWritableTeam = computed(() => writableTeams.value.length > 0)
+  const isPersonalSpace = (spaceId?: string | null) =>
+    Boolean(spaceId && personal.value.some((item) => item.id === spaceId))
 
   async function load() {
     const data = await api<GroupedSpaces>('/api/v1/spaces')
@@ -61,5 +66,5 @@ export const useSpaceStore = defineStore('space', () => {
     return created
   }
 
-  return { personal, team, currentId, current, load, select, createTeam }
+  return { personal, team, writableTeams, hasWritableTeam, isPersonalSpace, currentId, current, load, select, createTeam }
 })

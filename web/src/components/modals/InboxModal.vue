@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { FolderOutput, ImagePlus, Inbox, Plus, Trash2, X } from 'lucide-vue-next'
+import { FolderOutput, ImagePlus, Inbox, Plus, Trash2, Users, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
+import { useSpaceStore } from '../../stores/space'
+import TeamSyncModal from './TeamSyncModal.vue'
 import { useEscapeLayer } from '../ui/dialog'
 
 type InboxItem = {
@@ -15,6 +17,7 @@ type InboxItem = {
 const props = defineProps<{ open: boolean; spaceId?: string }>()
 const emit = defineEmits<{ close: []; archivedDoc: [docId: string] }>()
 
+const spaces = useSpaceStore()
 const items = ref<InboxItem[]>([])
 const tagFilter = ref('')
 const content = ref('')
@@ -28,6 +31,33 @@ const busy = ref(false)
 const ocrBusy = ref(false)
 const ocrInputRef = ref<HTMLInputElement | null>(null)
 const quickTags = ['oom', 'k8s', 'bug', 'sql', 'idea', 'todo']
+const syncOpen = ref(false)
+const syncKind = ref<'inbox' | 'inbox_batch'>('inbox')
+const syncSourceId = ref<string | undefined>(undefined)
+const syncSourceIds = ref<string[]>([])
+const syncDefaultTitle = ref('')
+
+function openItemTeamSync(it: InboxItem) {
+  const first = it.content_md.trim().split('\n')[0]?.replace(/^#+\s*/, '').slice(0, 48) || '闪念同步'
+  syncKind.value = 'inbox'
+  syncSourceId.value = it.id
+  syncSourceIds.value = []
+  syncDefaultTitle.value = first
+  syncOpen.value = true
+}
+
+function openBatchTeamSync() {
+  if (!selectedIds.value.length) return
+  syncKind.value = 'inbox_batch'
+  syncSourceId.value = undefined
+  syncSourceIds.value = [...selectedIds.value]
+  syncDefaultTitle.value = clusterTitle.value.trim() || `闪念汇总 ${new Date().toISOString().slice(0, 10)}`
+  syncOpen.value = true
+}
+
+function onInboxSynced() {
+  msg.value = '已同步到团队空间（原闪念仍保留在收集箱）'
+}
 
 function toggleQuickTag(tag: string) {
   const tokens = tagsInput.value
@@ -142,8 +172,13 @@ async function clusterArchive() {
   }
 }
 
-useEscapeLayer(() => props.open, () => emit('close'), 100)
-watch(() => props.open, (v) => { if (v) void load() })
+useEscapeLayer(() => props.open && !syncOpen.value, () => emit('close'), 100)
+watch(() => props.open, (v) => {
+  if (v) {
+    if (!spaces.team.length) void spaces.load().catch(() => {})
+    void load()
+  }
+})
 watch(tagFilter, () => { if (props.open) void load() })
 </script>
 
@@ -184,10 +219,14 @@ watch(tagFilter, () => { if (props.open) void load() })
 
           <div class="toolbar">
             <input v-model="tagFilter" placeholder="按标签筛选…" />
-            <template v-if="selectedIds.length && spaceId">
-              <input v-model="clusterTitle" placeholder="归档文档标题（可选）" />
-              <label class="chk"><input v-model="useAI" type="checkbox" />AI 整理</label>
-              <button type="button" class="primary" :disabled="busy" @click="clusterArchive">
+            <template v-if="selectedIds.length && (spaceId || spaces.hasWritableTeam)">
+              <input v-model="clusterTitle" placeholder="归档/同步文档标题（可选）" />
+              <label v-if="spaceId" class="chk"><input v-model="useAI" type="checkbox" />AI 整理</label>
+              <button v-if="spaces.hasWritableTeam" type="button" class="ghost-btn" :disabled="busy" @click="openBatchTeamSync">
+                <Users :size="14" />
+                同步 {{ selectedIds.length }} 条到团队
+              </button>
+              <button v-if="spaceId" type="button" class="primary" :disabled="busy" @click="clusterArchive">
                 <FolderOutput :size="14" />
                 归档 {{ selectedIds.length }} 条
               </button>
@@ -208,6 +247,16 @@ watch(tagFilter, () => { if (props.open) void load() })
                   <span class="time">{{ new Date(it.created_at).toLocaleString() }}</span>
                 </div>
               </div>
+              <button
+                v-if="spaces.hasWritableTeam"
+                type="button"
+                class="icon"
+                title="同步到团队空间（保留原闪念）"
+                aria-label="同步闪念到团队"
+                @click="openItemTeamSync(it)"
+              >
+                <Users :size="14" />
+              </button>
               <button type="button" class="icon danger" aria-label="删除闪念" @click="removeItem(it.id)"><Trash2 :size="14" /></button>
             </article>
           </div>
@@ -215,6 +264,17 @@ watch(tagFilter, () => { if (props.open) void load() })
       </div>
     </Transition>
   </Teleport>
+  <TeamSyncModal
+    :open="syncOpen"
+    :source-kind="syncKind"
+    :source-id="syncSourceId"
+    :source-ids="syncSourceIds"
+    :default-title="syncDefaultTitle"
+    default-doc-type="faq"
+    @close="syncOpen = false"
+    @synced="onInboxSynced"
+    @open-doc="syncOpen = false; emit('archivedDoc', $event)"
+  />
 </template>
 
 <style scoped>

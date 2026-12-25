@@ -11,8 +11,8 @@ import {
   FileText,
   Flame,
   GitFork,
-  History,
   Layers,
+  Lock,
   Map as MapIcon,
   Maximize2,
   Plus,
@@ -29,8 +29,11 @@ import { marked } from 'marked'
 import { api, ApiClientError } from '../../lib/api'
 import { sanitizeHtml } from '../../lib/sanitize'
 import { postSSE } from '../../lib/sse'
+import { useSpaceStore } from '../../stores/space'
+import TeamSyncModal, { type SyncSourceKind } from '../modals/TeamSyncModal.vue'
 import RoadmapGraph from './RoadmapGraph.vue'
 import RoadmapImportModal from './RoadmapImportModal.vue'
+import RoadmapNotesModal from './RoadmapNotesModal.vue'
 import RoadmapQuizModal, { type QuizRecordItem } from './RoadmapQuizModal.vue'
 import { confirmDialog } from '../ui/dialog'
 
@@ -45,6 +48,14 @@ type RoadmapSummary = {
   updated_at?: string
 }
 
+type LinkedDocSummary = {
+  id: string
+  space_id: string
+  title: string
+  doc_type: 'rfc' | 'tech_doc' | 'faq' | 'blog'
+  status: string
+}
+
 type NodeView = {
   id: string
   stage_id: string | null
@@ -53,11 +64,31 @@ type NodeView = {
   difficulty: 'required' | 'advanced' | 'project' | 'source_code'
   estimated_hours: number | null
   linked_doc_ids: string[]
+  linked_docs?: LinkedDocSummary[]
   prerequisite_ids?: string[]
   graph_pos?: { x: number; y: number } | null
   external_resources: { title?: string; url?: string }[]
   progress_status: 'todo' | 'learning' | 'mastered' | 'review'
   quiz_count?: number
+  note_count?: number
+}
+
+type NodeNoteSyncSummary = {
+  id: string
+  target_kind: 'document' | 'inbox'
+  target_doc_type?: 'rfc' | 'tech_doc' | 'faq' | 'blog'
+  target_title: string
+  target_deleted: boolean
+}
+
+type NodeNoteSummary = {
+  id: string
+  node_id: string | null
+  title: string
+  content_md: string
+  visibility: 'private' | 'roadmap'
+  syncs?: NodeNoteSyncSummary[]
+  updated_at: string
 }
 
 type StageView = {
@@ -77,15 +108,21 @@ type RoadmapDetail = {
   unstaged_nodes: NodeView[]
   total_nodes: number
   mastered_nodes: number
+  note_count?: number
   updated_at?: string
 }
 
 type CheckinView = {
   id: string
+  user_id?: string
+  author_name?: string
+  can_edit?: boolean
+  visibility?: 'private' | 'roadmap'
   checkin_date: string
   duration_minutes: number
   reflection_md: string
   artifact_urls: string[]
+  promoted_doc_id?: string | null
 }
 
 type TeamProgressItem = {
@@ -109,6 +146,88 @@ type NodeSectionGroup = {
 
 const props = defineProps<{ spaceId: string }>()
 const emit = defineEmits<{ openDoc: [id: string] }>()
+const spaces = useSpaceStore()
+
+const currentSpace = computed(() =>
+  [...spaces.personal, ...spaces.team].find((s) => s.id === props.spaceId) ?? null,
+)
+const isCurrentPersonalSpace = computed(() => currentSpace.value?.space_type === 'personal')
+const isCurrentTeamSpace = computed(() => currentSpace.value?.space_type === 'team')
+const canWriteCurrentTeamSpace = computed(() => isCurrentTeamSpace.value && currentSpace.value?.can_write !== false)
+
+const checkinScope = ref<'mine' | 'roadmap'>('mine')
+const checkinShareToRoadmap = ref(false)
+const teamSyncOpen = ref(false)
+const teamSyncKind = ref<SyncSourceKind>('roadmap')
+const teamSyncSourceId = ref<string | undefined>(undefined)
+const teamSyncTitle = ref('')
+
+function openTeamSync(kind: SyncSourceKind, sourceId: string, title: string) {
+  teamSyncKind.value = kind
+  teamSyncSourceId.value = sourceId
+  teamSyncTitle.value = title
+  teamSyncOpen.value = true
+}
+
+function onTeamSynced(payload: { targetId: string; targetKind: string }) {
+  notice.value = payload.targetKind === 'roadmap' ? '路线图已同步到团队空间' : '已同步到团队空间'
+  if (teamSyncKind.value === 'checkin' && activeId.value) {
+    void loadCheckins(activeId.value)
+  }
+}
+
+async function loadCheckins(roadmapId: string) {
+  try {
+    const scope = isCurrentTeamSpace.value ? checkinScope.value : 'mine'
+    checkins.value = await api<CheckinView[]>(`/api/v1/checkins?roadmap_id=${roadmapId}&scope=${scope}`)
+  } catch {
+    // preserve current list
+  }
+}
+
+async function switchCheckinScope(scope: 'mine' | 'roadmap') {
+  checkinScope.value = scope
+  if (activeId.value) {
+    await loadCheckins(activeId.value)
+  }
+}
+
+async function toggleCheckinVisibility(c: CheckinView) {
+  const next = c.visibility === 'roadmap' ? 'private' : 'roadmap'
+  error.value = ''
+  try {
+    await api(`/api/v1/checkins/${c.id}/visibility`, {
+      method: 'PATCH',
+      body: JSON.stringify({ visibility: next }),
+    })
+    if (activeId.value) await loadCheckins(activeId.value)
+    notice.value = next === 'roadmap' ? '该条打卡已设为团队路线图成员可见' : '该条打卡已改为仅自己可见'
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : '更新打卡可见性失败'
+  }
+}
+
+async function toggleQuizVisibility(rec: QuizRecordItem) {
+  if (!activeId.value || !selectedNode.value) return
+  const next = rec.visibility === 'roadmap' ? 'private' : 'roadmap'
+  error.value = ''
+  try {
+    const updated = await api<QuizRecordItem>(
+      `/api/v1/roadmaps/${activeId.value}/nodes/${selectedNode.value.id}/quizzes/${rec.id}/visibility`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ visibility: next }),
+      },
+    )
+    const idx = quizRecords.value.findIndex((item) => item.id === rec.id)
+    if (idx >= 0) {
+      quizRecords.value.splice(idx, 1, { ...quizRecords.value[idx], ...updated })
+    }
+    notice.value = next === 'roadmap' ? '该自测题已设为团队路线图成员可见' : '该自测题已改为仅自己可见'
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : '更新自测题可见性失败'
+  }
+}
 
 const roadmaps = ref<RoadmapSummary[]>([])
 const activeId = ref<string | null>(null)
@@ -172,6 +291,12 @@ const stageFormOpen = ref(false)
 const nodeFormOpen = ref(false)
 const collapsedStages = ref<Record<string, boolean>>({})
 
+const selectedNodeId = ref<string | null>(null)
+const nodeNotes = ref<NodeNoteSummary[]>([])
+const nodeNotesLoading = ref(false)
+const nodeNotesError = ref('')
+let nodeNotesToken = 0
+
 const quizOpen = ref(false)
 const quizExpanded = ref(false)
 const quizNode = ref<NodeView | null>(null)
@@ -222,6 +347,19 @@ const checkinMinutes = ref(45)
 const checkinArtifact = ref('')
 const checkinReflection = ref('')
 const checkinSaveNote = ref(false)
+const checkinSyncDoc = ref(false)
+const checkinSyncDocType = ref<'blog' | 'rfc' | 'tech_doc' | 'faq'>('tech_doc')
+
+const notesModalOpen = ref(false)
+const notesInitialNodeId = ref<string | null>(null)
+const notesInitialNoteId = ref<string | null>(null)
+
+const docTypeShortLabels: Record<string, string> = {
+  blog: '博客',
+  rfc: '方案',
+  tech_doc: '手册',
+  faq: 'FAQ',
+}
 
 const diffLabels: Record<string, string> = {
   required: '必学',
@@ -346,6 +484,26 @@ const filteredRoadmaps = computed(() => {
 const allGraphNodes = computed(() => {
   if (!detail.value) return []
   return [...detail.value.stages.flatMap((s) => s.nodes), ...detail.value.unstaged_nodes]
+})
+
+const selectedNode = computed(() =>
+  selectedNodeId.value
+    ? allGraphNodes.value.find((n) => n.id === selectedNodeId.value) ?? null
+    : null,
+)
+
+const noteNodeOptions = computed(() => {
+  if (!detail.value) return []
+  const out: { id: string; title: string; stageTitle?: string }[] = []
+  for (const st of detail.value.stages) {
+    for (const n of st.nodes) {
+      out.push({ id: n.id, title: n.title, stageTitle: st.title })
+    }
+  }
+  for (const n of detail.value.unstaged_nodes) {
+    out.push({ id: n.id, title: n.title })
+  }
+  return out
 })
 
 const progressPct = computed(() => {
@@ -516,9 +674,13 @@ function resetDetailState() {
   stageFormOpen.value = false
   nodeFormOpen.value = false
   collapsedStages.value = {}
-  closeQuiz()
+  closeNodePanel()
+  notesModalOpen.value = false
+  notesInitialNodeId.value = null
+  notesInitialNoteId.value = null
   checkinOpen.value = false
   checkinNodeId.value = null
+  checkinShareToRoadmap.value = false
 }
 
 async function backToOverview() {
@@ -558,19 +720,23 @@ async function openRoadmap(id: string) {
     stageFormOpen.value = false
     nodeFormOpen.value = false
     collapsedStages.value = {}
-    closeQuiz()
+    closeNodePanel()
     checkinOpen.value = false
   }
   try {
+    const scope = isCurrentTeamSpace.value ? checkinScope.value : 'mine'
     const [d, c, tp] = await Promise.all([
       api<RoadmapDetail>(`/api/v1/roadmaps/${id}`),
-      api<CheckinView[]>(`/api/v1/checkins?roadmap_id=${id}`),
+      api<CheckinView[]>(`/api/v1/checkins?roadmap_id=${id}&scope=${scope}`),
       api<TeamProgressItem[]>(`/api/v1/roadmaps/${id}/team-progress`).catch(() => []),
     ])
     if (activeId.value !== id) return
     detail.value = d
     checkins.value = c
     teamProgress.value = tp
+    if (selectedNodeId.value && !allGraphNodes.value.some((n) => n.id === selectedNodeId.value)) {
+      closeNodePanel()
+    }
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : '加载路线图详情失败'
   } finally {
@@ -700,7 +866,7 @@ async function deleteNode(nodeId: string) {
   error.value = ''
   try {
     await api(`/api/v1/roadmaps/${activeId.value}/nodes/${nodeId}`, { method: 'DELETE' })
-    if (quizNode.value?.id === nodeId) closeQuiz()
+    if (selectedNodeId.value === nodeId || quizNode.value?.id === nodeId) closeNodePanel()
     await openRoadmap(activeId.value)
     await loadList()
   } catch (err) {
@@ -727,9 +893,81 @@ function closeQuiz() {
   quizLoadingList.value = false
 }
 
+function closeNodePanel() {
+  nodeNotesToken++
+  selectedNodeId.value = null
+  nodeNotes.value = []
+  nodeNotesError.value = ''
+  nodeNotesLoading.value = false
+  closeQuiz()
+}
+
 onBeforeUnmount(() => {
   stopQuizGeneration()
 })
+
+function setNodeNoteCount(nodeId: string, value: number) {
+  if (!detail.value) return
+  const allNodes = [
+    ...detail.value.unstaged_nodes,
+    ...detail.value.stages.flatMap((s) => s.nodes),
+  ]
+  const found = allNodes.find((n) => n.id === nodeId)
+  if (found) {
+    found.note_count = Math.max(0, value)
+  }
+}
+
+function noteSyncLabel(sync: NodeNoteSyncSummary): string {
+  if (sync.target_kind === 'inbox') return '闪念'
+  if (sync.target_doc_type && docTypeShortLabels[sync.target_doc_type]) {
+    return docTypeShortLabels[sync.target_doc_type]
+  }
+  return '文档'
+}
+
+function activeNoteSyncs(note: NodeNoteSummary): NodeNoteSyncSummary[] {
+  return (note.syncs ?? []).filter((s) => !s.target_deleted)
+}
+
+async function fetchNodeNotes(roadmapId: string, nodeId: string) {
+  const token = ++nodeNotesToken
+  nodeNotesLoading.value = true
+  nodeNotesError.value = ''
+  try {
+    const items = await api<NodeNoteSummary[]>(
+      `/api/v1/roadmaps/${roadmapId}/notes?node_id=${encodeURIComponent(nodeId)}`,
+    )
+    if (token !== nodeNotesToken || activeId.value !== roadmapId || selectedNodeId.value !== nodeId) return
+    nodeNotes.value = items
+    setNodeNoteCount(nodeId, items.length)
+  } catch (err) {
+    if (token !== nodeNotesToken) return
+    nodeNotesError.value = err instanceof ApiClientError ? err.message : '加载节点笔记失败'
+  } finally {
+    if (token === nodeNotesToken) {
+      nodeNotesLoading.value = false
+    }
+  }
+}
+
+async function selectNode(node: NodeView, options?: { loadQuiz?: boolean }) {
+  if (!activeId.value) return
+  const roadmapId = activeId.value
+  const loadQuiz = options?.loadQuiz !== false
+  const switchingNode = selectedNodeId.value !== node.id
+  selectedNodeId.value = node.id
+  if (switchingNode) {
+    nodeNotes.value = []
+    nodeNotesError.value = ''
+    void fetchNodeNotes(roadmapId, node.id)
+  } else if (!nodeNotesLoading.value && !nodeNotes.value.length && (node.note_count ?? 0) > 0) {
+    void fetchNodeNotes(roadmapId, node.id)
+  }
+  if (loadQuiz) {
+    await openNodeQuizHistory(node)
+  }
+}
 
 function setNodeQuizCount(nodeId: string, deltaOrValue: { delta?: number; value?: number }) {
   if (!detail.value) return
@@ -875,6 +1113,19 @@ async function generateQuizForNode(node: NodeView) {
 }
 
 async function openNodeQuiz(node: NodeView) {
+  const existingCount = node.quiz_count ?? 0
+  const confirmed = await confirmDialog({
+    title: '生成节点自测题',
+    message: `是否为节点「${node.title}」生成一份新的 AI 自测题？`,
+    detail: existingCount > 0
+      ? `当前已有 ${existingCount} 条自测记录，新生成的内容将追加保存。`
+      : '生成过程将调用当前配置的 AI 模型，并自动保存到该节点的自测记录中。',
+    confirmText: '开始生成',
+    cancelText: '取消',
+  })
+  if (!confirmed || !activeId.value) return
+  if (!allGraphNodes.value.some((n) => n.id === node.id)) return
+  await selectNode(node, { loadQuiz: false })
   await generateQuizForNode(node)
 }
 
@@ -907,12 +1158,59 @@ function openCheckin(nodeId: string | null) {
   checkinOpen.value = true
 }
 
+function openNotesModal(nodeId: string | null = null, noteId: string | null = null) {
+  notesInitialNodeId.value = nodeId
+  notesInitialNoteId.value = noteId
+  notesModalOpen.value = true
+}
+
+function openNotesModalForNode(node: NodeView) {
+  void selectNode(node)
+  openNotesModal(node.id)
+}
+
+async function onNotesChanged() {
+  if (!activeId.value) return
+  const roadmapId = activeId.value
+  const currentNodeId = selectedNodeId.value
+  try {
+    detail.value = await api<RoadmapDetail>(`/api/v1/roadmaps/${roadmapId}`)
+  } catch {
+    // 保持当前视图状态，待下次手动刷新
+  }
+  if (activeId.value === roadmapId && currentNodeId && selectedNodeId.value === currentNodeId) {
+    void fetchNodeNotes(roadmapId, currentNodeId)
+  }
+}
+
+function onOpenDocFromNotes(docId: string) {
+  notesModalOpen.value = false
+  emit('openDoc', docId)
+}
+
+async function convertCheckinToNote(checkinId: string) {
+  if (!activeId.value) return
+  error.value = ''
+  notice.value = ''
+  try {
+    const note = await api<{ id: string; node_id: string | null }>(
+      `/api/v1/roadmaps/${activeId.value}/notes/from-checkin/${checkinId}`,
+      { method: 'POST' },
+    )
+    await onNotesChanged()
+    openNotesModal(note.node_id, note.id)
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : '转换打卡为笔记失败'
+  }
+}
+
 async function submitCheckin() {
   if (!activeId.value) return
   error.value = ''
+  notice.value = ''
   try {
     const urls = checkinArtifact.value.trim() ? [checkinArtifact.value.trim()] : []
-    await api('/api/v1/checkins', {
+    const createdCheckin = await api<CheckinView>('/api/v1/checkins', {
       method: 'POST',
       body: JSON.stringify({
         roadmap_id: activeId.value,
@@ -920,35 +1218,51 @@ async function submitCheckin() {
         duration_minutes: Number(checkinMinutes.value) || 0,
         artifact_urls: urls,
         reflection_md: checkinReflection.value,
+        visibility: canWriteCurrentTeamSpace.value && checkinShareToRoadmap.value ? 'roadmap' : 'private',
         source_channel: 'web',
       }),
     })
+    let createdNote: { id: string; node_id: string | null } | null = null
     if (checkinSaveNote.value) {
-      const today = new Date().toISOString().slice(0, 10)
-      const bodyLines = [
-        `# 学习打卡 · ${today}`,
-        '',
-        `- 路线图：${detail.value?.title || ''}`,
-        `- 时长：${Number(checkinMinutes.value) || 0} 分钟`,
-        ...urls.map((u) => `- 产出：${u}`),
-        '',
-        checkinReflection.value || '（无心得备注）',
-      ]
-      await api(`/api/v1/spaces/${props.spaceId}/documents`, {
-        method: 'POST',
-        body: JSON.stringify({
-          title: `学习打卡 · ${today}`,
-          doc_type: 'tech_doc',
-          content_md: bodyLines.join('\n'),
-        }),
-      }).catch(() => {})
+      createdNote = await api<{ id: string; node_id: string | null }>(
+        `/api/v1/roadmaps/${activeId.value}/notes/from-checkin/${createdCheckin.id}`,
+        { method: 'POST' },
+      )
+      if (checkinSyncDoc.value) {
+        try {
+          await api(`/api/v1/roadmaps/${activeId.value}/notes/${createdNote.id}/sync`, {
+            method: 'POST',
+            body: JSON.stringify({
+              target_kind: 'document',
+              target_space_id: props.spaceId,
+              target_doc_type: checkinSyncDocType.value,
+              checkin_id: createdCheckin.id,
+            }),
+          })
+          notice.value = `打卡已沉淀为路线图笔记，并同步至${docTypeShortLabels[checkinSyncDocType.value]}`
+        } catch (syncErr) {
+          notice.value = syncErr instanceof ApiClientError
+            ? `打卡已转为路线图笔记，但同步文档未完成：${syncErr.message}`
+            : '打卡已转为路线图笔记，请进入笔记窗口手动同步文档'
+        }
+      } else {
+        notice.value = '打卡心得已沉淀为路线图笔记'
+      }
     }
     checkinOpen.value = false
     checkinArtifact.value = ''
     checkinReflection.value = ''
     checkinSaveNote.value = false
+    checkinSyncDoc.value = false
+    checkinShareToRoadmap.value = false
     await openRoadmap(activeId.value)
     await loadList()
+    if (createdNote && createdNote.node_id && selectedNodeId.value === createdNote.node_id && activeId.value) {
+      void fetchNodeNotes(activeId.value, createdNote.node_id)
+    }
+    if (createdNote && !checkinSyncDoc.value) {
+      openNotesModal(createdNote.node_id, createdNote.id)
+    }
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : '打卡失败'
   }
@@ -956,6 +1270,7 @@ async function submitCheckin() {
 
 watch(() => props.spaceId, () => {
   resetDetailState()
+  checkinScope.value = 'mine'
   createOpen.value = false
   searchQuery.value = ''
   statusFilter.value = 'all'
@@ -1201,6 +1516,16 @@ onMounted(() => void loadList())
               </div>
               <div class="rm-card-quick" @click.stop>
                 <button
+                  v-if="isCurrentPersonalSpace && spaces.hasWritableTeam"
+                  type="button"
+                  class="rm-icon-btn"
+                  title="同步此路线图到团队空间"
+                  aria-label="同步路线图到团队"
+                  @click="openTeamSync('roadmap', rm.id, rm.title)"
+                >
+                  <Users :size="13" />
+                </button>
+                <button
                   type="button"
                   class="rm-icon-btn"
                   title="Fork 到当前空间"
@@ -1280,6 +1605,16 @@ onMounted(() => void loadList())
             <CheckCircle2 :size="14" />
             学习打卡
           </button>
+          <button
+            v-if="isCurrentPersonalSpace && spaces.hasWritableTeam"
+            type="button"
+            class="ghost"
+            title="将此个人路线图同步到团队空间可见"
+            @click="openTeamSync('roadmap', detail.id, detail.title)"
+          >
+            <Users :size="14" />
+            同步到团队
+          </button>
           <button type="button" class="ghost" title="Fork 到当前空间" @click="forkRoadmap(detail.id)">
             <GitFork :size="14" />
             Fork
@@ -1336,6 +1671,10 @@ onMounted(() => void loadList())
             <button type="button" class="ghost" :class="{ active: nodeFormOpen }" @click="toggleNodeForm">
               <Plus :size="14" />
               {{ nodeFormOpen ? '收起节点表单' : '添加节点' }}
+            </button>
+            <button type="button" class="ghost" @click="openNotesModal(null)">
+              <FileText :size="14" />
+              <span>笔记{{ detail.note_count ? ` (${detail.note_count})` : '' }}</span>
             </button>
           </div>
         </section>
@@ -1478,7 +1817,12 @@ onMounted(() => void loadList())
                   v-for="node in sec.nodes"
                   :key="node.id"
                   class="rm-node-item"
-                  :class="`st-${node.progress_status}`"
+                  :class="[`st-${node.progress_status}`, { 'is-selected': selectedNodeId === node.id }]"
+                  tabindex="0"
+                  :aria-current="selectedNodeId === node.id ? 'true' : undefined"
+                  @click="selectNode(node)"
+                  @keydown.enter.self="selectNode(node)"
+                  @keydown.space.prevent.self="selectNode(node)"
                 >
                   <div class="rm-node-content">
                     <div class="rm-node-topline">
@@ -1487,6 +1831,7 @@ onMounted(() => void loadList())
                         :class="`st-${node.progress_status}`"
                         :value="node.progress_status"
                         aria-label="学习状态"
+                        @click.stop
                         @change="updateProgress(node.id, ($event.target as HTMLSelectElement).value)"
                       >
                         <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
@@ -1499,7 +1844,7 @@ onMounted(() => void loadList())
                     <div v-if="node.goal_md" class="rm-md rm-node-goal" v-html="renderMarkdown(node.goal_md)" />
 
                     <div
-                      v-if="node.estimated_hours || node.external_resources.some((r) => safeExternalUrl(r.url)) || node.linked_doc_ids.length"
+                      v-if="node.estimated_hours || node.external_resources.some((r) => safeExternalUrl(r.url)) || (node.linked_docs?.length || node.linked_doc_ids.length)"
                       class="rm-node-meta"
                     >
                       <span v-if="node.estimated_hours" class="rm-meta-chip">
@@ -1514,38 +1859,60 @@ onMounted(() => void loadList())
                           rel="noopener noreferrer"
                           class="rm-ext-chip"
                           :title="res.url"
+                          @click.stop
                         >
                           <ExternalLink :size="11" />
                           <span>{{ res.title || '参考外链' }}</span>
                         </a>
                       </template>
-                      <button
-                        v-for="docId in node.linked_doc_ids"
-                        :key="docId"
-                        type="button"
-                        class="rm-note-chip"
-                        @click="emit('openDoc', docId)"
-                      >
-                        <FileText :size="11" />
-                        关联笔记
-                      </button>
+                      <template v-if="node.linked_docs?.length">
+                        <button
+                          v-for="ld in node.linked_docs"
+                          :key="ld.id"
+                          type="button"
+                          class="rm-note-chip"
+                          :title="`${docTypeShortLabels[ld.doc_type] || ld.doc_type} · ${ld.title}`"
+                          @click.stop="emit('openDoc', ld.id)"
+                        >
+                          <FileText :size="11" />
+                          <span class="rm-doc-type-tag">{{ docTypeShortLabels[ld.doc_type] || ld.doc_type }}</span>
+                          <span>{{ ld.title }}</span>
+                        </button>
+                      </template>
+                      <template v-else>
+                        <button
+                          v-for="docId in node.linked_doc_ids"
+                          :key="docId"
+                          type="button"
+                          class="rm-note-chip"
+                          @click.stop="emit('openDoc', docId)"
+                        >
+                          <FileText :size="11" />
+                          关联笔记
+                        </button>
+                      </template>
                     </div>
                   </div>
 
-                  <div class="rm-node-actions">
+                  <div class="rm-node-actions" @click.stop>
                     <button
-                      v-if="(node.quiz_count ?? 0) > 0"
                       type="button"
-                      class="rm-mini-btn quiz-hist"
-                      title="查看本节点已生成的自测题记录"
-                      @click="openNodeQuizHistory(node)"
+                      class="rm-mini-btn note-btn"
+                      title="查看或新建本节点学习笔记，支持同步到博客/方案/手册/FAQ/闪念"
+                      @click="openNotesModalForNode(node)"
                     >
-                      <History :size="12" />
-                      <span>记录 {{ node.quiz_count }}</span>
+                      <FileText :size="12" />
+                      <span>笔记{{ node.note_count ? ` ${node.note_count}` : '' }}</span>
                     </button>
-                    <button type="button" class="rm-mini-btn" title="AI 新生成一份本节点自测题" @click="openNodeQuiz(node)">
+                    <button
+                      type="button"
+                      class="rm-mini-btn quiz-btn"
+                      :class="{ 'has-count': (node.quiz_count ?? 0) > 0 }"
+                      title="弹出确认后 AI 新生成一份本节点自测题"
+                      @click="openNodeQuiz(node)"
+                    >
                       <Sparkles :size="12" />
-                      <span>自测</span>
+                      <span>自测{{ node.quiz_count ? ` ${node.quiz_count}` : '' }}</span>
                     </button>
                     <button type="button" class="rm-mini-btn" @click="openCheckin(node.id)">打卡</button>
                     <button
@@ -1564,9 +1931,13 @@ onMounted(() => void loadList())
           </div>
 
           <aside class="rm-split-side">
-            <section v-if="quizOpen" ref="quizCardRef" class="rm-side-card rm-quiz-card">
+            <section v-if="selectedNode && quizOpen" ref="quizCardRef" class="rm-side-card rm-quiz-card">
               <div class="rm-side-head">
-                <h3><Sparkles :size="13" class="rm-spark" /> 节点自测</h3>
+                <h3>
+                  <Sparkles :size="13" class="rm-spark" />
+                  <span>自测列表</span>
+                  <span v-if="quizRecords.length" class="rm-count-pill sm">{{ quizRecords.length }}</span>
+                </h3>
                 <div class="rm-quiz-head-btns">
                   <button
                     type="button"
@@ -1577,10 +1948,10 @@ onMounted(() => void loadList())
                   >
                     <Maximize2 :size="13" />
                   </button>
-                  <button type="button" class="rm-icon-btn" aria-label="关闭自测" @click="closeQuiz"><X :size="13" /></button>
+                  <button type="button" class="rm-icon-btn" aria-label="收起节点详情" @click="closeNodePanel"><X :size="13" /></button>
                 </div>
               </div>
-              <p class="rm-quiz-target">{{ quizNode?.title || '' }}</p>
+              <p class="rm-quiz-target">{{ selectedNode.title }}</p>
 
               <div class="rm-quiz-toolbar">
                 <button
@@ -1593,14 +1964,14 @@ onMounted(() => void loadList())
                   <span>停止</span>
                 </button>
                 <button
-                  v-else-if="quizNode"
+                  v-else
                   type="button"
                   class="rm-mini-btn"
-                  title="再生成一份新自测题"
-                  @click="generateQuizForNode(quizNode)"
+                  :title="quizRecords.length ? '再生成一份新自测题' : '生成本节点自测题'"
+                  @click="generateQuizForNode(selectedNode)"
                 >
                   <RotateCw :size="11" />
-                  <span>再次生成</span>
+                  <span>{{ quizRecords.length ? '再次生成' : '生成自测' }}</span>
                 </button>
                 <button
                   type="button"
@@ -1611,7 +1982,28 @@ onMounted(() => void loadList())
                   <span>放大</span>
                 </button>
                 <button
-                  v-if="activeQuizRecord"
+                  v-if="activeQuizRecord && isCurrentTeamSpace && activeQuizRecord.can_edit !== false"
+                  type="button"
+                  class="rm-mini-btn"
+                  :title="activeQuizRecord.visibility === 'roadmap' ? '改为仅自己可见' : '设为团队路线图成员可见'"
+                  @click="toggleQuizVisibility(activeQuizRecord)"
+                >
+                  <Users v-if="activeQuizRecord.visibility === 'roadmap'" :size="11" />
+                  <Lock v-else :size="11" />
+                  <span>{{ activeQuizRecord.visibility === 'roadmap' ? '团队可见' : '仅自己' }}</span>
+                </button>
+                <button
+                  v-if="activeQuizRecord && spaces.hasWritableTeam && activeQuizRecord.can_edit !== false"
+                  type="button"
+                  class="rm-mini-btn"
+                  title="将此自测题同步到团队空间文档"
+                  @click="openTeamSync('quiz', activeQuizRecord.id, `${selectedNode?.title || '节点'} · 自测题`)"
+                >
+                  <Users :size="11" />
+                  <span>同步到团队</span>
+                </button>
+                <button
+                  v-if="activeQuizRecord && activeQuizRecord.can_edit !== false"
                   type="button"
                   class="rm-mini-btn icon danger"
                   title="删除当前记录"
@@ -1650,7 +2042,60 @@ onMounted(() => void loadList())
               <div v-if="quizDisplayText" class="rm-md rm-quiz-out" v-html="renderMarkdown(quizDisplayText)" />
               <p v-else-if="quizBusy" class="rm-sub">AI 正在生成自测题…</p>
               <p v-else-if="quizLoadingList" class="rm-sub">正在加载历史记录…</p>
-              <p v-else-if="!quizError" class="rm-sub">暂无已保存的自测题记录，点击「再次生成」开始。</p>
+              <p v-else-if="!quizError" class="rm-sub">暂无已保存的自测题记录，点击「生成自测」开始。</p>
+            </section>
+
+            <section v-if="selectedNode" class="rm-side-card rm-side-notes-card">
+              <div class="rm-side-head">
+                <h3>
+                  <FileText :size="13" class="rm-spark" />
+                  <span>笔记列表</span>
+                  <span v-if="nodeNotes.length" class="rm-count-pill sm">{{ nodeNotes.length }}</span>
+                </h3>
+                <button
+                  type="button"
+                  class="rm-mini-btn note-btn"
+                  @click="openNotesModal(selectedNode.id)"
+                >
+                  <Plus v-if="!nodeNotes.length" :size="11" />
+                  <FileText v-else :size="11" />
+                  <span>{{ nodeNotes.length ? '管理' : '新建' }}</span>
+                </button>
+              </div>
+
+              <p v-if="nodeNotesError" class="rm-err">{{ nodeNotesError }}</p>
+              <p v-else-if="nodeNotesLoading && !nodeNotes.length" class="rm-sub">正在加载笔记列表…</p>
+              <p v-else-if="!nodeNotes.length" class="rm-sub">暂无本节点笔记，点击右上角「新建」开始记录。</p>
+              <div v-else class="rm-side-note-list">
+                <button
+                  v-for="note in nodeNotes"
+                  :key="note.id"
+                  type="button"
+                  class="rm-side-note-item"
+                  @click="openNotesModal(selectedNode.id, note.id)"
+                >
+                  <div class="rm-side-note-top">
+                    <strong class="rm-side-note-title">{{ note.title }}</strong>
+                    <span class="rm-scope-pill" :class="{ 'muted-scope': note.visibility !== 'roadmap' }">
+                      {{ note.visibility === 'roadmap' ? '团队' : '私密' }}
+                    </span>
+                  </div>
+                  <p v-if="stripMarkdown(note.content_md)" class="rm-side-note-snippet">
+                    {{ stripMarkdown(note.content_md) }}
+                  </p>
+                  <div class="rm-side-note-meta">
+                    <span>{{ formatQuizTime(note.updated_at) }}</span>
+                    <span
+                      v-for="sync in activeNoteSyncs(note)"
+                      :key="sync.id"
+                      class="rm-side-note-sync"
+                      :title="sync.target_title"
+                    >
+                      {{ noteSyncLabel(sync) }}
+                    </span>
+                  </div>
+                </button>
+              </div>
             </section>
 
             <section v-if="checkinOpen" class="rm-side-card">
@@ -1673,8 +2118,24 @@ onMounted(() => void loadList())
                 </label>
                 <label class="rm-save-chk">
                   <input v-model="checkinSaveNote" type="checkbox" />
-                  <span>同步沉淀为正式技术笔记</span>
+                  <span>沉淀为路线图笔记</span>
                 </label>
+                <label v-if="canWriteCurrentTeamSpace" class="rm-save-chk">
+                  <input v-model="checkinShareToRoadmap" type="checkbox" />
+                  <span>同时对本团队路线图成员可见</span>
+                </label>
+                <div v-if="checkinSaveNote" class="rm-checkin-sync-row">
+                  <label class="rm-save-chk">
+                    <input v-model="checkinSyncDoc" type="checkbox" />
+                    <span>同时同步为</span>
+                  </label>
+                  <select v-model="checkinSyncDocType" :disabled="!checkinSyncDoc" class="rm-sync-type-sel">
+                    <option value="tech_doc">工程手册</option>
+                    <option value="blog">技术博客</option>
+                    <option value="rfc">技术方案</option>
+                    <option value="faq">排障 FAQ</option>
+                  </select>
+                </div>
                 <div class="rm-form-actions">
                   <button type="button" class="ghost" @click="checkinOpen = false">取消</button>
                   <button type="button" class="primary" @click="submitCheckin">提交打卡</button>
@@ -1708,14 +2169,28 @@ onMounted(() => void loadList())
 
             <section class="rm-side-card">
               <div class="rm-side-head">
-                <h3>近期打卡记录</h3>
-                <span v-if="checkins.length" class="rm-count-pill sm">{{ checkins.length }}</span>
+                <h3>{{ isCurrentTeamSpace && checkinScope === 'roadmap' ? '团队打卡动态' : '近期打卡记录' }}</h3>
+                <div class="rm-checkin-head-right">
+                  <div v-if="isCurrentTeamSpace" class="rm-seg sm" role="tablist" aria-label="打卡范围">
+                    <button type="button" :class="{ active: checkinScope === 'mine' }" @click="switchCheckinScope('mine')">我的</button>
+                    <button type="button" :class="{ active: checkinScope === 'roadmap' }" @click="switchCheckinScope('roadmap')">团队</button>
+                  </div>
+                  <span v-if="checkins.length" class="rm-count-pill sm">{{ checkins.length }}</span>
+                </div>
               </div>
-              <p v-if="!checkins.length" class="rm-sub">暂无打卡记录，点击右上角「学习打卡」开始记录。</p>
+              <p v-if="!checkins.length" class="rm-sub">
+                {{ isCurrentTeamSpace && checkinScope === 'roadmap' ? '暂无成员共享的打卡动态。' : '暂无打卡记录，点击右上角「学习打卡」开始记录。' }}
+              </p>
               <div v-else class="rm-checkin-list">
                 <div v-for="c in checkins" :key="c.id" class="rm-checkin-item">
                   <div class="rm-checkin-top">
-                    <strong>{{ c.checkin_date }}</strong>
+                    <span class="rm-checkin-title">
+                      <strong>{{ c.checkin_date }}</strong>
+                      <span v-if="isCurrentTeamSpace && c.author_name && c.can_edit === false" class="rm-scope-pill muted-scope">
+                        {{ c.author_name }}
+                      </span>
+                      <span v-else-if="c.visibility === 'roadmap'" class="rm-scope-pill">团队可见</span>
+                    </span>
                     <span class="rm-meta-chip">{{ c.duration_minutes }} 分钟</span>
                   </div>
                   <!-- eslint-disable-next-line vue/no-v-html -->
@@ -1732,6 +2207,42 @@ onMounted(() => void loadList())
                       <span>{{ u }}</span>
                     </a>
                   </template>
+                  <div class="rm-checkin-foot">
+                    <button v-if="c.can_edit !== false" type="button" class="rm-mini-btn" @click="convertCheckinToNote(c.id)">
+                      <FileText :size="11" />
+                      <span>转为笔记</span>
+                    </button>
+                    <button
+                      v-if="canWriteCurrentTeamSpace && c.can_edit !== false"
+                      type="button"
+                      class="rm-mini-btn"
+                      :title="c.visibility === 'roadmap' ? '改为仅自己可见' : '设为团队路线图成员可见'"
+                      @click="toggleCheckinVisibility(c)"
+                    >
+                      <Users v-if="c.visibility === 'roadmap'" :size="11" />
+                      <Lock v-else :size="11" />
+                      <span>{{ c.visibility === 'roadmap' ? '设为私密' : '团队可见' }}</span>
+                    </button>
+                    <button
+                      v-if="spaces.hasWritableTeam && c.can_edit !== false"
+                      type="button"
+                      class="rm-mini-btn"
+                      title="同步到团队空间文档"
+                      @click="openTeamSync('checkin', c.id, `${detail?.title || '学习'} · 打卡 ${c.checkin_date}`)"
+                    >
+                      <Users :size="11" />
+                      <span>同步到团队</span>
+                    </button>
+                    <button
+                      v-if="c.promoted_doc_id"
+                      type="button"
+                      class="rm-note-chip"
+                      @click="emit('openDoc', c.promoted_doc_id)"
+                    >
+                      <FileText :size="11" />
+                      <span>查看文档</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </section>
@@ -1747,6 +2258,19 @@ onMounted(() => void loadList())
       @imported="onRoadmapImported"
     />
 
+    <RoadmapNotesModal
+      :open="notesModalOpen"
+      :roadmap-id="detail?.id || activeId || ''"
+      :roadmap-title="detail?.title || ''"
+      :space-id="props.spaceId"
+      :nodes="noteNodeOptions"
+      :initial-node-id="notesInitialNodeId"
+      :initial-note-id="notesInitialNoteId"
+      @close="notesModalOpen = false"
+      @changed="onNotesChanged"
+      @open-doc="onOpenDocFromNotes"
+    />
+
     <RoadmapQuizModal
       :open="quizExpanded && quizOpen"
       :node-title="quizNode?.title || ''"
@@ -1757,12 +2281,26 @@ onMounted(() => void loadList())
       :busy="quizBusy"
       :loading-list="quizLoadingList"
       :error="quizError"
-      @close="closeQuiz"
+      :is-team-space="isCurrentTeamSpace"
+      :can-sync-to-team="spaces.hasWritableTeam"
+      @close="closeNodePanel"
       @restore="quizExpanded = false"
       @select="quizSelectedId = $event"
       @generate="quizNode && generateQuizForNode(quizNode)"
       @stop="stopQuizGeneration"
       @delete="deleteQuizRecord"
+      @toggle-visibility="toggleQuizVisibility"
+      @sync-to-team="openTeamSync('quiz', $event.id, `${quizNode?.title || '节点'} · 自测题`)"
+    />
+
+    <TeamSyncModal
+      :open="teamSyncOpen"
+      :source-kind="teamSyncKind"
+      :source-id="teamSyncSourceId"
+      :default-title="teamSyncTitle"
+      @close="teamSyncOpen = false"
+      @synced="onTeamSynced"
+      @open-doc="teamSyncOpen = false; emit('openDoc', $event)"
     />
   </div>
 </template>
@@ -2984,12 +3522,24 @@ onMounted(() => void loadList())
   border-left: 3px solid var(--border-strong);
   border-radius: var(--radius-md);
   min-width: 0;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .rm-node-item:hover {
   border-color: var(--border-strong);
   background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-canvas));
+}
+
+.rm-node-item:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.rm-node-item.is-selected {
+  border-color: color-mix(in srgb, var(--accent-primary) 55%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 16%, transparent);
 }
 
 .rm-node-item.st-learning {
@@ -3286,10 +3836,88 @@ onMounted(() => void loadList())
   font-weight: 600;
 }
 
-.rm-mini-btn.quiz-hist {
+.rm-mini-btn.quiz-btn.has-count {
   border-color: color-mix(in srgb, var(--accent-primary) 35%, var(--border-subtle));
   background: var(--accent-soft);
   color: var(--accent-primary);
+}
+
+.rm-side-notes-card {
+  border-color: color-mix(in srgb, var(--accent-primary) 22%, var(--border-subtle));
+}
+
+.rm-side-note-list {
+  display: grid;
+  gap: 8px;
+  max-height: 360px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.rm-side-note-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  padding: 9px 10px;
+  display: grid;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.rm-side-note-item:hover {
+  border-color: color-mix(in srgb, var(--accent-primary) 45%, var(--border-subtle));
+  background: var(--bg-elevated);
+}
+
+.rm-side-note-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rm-side-note-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.rm-side-note-snippet {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.rm-side-note-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.rm-side-note-sync {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  font-weight: 500;
 }
 
 .rm-quiz-out {
@@ -3761,5 +4389,61 @@ textarea {
   .rm-card-quick {
     opacity: 1;
   }
+}
+
+.rm-doc-type-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+}
+
+.rm-mini-btn.note-btn {
+  color: var(--accent-primary);
+  border-color: color-mix(in srgb, var(--accent-primary) 30%, var(--border-subtle));
+}
+
+.rm-checkin-sync-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 18px;
+}
+
+.rm-sync-type-sel {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.rm-checkin-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rm-checkin-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rm-checkin-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rm-seg.sm button {
+  padding: 2px 7px;
+  font-size: 11px;
 }
 </style>

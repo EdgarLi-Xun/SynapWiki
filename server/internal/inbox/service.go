@@ -269,11 +269,17 @@ func scanItem(row scanner) (Item, error) {
 
 // Handler 暴露闪念收集箱 HTTP 接口。
 type Handler struct {
-	svc *Service
+	svc      *Service
+	autoSync func(ctx context.Context, actor space.Actor, sourceKind string, sourceID uuid.UUID)
 }
 
 // NewHandler 创建处理器。
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+
+// SetAutoSync 注入闪念更新后自动推送到已绑定团队目标的回调。
+func (h *Handler) SetAutoSync(fn func(ctx context.Context, actor space.Actor, sourceKind string, sourceID uuid.UUID)) {
+	h.autoSync = fn
+}
 
 func actorFrom(r *http.Request) space.Actor {
 	user, _ := middleware.UserFrom(r.Context())
@@ -329,6 +335,9 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, r, err)
 		return
+	}
+	if h.autoSync != nil {
+		h.autoSync(r.Context(), space.Actor{ID: user.ID, GlobalRole: user.Role}, "inbox", item.ID)
 	}
 	httpx.Data(w, http.StatusOK, item)
 }

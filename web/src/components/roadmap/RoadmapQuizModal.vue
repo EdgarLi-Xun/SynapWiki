@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, Copy, History, Minimize2, RotateCw, Sparkles, Square, Trash2, X } from 'lucide-vue-next'
+import { Check, Copy, History, Lock, Minimize2, RotateCw, Sparkles, Square, Trash2, Users, X } from 'lucide-vue-next'
 import { marked } from 'marked'
 import { sanitizeHtml } from '../../lib/sanitize'
 import { useEscapeLayer } from '../ui/dialog'
@@ -10,6 +10,9 @@ export type QuizRecordItem = {
   roadmap_id: string
   node_id: string
   user_id: string
+  author_name?: string
+  can_edit?: boolean
+  visibility?: 'private' | 'roadmap'
   content_md: string
   model_name: string
   prompt_tokens: number
@@ -27,6 +30,8 @@ const props = defineProps<{
   busy: boolean
   loadingList: boolean
   error: string
+  isTeamSpace?: boolean
+  canSyncToTeam?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -36,6 +41,8 @@ const emit = defineEmits<{
   generate: []
   stop: []
   delete: [id: string]
+  toggleVisibility: [rec: QuizRecordItem]
+  syncToTeam: [rec: QuizRecordItem]
 }>()
 
 const copied = ref(false)
@@ -177,6 +184,7 @@ async function copyContent() {
                 <div class="qz-hist-top">
                   <strong>{{ versionLabel(idx) }}</strong>
                   <button
+                    v-if="rec.can_edit !== false"
                     type="button"
                     class="qz-del-btn"
                     title="删除此条记录"
@@ -186,7 +194,11 @@ async function copyContent() {
                     <Trash2 :size="12" />
                   </button>
                 </div>
-                <span class="qz-hist-sub">{{ formatTime(rec.created_at) }}</span>
+                <span class="qz-hist-sub">
+                  {{ formatTime(rec.created_at) }}
+                  <template v-if="rec.author_name && rec.can_edit === false"> · {{ rec.author_name }}</template>
+                  <template v-else-if="rec.visibility === 'roadmap'"> · 团队共享</template>
+                </span>
                 <span v-if="rec.model_name" class="qz-hist-model" :title="rec.model_name">{{ rec.model_name }}</span>
               </div>
             </div>
@@ -207,13 +219,34 @@ async function copyContent() {
                 <span v-else-if="busy">AI 正在生成新的自测题…</span>
               </div>
               <div class="qz-reader-actions">
+                <button
+                  v-if="activeRecord && isTeamSpace && activeRecord.can_edit !== false"
+                  type="button"
+                  class="qz-btn sm"
+                  :title="activeRecord.visibility === 'roadmap' ? '改为仅自己可见' : '设为团队路线图成员可见'"
+                  @click="emit('toggleVisibility', activeRecord)"
+                >
+                  <Users v-if="activeRecord.visibility === 'roadmap'" :size="12" />
+                  <Lock v-else :size="12" />
+                  <span>{{ activeRecord.visibility === 'roadmap' ? '团队可见' : '仅自己' }}</span>
+                </button>
+                <button
+                  v-if="activeRecord && canSyncToTeam && activeRecord.can_edit !== false"
+                  type="button"
+                  class="qz-btn sm"
+                  title="将此自测题同步为团队空间文档"
+                  @click="emit('syncToTeam', activeRecord)"
+                >
+                  <Users :size="12" />
+                  <span>同步到团队</span>
+                </button>
                 <button v-if="activeContent" type="button" class="qz-btn sm" @click="copyContent">
                   <Check v-if="copied" :size="12" />
                   <Copy v-else :size="12" />
                   <span>{{ copied ? '已复制' : '复制 Markdown' }}</span>
                 </button>
                 <button
-                  v-if="activeRecord"
+                  v-if="activeRecord && activeRecord.can_edit !== false"
                   type="button"
                   class="qz-btn sm danger-outline"
                   @click="emit('delete', activeRecord.id)"

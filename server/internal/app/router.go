@@ -40,6 +40,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/share"
 	"github.com/synapwiki/synapwiki/server/internal/snippet"
 	"github.com/synapwiki/synapwiki/server/internal/space"
+	"github.com/synapwiki/synapwiki/server/internal/teamsync"
 	"github.com/synapwiki/synapwiki/server/internal/template"
 	"github.com/synapwiki/synapwiki/server/internal/version"
 	"github.com/synapwiki/synapwiki/server/internal/webui"
@@ -71,6 +72,7 @@ type Handlers struct {
 	DocRequest *docrequest.Handler
 	Bot        *bot.Handler
 	Audit      *audit.Handler
+	TeamSync   *teamsync.Handler
 }
 
 // NewRouter 组装 API、公开站 SSR、MCP Server 与内嵌 SPA。
@@ -167,10 +169,27 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Put("/roadmaps/{id}/nodes/{nodeId}/progress", h.Roadmap.SetProgress)
 				r.Get("/roadmaps/{id}/nodes/{nodeId}/quizzes", h.Roadmap.ListNodeQuizzes)
 				r.Post("/roadmaps/{id}/nodes/{nodeId}/quizzes", h.Roadmap.GenerateNodeQuiz)
+				r.Patch("/roadmaps/{id}/nodes/{nodeId}/quizzes/{quizId}/visibility", h.Roadmap.UpdateNodeQuizVisibility)
 				r.Delete("/roadmaps/{id}/nodes/{nodeId}/quizzes/{quizId}", h.Roadmap.DeleteNodeQuiz)
+				r.Get("/roadmaps/{id}/notes", h.Roadmap.ListNotes)
+				r.Post("/roadmaps/{id}/notes", h.Roadmap.CreateNote)
+				r.Post("/roadmaps/{id}/notes/from-checkin/{checkinId}", h.Roadmap.CreateNoteFromCheckin)
+				r.Patch("/roadmaps/{id}/notes/{noteId}", h.Roadmap.UpdateNote)
+				r.Delete("/roadmaps/{id}/notes/{noteId}", h.Roadmap.DeleteNote)
+				r.Post("/roadmaps/{id}/notes/{noteId}/sync", h.Roadmap.SyncNote)
+				r.Patch("/roadmaps/{id}/notes/{noteId}/syncs/{syncId}", h.Roadmap.UpdateNoteSync)
+				r.Delete("/roadmaps/{id}/notes/{noteId}/syncs/{syncId}", h.Roadmap.DeleteNoteSync)
 				r.Get("/checkins", h.Roadmap.ListCheckins)
 				r.Get("/checkins/heatmap", h.Roadmap.Heatmap)
 				r.Post("/checkins", h.Roadmap.CreateCheckin)
+				r.Patch("/checkins/{id}/visibility", h.Roadmap.UpdateCheckinVisibility)
+				if h.TeamSync != nil {
+					r.Get("/team-sync/links", h.TeamSync.ListLinks)
+					r.Post("/team-sync/sync", h.TeamSync.Sync)
+					r.Post("/team-sync/inbox-batch", h.TeamSync.SyncInboxBatch)
+					r.Patch("/team-sync/links/{id}", h.TeamSync.UpdateLink)
+					r.Delete("/team-sync/links/{id}", h.TeamSync.DeleteLink)
+				}
 				r.Get("/documents/stale", h.Doc.ListStale)
 				r.Get("/documents/{id}", h.Doc.Get)
 				r.Patch("/documents/{id}", h.Doc.Update)

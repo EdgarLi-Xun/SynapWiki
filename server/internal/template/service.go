@@ -28,11 +28,20 @@ var (
 type Template struct {
 	ID          string          `json:"id"`
 	SpaceID     *uuid.UUID      `json:"space_id"`
+	OwnerID     *uuid.UUID      `json:"owner_id,omitempty"`
 	Name        string          `json:"name"`
 	DocType     string          `json:"doc_type"`
 	ContentMd   string          `json:"content_md"`
 	Frontmatter json.RawMessage `json:"frontmatter"`
 	BuiltIn     bool            `json:"built_in"`
+}
+
+// IsTemplateVisible 校验自定义模板可见性：space_id 为空的模板仅创建者本人可见，需同步到团队空间后团队才可见。
+func IsTemplateVisible(actorID uuid.UUID, ownerID uuid.UUID, spaceID *uuid.UUID, accessibleSpace bool) bool {
+	if spaceID == nil {
+		return ownerID == actorID
+	}
+	return accessibleSpace
 }
 
 // Vars 定义动态占位变量上下文。
@@ -126,9 +135,9 @@ func (s *Service) List(ctx context.Context, actor space.Actor, spaceID *uuid.UUI
 			WHERE (sp.space_type = 'personal' AND sp.owner_id = $1)
 			   OR (sp.space_type = 'team' AND (sm.user_id IS NOT NULL OR sp.visibility IN ('internal', 'public')))
 		)
-		SELECT id, space_id, name, doc_type, content_md, frontmatter
+		SELECT id, space_id, owner_id, name, doc_type, content_md, frontmatter
 		FROM document_templates
-		WHERE (space_id IS NULL OR space_id IN (SELECT id FROM accessible_spaces))
+		WHERE ((space_id IS NULL AND owner_id = $1) OR space_id IN (SELECT id FROM accessible_spaces))
 		  AND ($2::uuid IS NULL OR space_id IS NULL OR space_id = $2::uuid)
 		ORDER BY created_at DESC
 	`, actor.ID, spaceID)
@@ -138,11 +147,13 @@ func (s *Service) List(ctx context.Context, actor space.Actor, spaceID *uuid.UUI
 	defer rows.Close()
 	for rows.Next() {
 		var id uuid.UUID
+		var ownerID uuid.UUID
 		var t Template
-		if err := rows.Scan(&id, &t.SpaceID, &t.Name, &t.DocType, &t.ContentMd, &t.Frontmatter); err != nil {
+		if err := rows.Scan(&id, &t.SpaceID, &ownerID, &t.Name, &t.DocType, &t.ContentMd, &t.Frontmatter); err != nil {
 			return nil, err
 		}
 		t.ID = id.String()
+		t.OwnerID = &ownerID
 		if len(t.Frontmatter) == 0 {
 			t.Frontmatter = json.RawMessage(`{}`)
 		}
@@ -176,6 +187,7 @@ func (s *Service) Create(ctx context.Context, actor space.Actor, spaceID *uuid.U
 		RETURNING id, space_id, name, doc_type, content_md, frontmatter
 	`, spaceID, actor.ID, n, docType, contentMd).Scan(&id, &t.SpaceID, &t.Name, &t.DocType, &t.ContentMd, &t.Frontmatter)
 	t.ID = id.String()
+	t.OwnerID = &actor.ID
 	return t, err
 }
 

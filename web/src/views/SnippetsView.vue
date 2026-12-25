@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ArrowLeft, Copy, Plus, Search, Terminal, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, Copy, Plus, Search, Terminal, Trash2, Users } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useSpaceStore } from '../stores/space'
+import TeamSyncModal from '../components/modals/TeamSyncModal.vue'
 import { confirmDialog } from '../components/ui/dialog'
 
 type Variable = { name: string; default: string }
@@ -37,6 +38,18 @@ const formCategory = ref('docker')
 const cmdTemplate = ref('')
 const targetSpaceId = ref('')
 const varValues = ref<Record<string, Record<string, string>>>({})
+const syncOpen = ref(false)
+const syncSnippet = ref<Snippet | null>(null)
+
+function openSnippetSync(sn: Snippet) {
+  syncSnippet.value = sn
+  syncOpen.value = true
+}
+
+function onSnippetSynced() {
+  notice.value = '已同步片段到团队空间'
+  void load()
+}
 
 const allSpaces = computed(() => [...spaces.personal, ...spaces.team])
 
@@ -184,6 +197,15 @@ onMounted(() => void load())
               <span class="muted"> · 复制 {{ sn.use_count }} 次</span>
             </div>
             <div class="card-actions">
+              <button
+                v-if="spaces.hasWritableTeam && spaces.isPersonalSpace(sn.space_id)"
+                type="button"
+                class="ghost"
+                title="将个人片段同步到团队空间"
+                @click="openSnippetSync(sn)"
+              >
+                <Users :size="13" />同步到团队
+              </button>
               <button type="button" class="ghost" @click="copySnippet(sn)"><Copy :size="13" />复制</button>
               <button type="button" class="ghost danger" @click="removeSnippet(sn.id)"><Trash2 :size="13" /></button>
             </div>
@@ -205,6 +227,14 @@ onMounted(() => void load())
         </article>
       </div>
     </main>
+    <TeamSyncModal
+      :open="syncOpen"
+      source-kind="snippet"
+      :source-id="syncSnippet?.id"
+      :default-title="syncSnippet?.title"
+      @close="syncOpen = false"
+      @synced="onSnippetSynced"
+    />
   </div>
 </template>
 

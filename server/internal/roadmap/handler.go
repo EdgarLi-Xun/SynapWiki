@@ -1,6 +1,7 @@
 package roadmap
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
@@ -20,14 +22,20 @@ import (
 
 // Handler 暴露路线图与学习打卡 HTTP 接口。
 type Handler struct {
-	svc    *Service
-	models *modelcfg.Service
-	llmCli *llm.Client
+	svc      *Service
+	models   *modelcfg.Service
+	llmCli   *llm.Client
+	autoSync func(ctx context.Context, actor space.Actor, sourceKind string, sourceID uuid.UUID)
 }
 
 // NewHandler 创建处理器。
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// SetAutoSync 注入个人路线图更新后自动推送到已绑定团队目标的回调。
+func (h *Handler) SetAutoSync(fn func(ctx context.Context, actor space.Actor, sourceKind string, sourceID uuid.UUID)) {
+	h.autoSync = fn
 }
 
 func actorFrom(r *http.Request) space.Actor {
@@ -102,9 +110,13 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
 		return
 	}
-	if err := h.svc.Update(r.Context(), actorFrom(r), id, in.Title, in.Description, in.Visibility); err != nil {
+	actor := actorFrom(r)
+	if err := h.svc.Update(r.Context(), actor, id, in.Title, in.Description, in.Visibility); err != nil {
 		writeErr(w, r, err)
 		return
+	}
+	if h.autoSync != nil {
+		h.autoSync(r.Context(), actor, "roadmap", id)
 	}
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -138,10 +150,14 @@ func (h *Handler) CreateStage(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
 		return
 	}
-	st, err := h.svc.CreateStage(r.Context(), actorFrom(r), id, in.Title, in.Description, in.SortOrder, in.EstimatedHours)
+	actor := actorFrom(r)
+	st, err := h.svc.CreateStage(r.Context(), actor, id, in.Title, in.Description, in.SortOrder, in.EstimatedHours)
 	if err != nil {
 		writeErr(w, r, err)
 		return
+	}
+	if h.autoSync != nil {
+		h.autoSync(r.Context(), actor, "roadmap", id)
 	}
 	httpx.Data(w, http.StatusCreated, st)
 }
@@ -153,9 +169,13 @@ func (h *Handler) DeleteStage(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "标识无效")
 		return
 	}
-	if err := h.svc.DeleteStage(r.Context(), actorFrom(r), id, stageID); err != nil {
+	actor := actorFrom(r)
+	if err := h.svc.DeleteStage(r.Context(), actor, id, stageID); err != nil {
 		writeErr(w, r, err)
 		return
+	}
+	if h.autoSync != nil {
+		h.autoSync(r.Context(), actor, "roadmap", id)
 	}
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -171,10 +191,14 @@ func (h *Handler) CreateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
 		return
 	}
-	node, err := h.svc.CreateNode(r.Context(), actorFrom(r), id, in)
+	actor := actorFrom(r)
+	node, err := h.svc.CreateNode(r.Context(), actor, id, in)
 	if err != nil {
 		writeErr(w, r, err)
 		return
+	}
+	if h.autoSync != nil {
+		h.autoSync(r.Context(), actor, "roadmap", id)
 	}
 	httpx.Data(w, http.StatusCreated, node)
 }
@@ -186,9 +210,13 @@ func (h *Handler) DeleteNode(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "标识无效")
 		return
 	}
-	if err := h.svc.DeleteNode(r.Context(), actorFrom(r), id, nodeID); err != nil {
+	actor := actorFrom(r)
+	if err := h.svc.DeleteNode(r.Context(), actor, id, nodeID); err != nil {
 		writeErr(w, r, err)
 		return
+	}
+	if h.autoSync != nil {
+		h.autoSync(r.Context(), actor, "roadmap", id)
 	}
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -224,13 +252,59 @@ func (h *Handler) ListCheckins(w http.ResponseWriter, r *http.Request) {
 		}
 		rmID = &id
 	}
-	user, _ := middleware.UserFrom(r.Context())
-	items, err := h.svc.ListCheckins(r.Context(), user.ID, rmID)
+	scope := r.URL.Query().Get("scope")
+	items, err := h.svc.ListCheckinsScoped(r.Context(), actorFrom(r), rmID, scope)
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
 	httpx.Data(w, http.StatusOK, items)
+}
+
+// UpdateCheckinVisibility 切换本人打卡记录在所属路线图内的可见性（private / roadmap）。
+func (h *Handler) UpdateCheckinVisibility(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "打卡标识无效")
+		return
+	}
+	var in struct {
+		Visibility string `json:"visibility"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	item, err := h.svc.UpdateCheckinVisibility(r.Context(), actorFrom(r), id, in.Visibility)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, item)
+}
+
+// UpdateNodeQuizVisibility 切换本人节点自测题在所属路线图内的可见性（private / roadmap）。
+func (h *Handler) UpdateNodeQuizVisibility(w http.ResponseWriter, r *http.Request) {
+	id, err1 := uuid.Parse(chi.URLParam(r, "id"))
+	nodeID, err2 := uuid.Parse(chi.URLParam(r, "nodeId"))
+	quizID, err3 := uuid.Parse(chi.URLParam(r, "quizId"))
+	if err1 != nil || err2 != nil || err3 != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "标识无效")
+		return
+	}
+	var in struct {
+		Visibility string `json:"visibility"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	item, err := h.svc.UpdateNodeQuizVisibility(r.Context(), actorFrom(r), id, nodeID, quizID, in.Visibility)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, item)
 }
 
 func (h *Handler) CreateCheckin(w http.ResponseWriter, r *http.Request) {
@@ -408,11 +482,18 @@ func readImportInput(r *http.Request) (ImportMarkdownInput, error) {
 }
 
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	var scanErr *doc.SecretScanError
+	if errors.As(err, &scanErr) {
+		httpx.ErrorWithDetails(w, r, http.StatusConflict, "SECRET_DETECTED", "检测到疑似敏感凭证或私密连接串，已暂缓同步/发布", scanErr.Result)
+		return
+	}
 	switch {
-	case errors.Is(err, ErrNotFound):
-		httpx.Error(w, r, http.StatusNotFound, "ROADMAP_NOT_FOUND", "路线图或节点不存在")
-	case errors.Is(err, ErrForbidden):
-		httpx.Error(w, r, http.StatusForbidden, "FORBIDDEN", "无权操作该路线图")
+	case errors.Is(err, ErrSyncConflict):
+		httpx.Error(w, r, http.StatusConflict, "SYNC_CONFLICT", "目标内容自上次同步后已被独立修改，请确认是否覆盖")
+	case errors.Is(err, ErrNotFound), errors.Is(err, doc.ErrNotFound), errors.Is(err, space.ErrNotFound):
+		httpx.Error(w, r, http.StatusNotFound, "ROADMAP_NOT_FOUND", "路线图、节点或笔记不存在")
+	case errors.Is(err, ErrForbidden), errors.Is(err, doc.ErrForbidden), errors.Is(err, space.ErrForbidden):
+		httpx.Error(w, r, http.StatusForbidden, "FORBIDDEN", "无权操作该路线图或同步目标")
 	case errors.Is(err, ErrImportTooLarge):
 		httpx.Error(w, r, http.StatusBadRequest, "IMPORT_TOO_LARGE", "导入内容超出限制（单次最多 2 MB、50 个阶段、500 个节点）")
 	case errors.Is(err, ErrInvalidMarkdown):

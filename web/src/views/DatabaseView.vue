@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { ArrowLeft, Columns3, Download, FileText, Plus, Table2, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, Columns3, Download, FileText, Plus, Table2, Trash2, Users } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import SecretScanModal, { type SecretScanResult } from '../components/modals/SecretScanModal.vue'
+import TeamSyncModal from '../components/modals/TeamSyncModal.vue'
 import { confirmDialog } from '../components/ui/dialog'
 
 type DatabaseRow = {
@@ -22,6 +23,7 @@ type DatabaseRow = {
 type TemplateItem = {
   id: string
   space_id: string | null
+  owner_id?: string | null
   name: string
   doc_type: string
   content_md: string
@@ -50,6 +52,20 @@ const batchBusy = ref(false)
 const scanOpen = ref(false)
 const scanResult = ref<SecretScanResult | null>(null)
 const pendingBatchFormat = ref<'md' | 'docx' | 'html'>('md')
+const tplSyncOpen = ref(false)
+const tplSyncItem = ref<TemplateItem | null>(null)
+
+function canSyncTemplate(tpl: TemplateItem) {
+  if (tpl.built_in || !spaces.hasWritableTeam) return false
+  const owned = !tpl.owner_id || tpl.owner_id === auth.user?.id
+  const personalScope = !tpl.space_id || spaces.isPersonalSpace(tpl.space_id)
+  return owned && personalScope
+}
+
+function openTemplateSync(tpl: TemplateItem) {
+  tplSyncItem.value = tpl
+  tplSyncOpen.value = true
+}
 
 const allSelected = computed(() => rows.value.length > 0 && selectedIds.value.length === rows.value.length)
 
@@ -330,7 +346,7 @@ watch([statusFilter, docTypeFilter], () => void load())
             </select>
             <select v-model="tplScope">
               <option value="space">仅当前空间</option>
-              <option value="global">个人全局</option>
+              <option value="global">仅自己可见</option>
             </select>
           </div>
           <textarea v-model="tplContent" rows="5" required placeholder="# 标题（{{date}}）&#10;&#10;- 作者：{{author}}&#10;- 空间：{{space}}&#10;- 分支：{{branch}}" />
@@ -343,11 +359,21 @@ watch([statusFilter, docTypeFilter], () => void load())
           <article v-for="tpl in templates" :key="tpl.id" class="tpl-card">
             <div class="tpl-head">
               <strong>{{ tpl.name }}</strong>
-              <span class="pill">{{ tpl.built_in ? '内置' : tpl.doc_type }}</span>
+              <span class="pill">{{ tpl.built_in ? '内置' : !tpl.space_id ? '仅自己' : tpl.doc_type }}</span>
             </div>
             <p class="muted">{{ tpl.content_md.slice(0, 110) }}…</p>
             <div class="tpl-card-actions">
               <button type="button" class="link" @click="applyTemplate(tpl)">套用新建文档 →</button>
+              <button
+                v-if="canSyncTemplate(tpl)"
+                type="button"
+                class="tpl-btn-ghost"
+                title="同步此模板到团队空间"
+                @click="openTemplateSync(tpl)"
+              >
+                <Users :size="12" />
+                同步到团队
+              </button>
               <button v-if="!tpl.built_in" type="button" class="tpl-del" title="删除自定义模板" @click="deleteTemplate(tpl)">
                 <Trash2 :size="13" />
               </button>
@@ -391,6 +417,14 @@ watch([statusFilter, docTypeFilter], () => void load())
       :allow-bypass="true"
       @close="scanOpen = false"
       @bypass="onBatchBypass"
+    />
+    <TeamSyncModal
+      :open="tplSyncOpen"
+      source-kind="template"
+      :source-id="tplSyncItem?.id"
+      :default-title="tplSyncItem?.name"
+      @close="tplSyncOpen = false"
+      @synced="load"
     />
   </div>
 </template>

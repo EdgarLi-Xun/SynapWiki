@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { FileCode2, Plus, Trash2, X } from 'lucide-vue-next'
+import { FileCode2, Plus, Trash2, Users, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import { useAuthStore } from '../../stores/auth'
+import { useSpaceStore } from '../../stores/space'
+import TeamSyncModal from './TeamSyncModal.vue'
 import { confirmDialog, useEscapeLayer } from '../ui/dialog'
 
 type Template = {
   id: string
+  space_id?: string | null
+  owner_id?: string | null
   name: string
   doc_type: string
   content_md: string
@@ -17,7 +21,22 @@ const props = defineProps<{ open: boolean; spaceId?: string; spaceName?: string 
 const emit = defineEmits<{ close: []; created: [docId: string] }>()
 
 const auth = useAuthStore()
+const spaces = useSpaceStore()
 const items = ref<Template[]>([])
+const syncOpen = ref(false)
+const syncTpl = ref<Template | null>(null)
+
+function canSyncTemplate(tpl: Template) {
+  if (tpl.built_in || !spaces.hasWritableTeam) return false
+  const owned = !tpl.owner_id || tpl.owner_id === auth.user?.id
+  const personalScope = !tpl.space_id || spaces.isPersonalSpace(tpl.space_id)
+  return owned && personalScope
+}
+
+function openTemplateSync(tpl: Template) {
+  syncTpl.value = tpl
+  syncOpen.value = true
+}
 const branch = ref('main')
 const title = ref('')
 const err = ref('')
@@ -110,8 +129,13 @@ async function deleteTemplate(tpl: Template) {
   }
 }
 
-useEscapeLayer(() => props.open, () => emit('close'), 100)
-watch(() => props.open, (v) => { if (v) void load() })
+useEscapeLayer(() => props.open && !syncOpen.value, () => emit('close'), 100)
+watch(() => props.open, (v) => {
+  if (v) {
+    if (!spaces.team.length) void spaces.load().catch(() => {})
+    void load()
+  }
+})
 </script>
 
 <template>
@@ -151,14 +175,34 @@ watch(() => props.open, (v) => { if (v) void load() })
                 <strong>{{ tpl.name }}</strong>
                 <button v-if="!tpl.built_in" type="button" class="icon danger" title="删除" aria-label="删除模板" @click="deleteTemplate(tpl)"><Trash2 :size="12" /></button>
               </div>
-              <span class="meta">{{ tpl.doc_type }} · {{ tpl.built_in ? '内置' : '自定义' }}</span>
-              <button type="button" class="primary" :disabled="busy || !spaceId" @click="applyTemplate(tpl)">套用</button>
+              <span class="meta">{{ tpl.doc_type }} · {{ tpl.built_in ? '内置' : !tpl.space_id ? '仅自己' : '自定义' }}</span>
+              <div class="card-btns">
+                <button type="button" class="primary" :disabled="busy || !spaceId" @click="applyTemplate(tpl)">套用</button>
+                <button
+                  v-if="canSyncTemplate(tpl)"
+                  type="button"
+                  class="ghost"
+                  title="同步此模板到团队空间"
+                  @click="openTemplateSync(tpl)"
+                >
+                  <Users :size="12" />
+                  同步
+                </button>
+              </div>
             </article>
           </div>
         </div>
       </div>
     </Transition>
   </Teleport>
+  <TeamSyncModal
+    :open="syncOpen"
+    source-kind="template"
+    :source-id="syncTpl?.id"
+    :default-title="syncTpl?.name"
+    @close="syncOpen = false"
+    @synced="load"
+  />
 </template>
 
 <style scoped>
@@ -169,6 +213,8 @@ header { justify-content: space-between; }
 .row input, .row select, .create-box textarea { flex: 1; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; font-family: inherit; }
 .create-box { display: grid; gap: 8px; padding: 10px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 10px; }
 .card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.card-btns { display: flex; gap: 6px; align-items: center; }
+.card-btns .primary { flex: 1; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; }
 .card { background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 12px; display: grid; gap: 6px; }
 .meta { font-size: 11px; color: var(--text-muted); }

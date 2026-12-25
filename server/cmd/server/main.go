@@ -11,6 +11,7 @@ import (
 
 	"path/filepath"
 
+	"github.com/google/uuid"
 	"github.com/synapwiki/synapwiki/server/internal/app"
 	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/audit"
@@ -40,6 +41,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/share"
 	"github.com/synapwiki/synapwiki/server/internal/snippet"
 	"github.com/synapwiki/synapwiki/server/internal/space"
+	"github.com/synapwiki/synapwiki/server/internal/teamsync"
 	"github.com/synapwiki/synapwiki/server/internal/template"
 	"github.com/synapwiki/synapwiki/server/internal/version"
 )
@@ -144,9 +146,21 @@ func main() {
 	collabSvc := collab.NewService(runtime, spaceSvc, docSvc)
 	impSvc.SetVaultDeps(store, collabSvc.SyncDocLinks)
 	inboxSvc := inbox.NewService(runtime, docSvc, modelSvc)
+	inboxHandler := inbox.NewHandler(inboxSvc)
+	assetCopier := teamsync.NewAssetCopier(runtime, spaceSvc, store)
+	teamSyncSvc := teamsync.NewService(runtime, spaceSvc, docSvc, assetCopier, modelSvc)
+	teamSyncSvc.SetAudit(auditSvc)
+	autoSyncFn := func(ctx context.Context, actor space.Actor, sourceKind string, sourceID uuid.UUID) {
+		_ = teamSyncSvc.TriggerAutoSync(ctx, actor, sourceKind, sourceID)
+	}
+	docHandler.SetAutoSync(autoSyncFn)
+	inboxHandler.SetAutoSync(autoSyncFn)
 	roadmapSvc := roadmap.NewService(runtime, spaceSvc)
+	roadmapSvc.SetNoteDeps(docSvc, inboxSvc)
+	roadmapSvc.SetAssetCopier(assetCopier)
 	roadmapHandler := roadmap.NewHandler(roadmapSvc)
 	roadmapHandler.SetQuizDeps(modelSvc)
+	roadmapHandler.SetAutoSync(autoSyncFn)
 	gitSyncHandler := gitsync.NewHandler(gitsync.NewService(runtime, spaceSvc, impSvc, cfg))
 	gitSyncHandler.SetAudit(auditSvc)
 	mcpHandler := mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc)
@@ -171,7 +185,7 @@ func main() {
 			PAT:        patHandler,
 			MCP:        mcpHandler,
 			Backup:     backupHandler,
-			Inbox:      inbox.NewHandler(inboxSvc),
+			Inbox:      inboxHandler,
 			Snippet:    snippet.NewHandler(snippet.NewService(runtime, spaceSvc)),
 			Media:      media.NewHandler(media.NewService(runtime, spaceSvc, store, modelSvc)),
 			Template:   template.NewHandler(template.NewService(runtime, spaceSvc)),
@@ -180,6 +194,7 @@ func main() {
 			DocRequest: docrequest.NewHandler(docrequest.NewService(runtime, spaceSvc)),
 			Bot:        bot.NewHandler(retrieverSvc, roadmapSvc, modelSvc),
 			Audit:      audit.NewHandler(auditSvc),
+			TeamSync:   teamsync.NewHandler(teamSyncSvc),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

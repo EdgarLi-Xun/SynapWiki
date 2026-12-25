@@ -86,6 +86,7 @@ type PublicSpace struct {
 	Settings         json.RawMessage `json:"settings"`
 	CanManage        bool            `json:"can_manage"`
 	CanManageMembers bool            `json:"can_manage_members"`
+	CanWrite         bool            `json:"can_write"`
 }
 
 // SpaceMember 是团队空间成员信息。
@@ -487,6 +488,7 @@ func toPublicSpaceWithAccess(sp dbgen.Space, actor Actor, member *Membership) Pu
 	accessSpace := toAccessSpace(sp)
 	item.CanManage = CanManage(actor, accessSpace, member)
 	item.CanManageMembers = CanManageMembers(actor, accessSpace, member)
+	item.CanWrite = CanWrite(actor, accessSpace, member)
 	return item
 }
 

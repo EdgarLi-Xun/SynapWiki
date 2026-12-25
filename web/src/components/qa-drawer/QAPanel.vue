@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Bot, Download, ExternalLink, FilePlus2, FileQuestion, Maximize2, MessageSquare, PanelLeft, PanelLeftClose, PanelRightClose, Plus, SearchCheck, Send, Sparkles, Square, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-vue-next'
+import { Bot, Download, ExternalLink, FilePlus2, FileQuestion, Maximize2, MessageSquare, PanelLeft, PanelLeftClose, PanelRightClose, Plus, SearchCheck, Send, Sparkles, Square, ThumbsDown, ThumbsUp, Trash2, Users, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import { postSSE } from '../../lib/sse'
+import { useSpaceStore } from '../../stores/space'
 import MarkdownPreview from '../editor/MarkdownPreview.vue'
+import TeamSyncModal from '../modals/TeamSyncModal.vue'
 
 type ScopeMode = 'doc' | 'space' | 'personal' | 'all'
 
@@ -83,9 +85,40 @@ const emit = defineEmits<{
   tabChange: [tab: 'chat' | 'inspector']
 }>()
 
+const spaces = useSpaceStore()
 const conversations = ref<Conversation[]>([])
 const activeConvId = ref<string | null>(null)
 const messages = ref<MessageItem[]>([])
+const syncOpen = ref(false)
+const syncKind = ref<'qa_conversation' | 'qa_message'>('qa_message')
+const syncSourceId = ref<string | undefined>(undefined)
+const syncDefaultTitle = ref('')
+
+function openConvTeamSync() {
+  if (!activeConvId.value) return
+  syncKind.value = 'qa_conversation'
+  syncSourceId.value = activeConvId.value
+  syncDefaultTitle.value = activeConvTitle.value || 'AI 问答会话沉淀'
+  syncOpen.value = true
+}
+
+function openMsgTeamSync(item: MessageItem, idx: number) {
+  let q = ''
+  for (let i = idx - 1; i >= 0; i--) {
+    if (messages.value[i].role === 'user') {
+      q = messages.value[i].content_md.trim()
+      break
+    }
+  }
+  syncKind.value = 'qa_message'
+  syncSourceId.value = item.id
+  syncDefaultTitle.value = q ? q.slice(0, 48) : `AI 问答沉淀 ${new Date().toISOString().slice(0, 10)}`
+  syncOpen.value = true
+}
+
+function isPersistedMessage(item: MessageItem): boolean {
+  return !item.id.startsWith('a-') && !item.id.startsWith('u-')
+}
 const rightTab = ref<'chat' | 'inspector'>(props.initialTab ?? 'chat')
 const inspectorExpanded = ref(false)
 const convSidebarOpen = ref(true)
@@ -514,12 +547,31 @@ onMounted(() => void loadConversations())
         </div>
         <div v-if="!compact" class="qa-tabs-meta">
           <span v-if="activeConvTitle && rightTab === 'chat'" class="active-conv-pill" :title="activeConvTitle">{{ activeConvTitle }}</span>
+          <button
+            v-if="spaces.hasWritableTeam && activeConvId && messages.length && rightTab === 'chat'"
+            type="button"
+            class="tabs-new-btn"
+            title="将整段问答会话同步到团队空间"
+            @click="openConvTeamSync"
+          >
+            <Users :size="13" />
+            <span>同步会话到团队</span>
+          </button>
           <button v-if="!convSidebarOpen" type="button" class="tabs-new-btn" @click="newConversation">
             <Plus :size="13" />
             <span>新对话</span>
           </button>
         </div>
         <div v-if="compact" class="qa-win-actions">
+          <button
+            v-if="spaces.hasWritableTeam && activeConvId && messages.length && rightTab === 'chat'"
+            type="button"
+            class="win-btn"
+            title="同步整段会话到团队空间"
+            @click="openConvTeamSync"
+          >
+            <Users :size="13" />
+          </button>
           <RouterLink to="/app/qa" class="win-btn" title="独立全页问答"><Maximize2 :size="13" /></RouterLink>
           <button type="button" class="win-btn" title="收起侧栏" @click="emit('collapse')"><PanelRightClose :size="14" /></button>
         </div>
@@ -687,6 +739,15 @@ onMounted(() => void loadConversations())
                   <FilePlus2 :size="13" />
                   另存为 FAQ
                 </button>
+                <button
+                  v-if="spaces.hasWritableTeam && isPersistedMessage(item) && !streaming"
+                  type="button"
+                  title="同步此回答到团队空间"
+                  @click="openMsgTeamSync(item, idx)"
+                >
+                  <Users :size="13" />
+                  同步到团队
+                </button>
                 <button v-if="currentSpaceId && item.feedback === 'down'" type="button" title="针对此回答发起求补档" @click="requestMissingDoc(idx)">
                   <FileQuestion :size="13" />
                   求补档
@@ -810,6 +871,16 @@ onMounted(() => void loadConversations())
       </form>
       </template>
     </section>
+    <TeamSyncModal
+      :open="syncOpen"
+      :source-kind="syncKind"
+      :source-id="syncSourceId"
+      :default-title="syncDefaultTitle"
+      default-doc-type="faq"
+      @close="syncOpen = false"
+      @synced="notice = '已同步到团队空间'"
+      @open-doc="syncOpen = false; emit('openDoc', $event)"
+    />
   </div>
 </template>
 

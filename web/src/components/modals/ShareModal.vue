@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Copy, ExternalLink, Trash2, X } from 'lucide-vue-next'
+import { Copy, ExternalLink, Trash2, Users, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
+import { useSpaceStore } from '../../stores/space'
 import SecretScanModal, { type SecretScanResult } from './SecretScanModal.vue'
 import { useEscapeLayer } from '../ui/dialog'
 
@@ -19,9 +20,12 @@ const props = defineProps<{
   targetType: 'space' | 'document'
   targetId?: string
   spaceSlug?: string
+  spaceType?: 'personal' | 'team'
   currentVisibility?: string | null
 }>()
-const emit = defineEmits<{ close: []; updatedVisibility: [vis: string] }>()
+const emit = defineEmits<{ close: []; updatedVisibility: [vis: string]; syncToTeam: [] }>()
+const spaces = useSpaceStore()
+const isPersonal = computed(() => props.spaceType === 'personal')
 const origin = window.location.origin
 
 const vis = ref(props.currentVisibility || 'private')
@@ -177,39 +181,60 @@ watch(
             <button type="button" class="icon" aria-label="关闭" @click="emit('close')"><X :size="16" /></button>
           </header>
 
-          <div class="vis-grid">
+          <div v-if="isPersonal" class="personal-iso-box">
+            <strong>个人私有空间严格隔离</strong>
+            <p>
+              个人空间内的内容仅本人可见（管理员亦不可越权读取），直接调整为「团队内可见」或「公开访问」不会对他人开放。
+            </p>
             <button
-              v-for="opt in visOptions"
-              :key="opt.id"
+              v-if="targetType === 'document' && spaces.hasWritableTeam"
               type="button"
-              class="vis-card"
-              :class="{ active: vis === opt.id }"
-              @click="vis = opt.id"
+              class="primary sync-jump-btn"
+              @click="emit('syncToTeam')"
             >
-              <div class="vis-top">
-                <strong>{{ opt.title }}</strong>
-                <span v-if="currentVisibility === opt.id" class="cur-pill">当前</span>
-                <span v-else class="tag-pill">{{ opt.tag }}</span>
-              </div>
-              <p>{{ opt.desc }}</p>
+              <Users :size="14" />
+              同步此文档到团队空间可见
             </button>
-          </div>
-          <div class="row" style="justify-content:flex-end">
-            <button type="button" class="primary" @click="saveVisibility()">保存可见性</button>
+            <p v-else-if="targetType === 'document'" class="iso-hint">
+              当前暂无可写入的团队空间，创建或加入团队空间后可同步到团队可见。
+            </p>
           </div>
 
-          <div v-if="vis === 'public' && publicURL" class="pub-box">
-            <p class="muted">公开站与 AI 索引地址：</p>
-            <div class="pub-line">
-              <code>{{ publicURL }}</code>
-              <a :href="publicURL" target="_blank" rel="noopener noreferrer" class="mini" title="新标签打开"><ExternalLink :size="12" /></a>
-              <button type="button" class="mini" @click="copyText(publicURL)"><Copy :size="12" /></button>
+          <template v-else>
+            <div class="vis-grid">
+              <button
+                v-for="opt in visOptions"
+                :key="opt.id"
+                type="button"
+                class="vis-card"
+                :class="{ active: vis === opt.id }"
+                @click="vis = opt.id"
+              >
+                <div class="vis-top">
+                  <strong>{{ opt.title }}</strong>
+                  <span v-if="currentVisibility === opt.id" class="cur-pill">当前</span>
+                  <span v-else class="tag-pill">{{ opt.tag }}</span>
+                </div>
+                <p>{{ opt.desc }}</p>
+              </button>
             </div>
-            <div class="pub-line"><code>{{ publicURL }}/llms.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms.txt`)"><Copy :size="12" /></button></div>
-            <div class="pub-line"><code>{{ publicURL }}/llms-full.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms-full.txt`)"><Copy :size="12" /></button></div>
-            <div class="pub-line"><code>{{ publicURL }}/rss.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/rss.xml`)"><Copy :size="12" /></button></div>
-            <div class="pub-line"><code>{{ publicURL }}/atom.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/atom.xml`)"><Copy :size="12" /></button></div>
-          </div>
+            <div class="row" style="justify-content:flex-end">
+              <button type="button" class="primary" @click="saveVisibility()">保存可见性</button>
+            </div>
+
+            <div v-if="vis === 'public' && publicURL" class="pub-box">
+              <p class="muted">公开站与 AI 索引地址：</p>
+              <div class="pub-line">
+                <code>{{ publicURL }}</code>
+                <a :href="publicURL" target="_blank" rel="noopener noreferrer" class="mini" title="新标签打开"><ExternalLink :size="12" /></a>
+                <button type="button" class="mini" @click="copyText(publicURL)"><Copy :size="12" /></button>
+              </div>
+              <div class="pub-line"><code>{{ publicURL }}/llms.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms.txt`)"><Copy :size="12" /></button></div>
+              <div class="pub-line"><code>{{ publicURL }}/llms-full.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms-full.txt`)"><Copy :size="12" /></button></div>
+              <div class="pub-line"><code>{{ publicURL }}/rss.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/rss.xml`)"><Copy :size="12" /></button></div>
+              <div class="pub-line"><code>{{ publicURL }}/atom.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/atom.xml`)"><Copy :size="12" /></button></div>
+            </div>
+          </template>
 
           <div class="divider" />
           <p class="muted">生成临时/加密分享链接：</p>
@@ -295,6 +320,10 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); }
 .ghost:hover { background: var(--bg-elevated); }
 .muted { color: var(--text-muted); font-size: 12px; margin: 0; }
+.personal-iso-box { background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent-primary) 30%, transparent); border-radius: 10px; padding: 12px; display: grid; gap: 8px; font-size: 12.5px; }
+.personal-iso-box p { margin: 0; color: var(--text-secondary); line-height: 1.5; }
+.personal-iso-box .iso-hint { color: var(--text-muted); font-size: 12px; }
+.sync-jump-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: fit-content; }
 .err { color: var(--accent-danger); font-size: 12px; margin: 0; }
 .ok { color: var(--accent-success); font-size: 12px; margin: 0; }
 @media (max-width: 520px) { .vis-grid { grid-template-columns: 1fr; } }

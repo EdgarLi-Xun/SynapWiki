@@ -3,6 +3,8 @@ package template
 import (
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestRenderVariablesAndBuiltIns(t *testing.T) {
@@ -19,5 +21,24 @@ func TestRenderVariablesAndBuiltIns(t *testing.T) {
 	}
 	if !strings.Contains(builtIns[0].ContentMd, "{{date}}") {
 		t.Fatal("expected {{date}} placeholder in built-in RFC")
+	}
+}
+
+func TestIsTemplateVisibleTightensNullSpace(t *testing.T) {
+	owner := uuid.New()
+	other := uuid.New()
+	teamSpace := uuid.New()
+
+	if !IsTemplateVisible(owner, owner, nil, false) {
+		t.Fatal("owner should see own null-space template")
+	}
+	if IsTemplateVisible(other, owner, nil, true) {
+		t.Fatal("other user must not see owner's null-space personal template")
+	}
+	if !IsTemplateVisible(other, owner, &teamSpace, true) {
+		t.Fatal("team member should see template synced into accessible team space")
+	}
+	if IsTemplateVisible(other, owner, &teamSpace, false) {
+		t.Fatal("non-member must not see template in inaccessible space")
 	}
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
 import { Activity, Bot, ChevronDown, Cpu, Download, FileCode2, FilePlus2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, KeyRound, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Newspaper, PanelRightClose, Plus, RefreshCw, Search, SearchCheck, Settings, Share2, ShieldAlert, Sparkles, Sun, Table2, Terminal, Trash2, Upload, User, UserCog, Users, X } from 'lucide-vue-next'
@@ -15,6 +15,7 @@ import QAPanel from '../components/qa-drawer/QAPanel.vue'
 import RoadmapPanel from '../components/roadmap/RoadmapPanel.vue'
 import ImportModal from '../components/modals/ImportModal.vue'
 import ShareModal from '../components/modals/ShareModal.vue'
+import TeamSyncModal from '../components/modals/TeamSyncModal.vue'
 import SecretScanModal, { type SecretScanResult } from '../components/modals/SecretScanModal.vue'
 import InboxModal from '../components/modals/InboxModal.vue'
 import TemplatesModal from '../components/modals/TemplatesModal.vue'
@@ -26,6 +27,7 @@ type DocumentDetail = {
   id: string
   space_id: string
   title: string
+  doc_type: 'rfc' | 'tech_doc' | 'faq' | 'blog'
   content_md: string
   status: string
   tags: string[]
@@ -65,6 +67,7 @@ const revisionsOpen = ref(false)
 const importOpen = ref(false)
 const shareOpen = ref(false)
 const shareTarget = ref<'space' | 'document'>('space')
+const teamSyncOpen = ref(false)
 const exportMenuOpen = ref(false)
 const exportBtnRef = ref<HTMLButtonElement | null>(null)
 const exportMenuStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' })
@@ -326,6 +329,18 @@ function openShare(target: 'space' | 'document') {
   shareOpen.value = true
 }
 
+function openDocTeamSync() {
+  if (!current.value || current.value.is_folder) return
+  shareOpen.value = false
+  teamSyncOpen.value = true
+}
+
+async function onDocTeamSynced(payload: { targetId: string; targetKind: string }) {
+  if (payload.targetKind === 'document') {
+    actionError.value = ''
+  }
+}
+
 async function onVisibilityUpdated(vis: string) {
   if (shareTarget.value === 'space') {
     await spaces.load()
@@ -534,7 +549,16 @@ async function openDoc(id: string) {
   actionError.value = ''
   try {
     const doc = await api<DocumentDetail>(`/api/v1/documents/${id}`)
-    if (view.value === 'roadmap') view.value = 'tech_doc'
+    if (doc.space_id && doc.space_id !== spaces.currentId) {
+      spaces.select(doc.space_id)
+      // 等待空间切换 watcher 清空旧状态后再写入新文档，避免跨空间打开时被清空
+      await nextTick()
+    }
+    if (doc.doc_type && views.some((v) => v.id === doc.doc_type)) {
+      view.value = doc.doc_type
+    } else if (view.value === 'roadmap') {
+      view.value = 'tech_doc'
+    }
     current.value = doc
     draft.value = doc.content_md
     saveState.value = '已保存'
@@ -1024,6 +1048,16 @@ async function changePreset(preset: ThemePreset) {
           </button>
         </div>
         <span v-if="spaces.currentId" class="crumb-divider" aria-hidden="true" />
+        <button
+          v-if="hasActiveDoc && spaces.current?.space_type === 'personal' && spaces.hasWritableTeam"
+          type="button"
+          class="ghost-btn"
+          title="将当前个人文档同步到团队空间可见"
+          @click="openDocTeamSync"
+        >
+          <Users :size="13" />
+          同步到团队
+        </button>
         <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="openShare('document')">
           <Share2 :size="13" />
           分享
@@ -1541,9 +1575,21 @@ async function changePreset(preset: ThemePreset) {
       :target-type="shareTarget"
       :target-id="shareTargetId"
       :space-slug="spaces.current?.slug"
+      :space-type="spaces.current?.space_type"
       :current-visibility="shareTargetVisibility"
       @close="shareOpen = false"
       @updated-visibility="onVisibilityUpdated"
+      @sync-to-team="openDocTeamSync"
+    />
+    <TeamSyncModal
+      :open="teamSyncOpen"
+      source-kind="document"
+      :source-id="current?.id"
+      :default-title="current?.title"
+      :default-doc-type="current?.doc_type"
+      @close="teamSyncOpen = false"
+      @synced="onDocTeamSynced"
+      @open-doc="teamSyncOpen = false; openDoc($event)"
     />
     <SecretScanModal
       :open="scanModalOpen"
