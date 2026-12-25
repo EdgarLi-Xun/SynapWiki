@@ -1,0 +1,30 @@
+# Version control & CI
+.git
+.github
+
+# Secrets and local env
+.env
+.env.*
+!.env.example
+
+# IDE files
+.idea
+.vscode
+
+# Private docs and artifacts
+docs-private
+prototypes
+design-notes
+*.docx
+*.pdf
+*.sw-backup.tar.gz*
+
+# Dependencies and build outputs
+web/node_modules
+web/dist
+server/internal/webui/dist
+dist
+
+# Local runtime data
+data
+server/data

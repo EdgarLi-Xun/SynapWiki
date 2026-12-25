@@ -19,5 +19,8 @@ web/node_modules/
 data/
 server/data/
 
+# IDE metadata
+.idea/
+
 # Backup archives
 *.sw-backup.tar.gz*

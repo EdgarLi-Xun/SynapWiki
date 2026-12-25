@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check forbidden files
         run: |
-          if git ls-files | grep -E '(^docs-private/|\.docx$|\.pdf$|\.sw-backup\.tar\.gz|(^|/)\.env$|^server/\.idea/)'; then
+          if git ls-files | grep -E '(^docs-private/|\.docx$|\.pdf$|\.sw-backup\.tar\.gz|(^|/)\.env$|(^|/)\.idea/)'; then
             echo "Forbidden private or secret file tracked in git!"
             exit 1
           fi

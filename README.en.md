@@ -13,6 +13,27 @@ Self-hosting defaults to **2 containers** with zero Node.js runtime in productio
 
 ## Quick Start
 
+### Pull Image Directly (Frontend + Backend in One Container)
+
+The Vue 3 frontend is embedded inside the single Go binary and published to GitHub Container Registry (`linux/amd64` and `linux/arm64`):
+
+```bash
+docker pull ghcr.io/edgarli-xun/synapwiki:latest
+```
+
+> Anonymous pull works once the first `v*` tag is pushed and the `synapwiki` package visibility is set to **Public** in GitHub Packages.
+
+Run the single app container (connect to PostgreSQL 17 + pgvector via `DATABASE_URL`, or leave it unset to configure via `/setup`):
+
+```bash
+docker run -d --name synapwiki \
+  -p 8080:8080 \
+  -v synapwiki_data:/data \
+  -e JWT_SECRET="replace-with-at-least-32-characters" \
+  -e ENCRYPTION_KEY="replace-with-64-hex-characters" \
+  ghcr.io/edgarli-xun/synapwiki:latest
+```
+
 ### Option A: Docker Compose (2 Containers)
 
 ```bash

@@ -32,6 +32,27 @@ Browser / Cursor / Claude Code / Public Reader
 
 ## 快速启动
 
+### 直接拉取镜像（前后端一体）
+
+镜像已将 Vue 3 前端嵌入单个 Go 二进制，发布在 GitHub Container Registry（支持 `linux/amd64` 与 `linux/arm64`）：
+
+```bash
+docker pull ghcr.io/edgarli-xun/synapwiki:latest
+```
+
+> 首个 `v*` tag 发布并在 GitHub Packages 将 `synapwiki` 可见性设为 Public 后，即可免登录拉取。
+
+单独运行应用容器（外接 PostgreSQL 17 + pgvector，未传 `DATABASE_URL` 时进入 `/setup` 引导配置）：
+
+```bash
+docker run -d --name synapwiki \
+  -p 8080:8080 \
+  -v synapwiki_data:/data \
+  -e JWT_SECRET="replace-with-at-least-32-characters" \
+  -e ENCRYPTION_KEY="replace-with-64-hex-characters" \
+  ghcr.io/edgarli-xun/synapwiki:latest
+```
+
 ### 方式 A：Docker Compose（2 容器开箱即用）
 
 1. 在 `deploy/` 复制 `.env.example` 为 `.env`，填写占位符对应的随机值（切勿提交 `.env`）。

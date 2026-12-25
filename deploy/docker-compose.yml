@@ -18,7 +18,7 @@ services:
       retries: 10
 
   app:
-    image: synapwiki/synapwiki:latest
+    image: ghcr.io/edgarli-xun/synapwiki:latest
     container_name: synapwiki-app
     restart: unless-stopped
     mem_limit: 256m
