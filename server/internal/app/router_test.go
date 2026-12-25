@@ -11,11 +11,16 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
+	"github.com/synapwiki/synapwiki/server/internal/exporter"
+	"github.com/synapwiki/synapwiki/server/internal/importer"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
+	"github.com/synapwiki/synapwiki/server/internal/publicsite"
 	"github.com/synapwiki/synapwiki/server/internal/rag/qa"
 	"github.com/synapwiki/synapwiki/server/internal/rag/retriever"
+	"github.com/synapwiki/synapwiki/server/internal/roadmap"
+	"github.com/synapwiki/synapwiki/server/internal/share"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -34,12 +39,23 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 	if err != nil {
 		t.Fatalf("storage: %v", err)
 	}
+	docSvc := doc.NewService(rt, spaceSvc)
 	modelSvc := modelcfg.NewService(rt, cfg)
-	modelHandler := modelcfg.NewHandler(modelSvc)
 	retrieverSvc := retriever.NewService(rt, modelSvc)
-	searchHandler := retriever.NewHandler(retrieverSvc)
-	qaHandler := qa.NewHandler(qa.NewService(rt, modelSvc, retrieverSvc))
-	return NewRouter(cfg, rt, handler, space.NewHandler(spaceSvc), doc.NewHandler(doc.NewService(rt, spaceSvc)), asset.NewHandler(rt, spaceSvc, store), modelHandler, searchHandler, qaHandler), rt
+	return NewRouter(cfg, rt, Handlers{
+		Auth:       handler,
+		Space:      space.NewHandler(spaceSvc),
+		Doc:        doc.NewHandler(docSvc),
+		Asset:      asset.NewHandler(rt, spaceSvc, store),
+		Model:      modelcfg.NewHandler(modelSvc),
+		Search:     retriever.NewHandler(retrieverSvc),
+		QA:         qa.NewHandler(qa.NewService(rt, modelSvc, retrieverSvc)),
+		Roadmap:    roadmap.NewHandler(roadmap.NewService(rt, spaceSvc)),
+		Import:     importer.NewHandler(importer.NewService(rt, spaceSvc, docSvc)),
+		Export:     exporter.NewHandler(exporter.NewService(rt, spaceSvc, docSvc, store)),
+		Share:      share.NewHandler(share.NewService(rt, spaceSvc, cfg), false),
+		PublicSite: publicsite.NewHandler(rt, cfg, store),
+	}), rt
 }
 
 func TestHealthz(t *testing.T) {

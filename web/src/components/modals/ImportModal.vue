@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { X } from 'lucide-vue-next'
+import { api, ApiClientError } from '../../lib/api'
+
+const props = defineProps<{ open: boolean; spaceId?: string }>()
+const emit = defineEmits<{ close: []; imported: [] }>()
+
+const tab = ref<'file' | 'url' | 'git'>('file')
+const files = ref<File[]>([])
+const urlInput = ref('')
+const repoURL = ref('')
+const branch = ref('main')
+const subpath = ref('')
+const authToken = ref('')
+const busy = ref(false)
+const msg = ref('')
+const err = ref('')
+
+function onFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  files.value = Array.from(input.files ?? [])
+}
+
+async function submit() {
+  if (!props.spaceId) return
+  busy.value = true
+  msg.value = ''
+  err.value = ''
+  try {
+    if (tab.value === 'file') {
+      if (!files.value.length) {
+        err.value = '请选择至少一个文件'
+        return
+      }
+      const form = new FormData()
+      files.value.forEach((f) => form.append('files', f))
+      const res = await api<{ count: number }>(`/api/v1/spaces/${props.spaceId}/import/files`, { method: 'POST', body: form })
+      msg.value = `成功导入 ${res.count} 篇文档并已入队索引`
+    } else if (tab.value === 'url') {
+      await api(`/api/v1/spaces/${props.spaceId}/import/url`, {
+        method: 'POST',
+        body: JSON.stringify({ url: urlInput.value.trim() }),
+      })
+      msg.value = 'URL 正文抓取导入成功'
+      urlInput.value = ''
+    } else {
+      const res = await api<{ count: number }>(`/api/v1/spaces/${props.spaceId}/import/git`, {
+        method: 'POST',
+        body: JSON.stringify({
+          repo_url: repoURL.value.trim(),
+          branch: branch.value.trim(),
+          docs_subpath: subpath.value.trim(),
+          auth_token: authToken.value.trim(),
+        }),
+      })
+      msg.value = `Git 仓库已导入 ${res.count} 篇 Markdown 文档`
+      authToken.value = ''
+    }
+    emit('imported')
+  } catch (e) {
+    err.value = e instanceof ApiClientError ? e.message : '导入失败'
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+
+<template>
+  <Teleport to="body">
+    <div v-if="open" class="mask" @click.self="emit('close')">
+      <div class="modal">
+        <header>
+          <strong>多源导入</strong>
+          <button type="button" class="icon" @click="emit('close')"><X :size="16" /></button>
+        </header>
+        <div class="tabs">
+          <button type="button" :class="{ active: tab === 'file' }" @click="tab = 'file'">本地文件</button>
+          <button type="button" :class="{ active: tab === 'url' }" @click="tab = 'url'">网页 URL</button>
+          <button type="button" :class="{ active: tab === 'git' }" @click="tab = 'git'">Git 仓库</button>
+        </div>
+        <form class="form" @submit.prevent="submit">
+          <template v-if="tab === 'file'">
+            <p class="muted">支持 .md / .txt / .html / .docx / 纯文本 .pdf / .zip</p>
+            <input type="file" multiple accept=".md,.markdown,.txt,.html,.htm,.docx,.pdf,.zip" @change="onFileChange" />
+          </template>
+          <template v-else-if="tab === 'url'">
+            <p class="muted">仅允许抓取公网 http/https 页面，自动保留代码块语言标注。</p>
+            <input v-model="urlInput" type="url" required placeholder="https://example.com/docs/guide" />
+          </template>
+          <template v-else>
+            <input v-model="repoURL" type="url" required placeholder="https://github.com/org/repo.git" />
+            <input v-model="branch" placeholder="分支（默认 main）" />
+            <input v-model="subpath" placeholder="子目录（可选，如 docs/）" />
+            <input v-model="authToken" type="password" placeholder="可选私有仓库 Access Token（不落日志）" />
+          </template>
+          <p v-if="err" class="err">{{ err }}</p>
+          <p v-if="msg" class="ok">{{ msg }}</p>
+          <div class="actions">
+            <button type="button" class="ghost" @click="emit('close')">关闭</button>
+            <button type="submit" class="primary" :disabled="busy">{{ busy ? '导入中…' : '开始导入' }}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 90; display: grid; place-items: center; }
+.modal { width: min(480px, 92vw); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 18px; display: grid; gap: 12px; }
+header { display: flex; justify-content: space-between; align-items: center; }
+.icon { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
+.tabs { display: flex; gap: 6px; }
+.tabs button { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 5px 10px; cursor: pointer; font-size: 13px; }
+.tabs button.active { border-color: var(--accent-primary); color: var(--accent-primary); }
+.form { display: grid; gap: 10px; }
+input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.muted { color: var(--text-muted); font-size: 12px; margin: 0; }
+.err { color: #f87171; font-size: 12px; margin: 0; }
+.ok { color: var(--accent-success); font-size: 12px; margin: 0; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+.primary, .ghost { border-radius: 8px; padding: 7px 14px; cursor: pointer; font-size: 13px; }
+.primary { border: 0; background: var(--accent-primary); color: #fff; }
+.ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); }
+</style>

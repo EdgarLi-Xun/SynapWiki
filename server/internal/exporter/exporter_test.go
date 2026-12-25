@@ -1,0 +1,54 @@
+package exporter
+
+import (
+	"archive/zip"
+	"bytes"
+	"io"
+	"strings"
+	"testing"
+)
+
+func TestRenderDOCXContainsStructureAndMedia(t *testing.T) {
+	md := "# 概述\n\n正文 **加粗**\n\n```go\nfmt.Println(1)\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n![img](/api/v1/assets/11111111-1111-1111-1111-111111111111)\n"
+	imgs := map[string]EmbeddedImage{
+		"/api/v1/assets/11111111-1111-1111-1111-111111111111": {Ext: ".png", Data: []byte{0x89, 0x50, 0x4e, 0x47}},
+	}
+	data, err := RenderDOCX("测试文档", md, imgs)
+	if err != nil {
+		t.Fatalf("render docx: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("open docx zip: %v", err)
+	}
+	var docXML string
+	var hasMedia bool
+	for _, f := range zr.File {
+		if f.Name == "word/document.xml" {
+			rc, _ := f.Open()
+			raw, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			docXML = string(raw)
+		}
+		if strings.HasPrefix(f.Name, "word/media/") {
+			hasMedia = true
+		}
+	}
+	if !hasMedia || !strings.Contains(docXML, "Heading1") || !strings.Contains(docXML, "fmt.Println(1)") || !strings.Contains(docXML, "<w:tbl>") {
+		t.Fatalf("docx missing expected elements: media=%v xml=%s", hasMedia, docXML)
+	}
+}
+
+func TestStripFrontmatterAndTypst(t *testing.T) {
+	raw := "---\ntitle: A\n---\n\n# H1\n\nprice $10"
+	if strings.Contains(StripFrontmatterIfNeeded(raw, false), "title: A") {
+		t.Fatal("expected frontmatter stripped")
+	}
+	if !strings.Contains(StripFrontmatterIfNeeded(raw, true), "title: A") {
+		t.Fatal("expected frontmatter kept")
+	}
+	typ := MarkdownToTypst("T", raw)
+	if !strings.Contains(typ, "= H1") || !strings.Contains(typ, `\$10`) {
+		t.Fatalf("unexpected typst: %s", typ)
+	}
+}

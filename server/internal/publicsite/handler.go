@@ -1,0 +1,410 @@
+package publicsite
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"html/template"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/config"
+	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
+	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
+	"github.com/synapwiki/synapwiki/server/internal/rag/chunker"
+	"github.com/synapwiki/synapwiki/server/internal/share"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
+)
+
+// Handler 使用 Go html/template + Goldmark 提供公开博客/文档/FAQ SSR、加密分享与 /llms.txt。
+// 注：本机未装 templ CLI，先采用标准库 html/template 零依赖直出，保留共享语义变量与 Zero-FOUC 脚本。
+type Handler struct {
+	rt    *runtime.Runtime
+	cfg   config.Config
+	store storage.Store
+	md    goldmark.Markdown
+}
+
+// NewHandler 创建公开站处理器。
+func NewHandler(rt *runtime.Runtime, cfg config.Config, store storage.Store) *Handler {
+	return &Handler{
+		rt:    rt,
+		cfg:   cfg,
+		store: store,
+		md:    goldmark.New(goldmark.WithExtensions(extension.Table)),
+	}
+}
+
+type publicDoc struct {
+	ID          uuid.UUID
+	Slug        string
+	Title       string
+	DocType     string
+	ContentMd   string
+	PublishedAt *time.Time
+}
+
+type publicSpace struct {
+	ID          uuid.UUID
+	Slug        string
+	Name        string
+	Description string
+	DefaultView string
+}
+
+// SpaceRoutes 挂载 /p/{slug}/* 路由。
+func (h *Handler) SpaceRoutes() http.Handler {
+	r := chi.NewRouter()
+	r.Get("/{slug}/llms.txt", h.ServeLLMsTxt)
+	r.Get("/{slug}/llms-full.txt", h.ServeLLMsFullTxt)
+	r.Get("/{slug}/assets/{id}", h.ServePublicAsset)
+	r.Get("/{slug}", h.ServeSpaceIndex)
+	r.Get("/{slug}/", h.ServeSpaceIndex)
+	r.Get("/{slug}/{docSlug}", h.ServeDoc)
+	return r
+}
+
+// ShareRoutes 挂载 /s/{token} 路由。
+func (h *Handler) ShareRoutes() http.Handler {
+	r := chi.NewRouter()
+	r.Get("/{token}", h.ServeShare)
+	return r
+}
+
+func (h *Handler) loadPublicSpace(r *http.Request, slug string) (publicSpace, bool) {
+	var sp publicSpace
+	var desc *string
+	err := h.rt.Pool().QueryRow(r.Context(), `
+		SELECT id, slug, name, description, default_view
+		FROM spaces
+		WHERE slug = $1 AND space_type = 'team' AND visibility = 'public'
+	`, slug).Scan(&sp.ID, &sp.Slug, &sp.Name, &desc, &sp.DefaultView)
+	if err != nil {
+		return publicSpace{}, false
+	}
+	if desc != nil {
+		sp.Description = *desc
+	}
+	return sp, true
+}
+
+func (h *Handler) loadPublicDocs(r *http.Request, spaceID uuid.UUID) ([]publicDoc, error) {
+	rows, err := h.rt.Pool().Query(r.Context(), `
+		SELECT id, slug, title, doc_type, content_md, published_at
+		FROM documents
+		WHERE space_id = $1
+		  AND deleted_at IS NULL
+		  AND is_folder = false
+		  AND status = 'published'
+		  AND (visibility IS NULL OR visibility = 'public')
+		ORDER BY published_at DESC NULLS LAST, tree_path, sort_order
+	`, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []publicDoc{}
+	for rows.Next() {
+		var d publicDoc
+		if err := rows.Scan(&d.ID, &d.Slug, &d.Title, &d.DocType, &d.ContentMd, &d.PublishedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// BuildLLMsTxt 按行业规范生成精简结构化索引。
+func BuildLLMsTxt(sp publicSpace, docs []publicDoc, baseURL string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n", sp.Name)
+	if sp.Description != "" {
+		fmt.Fprintf(&b, "> %s\n\n", sp.Description)
+	}
+	fmt.Fprintf(&b, "Full text: %s/p/%s/llms-full.txt\n\n## Documents\n\n", strings.TrimRight(baseURL, "/"), sp.Slug)
+	for _, d := range docs {
+		fmt.Fprintf(&b, "- [%s](%s/p/%s/%s) (%s)\n", d.Title, strings.TrimRight(baseURL, "/"), sp.Slug, d.Slug, d.DocType)
+	}
+	return b.String()
+}
+
+// BuildLLMsFullTxt 拼接公开已发布全文 Markdown。
+func BuildLLMsFullTxt(sp publicSpace, docs []publicDoc) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n", sp.Name)
+	for _, d := range docs {
+		_, _, body := chunker.ParseFrontmatter(d.ContentMd)
+		fmt.Fprintf(&b, "---\n\n## %s\n\n%s\n\n", d.Title, strings.TrimSpace(body))
+	}
+	return b.String()
+}
+
+func computeETag(data []byte) string {
+	sum := sha256.Sum256(data)
+	return `"` + hex.EncodeToString(sum[:8]) + `"`
+}
+
+func (h *Handler) ServeLLMsTxt(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	sp, ok := h.loadPublicSpace(r, slug)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	docs, err := h.loadPublicDocs(r, sp.ID)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	body := []byte(BuildLLMsTxt(sp, docs, scheme+"://"+r.Host))
+	serveWithETag(w, r, "text/plain; charset=utf-8", body)
+}
+
+func (h *Handler) ServeLLMsFullTxt(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	sp, ok := h.loadPublicSpace(r, slug)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	docs, err := h.loadPublicDocs(r, sp.ID)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	body := []byte(BuildLLMsFullTxt(sp, docs))
+	serveWithETag(w, r, "text/markdown; charset=utf-8", body)
+}
+
+func serveWithETag(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
+	etag := computeETag(body)
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// ServePublicAsset 仅允许读取公开空间内已存在的附件。
+func (h *Handler) ServePublicAsset(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	sp, ok := h.loadPublicSpace(r, slug)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	assetID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	var storageKey, contentType string
+	var assetSpaceID uuid.UUID
+	if err := h.rt.Pool().QueryRow(r.Context(), `SELECT space_id, storage_key, content_type FROM attachments WHERE id = $1`, assetID).Scan(&assetSpaceID, &storageKey, &contentType); err != nil || assetSpaceID != sp.ID {
+		http.NotFound(w, r)
+		return
+	}
+	rc, detected, err := h.store.Open(storageKey)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer rc.Close()
+	if contentType == "" {
+		contentType = detected
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_, _ = io.Copy(w, rc)
+}
+
+func (h *Handler) ServeSpaceIndex(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	sp, ok := h.loadPublicSpace(r, slug)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	docs, err := h.loadPublicDocs(r, sp.ID)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	type faqItem struct {
+		Slug  string
+		Title string
+		Body  template.HTML
+	}
+	var faqs []faqItem
+	if sp.DefaultView == "faq" {
+		for _, d := range docs {
+			_, _, body := chunker.ParseFrontmatter(d.ContentMd)
+			faqs = append(faqs, faqItem{Slug: d.Slug, Title: d.Title, Body: h.renderMD(body, sp.Slug)})
+		}
+	}
+	data := map[string]any{
+		"Space": sp,
+		"Docs":  docs,
+		"FAQs":  faqs,
+		"IsFAQ": sp.DefaultView == "faq",
+	}
+	renderTemplate(w, indexTmpl, data)
+}
+
+func (h *Handler) ServeDoc(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	docSlug := chi.URLParam(r, "docSlug")
+	sp, ok := h.loadPublicSpace(r, slug)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	var d publicDoc
+	err := h.rt.Pool().QueryRow(r.Context(), `
+		SELECT id, slug, title, doc_type, content_md, published_at
+		FROM documents
+		WHERE space_id = $1 AND slug = $2
+		  AND deleted_at IS NULL AND is_folder = false
+		  AND status = 'published'
+		  AND (visibility IS NULL OR visibility = 'public')
+	`, sp.ID, docSlug).Scan(&d.ID, &d.Slug, &d.Title, &d.DocType, &d.ContentMd, &d.PublishedAt)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	docs, _ := h.loadPublicDocs(r, sp.ID)
+	_, _, body := chunker.ParseFrontmatter(d.ContentMd)
+	data := map[string]any{
+		"Space": sp,
+		"Doc":   d,
+		"Docs":  docs,
+		"Body":  h.renderMD(body, sp.Slug),
+	}
+	renderTemplate(w, docTmpl, data)
+}
+
+func (h *Handler) ServeShare(w http.ResponseWriter, r *http.Request) {
+	token := chi.URLParam(r, "token")
+	var (
+		targetType string
+		targetID   uuid.UUID
+		passHash   *string
+		expiresAt  *time.Time
+		revokedAt  *time.Time
+	)
+	err := h.rt.Pool().QueryRow(r.Context(), `
+		SELECT target_type, target_id, password_hash, expires_at, revoked_at
+		FROM share_links WHERE token = $1
+	`, token).Scan(&targetType, &targetID, &passHash, &expiresAt, &revokedAt)
+	if err != nil || revokedAt != nil || (expiresAt != nil && expiresAt.Before(time.Now())) {
+		http.Error(w, "分享链接不存在或已过期", http.StatusNotFound)
+		return
+	}
+
+	if passHash != nil && *passHash != "" {
+		session := r.Header.Get("X-Share-Session")
+		if session == "" {
+			if c, cErr := r.Cookie("sw_share_" + token[:min(len(token), 8)]); cErr == nil {
+				session = c.Value
+			}
+		}
+		if !share.VerifyShareSession(h.cfg.JWTSecret, token, session) {
+			renderTemplate(w, passwordTmpl, map[string]any{"Token": token})
+			return
+		}
+	}
+
+	var title, content string
+	if targetType == "document" {
+		if err := h.rt.Pool().QueryRow(r.Context(), `SELECT title, content_md FROM documents WHERE id = $1 AND deleted_at IS NULL`, targetID).Scan(&title, &content); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+	} else {
+		if err := h.rt.Pool().QueryRow(r.Context(), `SELECT name, COALESCE(description, '') FROM spaces WHERE id = $1`, targetID).Scan(&title, &content); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	_, _, body := chunker.ParseFrontmatter(content)
+	renderTemplate(w, shareTmpl, map[string]any{"Title": title, "Body": h.renderMD(body, "")})
+}
+
+func (h *Handler) renderMD(md, publicSpaceSlug string) template.HTML {
+	if publicSpaceSlug != "" {
+		md = strings.ReplaceAll(md, "/api/v1/assets/", "/p/"+publicSpaceSlug+"/assets/")
+	}
+	var buf bytes.Buffer
+	_ = h.md.Convert([]byte(md), &buf)
+	return template.HTML(buf.String())
+}
+
+func renderTemplate(w http.ResponseWriter, tmpl *template.Template, data any) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = tmpl.Execute(w, data)
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+const baseStyleAndHead = `<!DOCTYPE html><html lang="zh-CN" data-mode="dark" data-preset="midnight"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script>(function(){try{var c=document.cookie.match(/(?:^|; )mode=([^;]*)/);var p=document.cookie.match(/(?:^|; )preset=([^;]*)/);var m=(c&&decodeURIComponent(c[1]))||'dark';if(m==='system'){m=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'}document.documentElement.dataset.mode=m==='light'?'light':'dark';document.documentElement.dataset.preset=(p&&decodeURIComponent(p[1]))||'midnight'}catch(e){}})();</script>
+<style>
+:root,html[data-mode=dark]{--bg:#0f141e;--surface:#161d2b;--border:#2a3548;--text:#e2e8f0;--muted:#94a3b8;--accent:#3b82f6}
+html[data-mode=light]{--bg:#f8fafc;--surface:#fff;--border:#e2e8f0;--text:#0f172a;--muted:#64748b;--accent:#2563eb}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,"PingFang SC",sans-serif;line-height:1.7}
+header{display:flex;align-items:center;gap:12px;padding:12px 24px;background:var(--surface);border-bottom:1px solid var(--border)}
+header a{color:var(--text);text-decoration:none;font-weight:600}
+main{max-width:900px;margin:28px auto;padding:0 20px}
+pre{background:var(--surface);border:1px solid var(--border);padding:12px;border-radius:8px;overflow-x:auto}
+table{border-collapse:collapse;display:block;overflow-x:auto}th,td{border:1px solid var(--border);padding:6px 10px}
+.list a{display:block;padding:12px;margin:8px 0;background:var(--surface);border:1px solid var(--border);border-radius:10px;color:var(--text);text-decoration:none}
+.list a:hover{border-color:var(--accent)}
+details{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin:10px 0}
+.muted{color:var(--muted);font-size:13px}.pill{margin-left:auto;font-size:12px;color:var(--accent);text-decoration:none}
+img{max-width:100%;border-radius:8px}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+input{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;width:100%;box-sizing:border-box}
+</style>`
+
+var indexTmpl = template.Must(template.New("index").Parse(baseStyleAndHead + `<title>{{.Space.Name}} - SynapWiki</title></head><body>
+<header><a href="/p/{{.Space.Slug}}">{{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/llms.txt">/llms.txt</a></header>
+<main><h1>{{.Space.Name}}</h1>{{if .Space.Description}}<p class="muted">{{.Space.Description}}</p>{{end}}
+{{if .IsFAQ}}{{range .FAQs}}<details><summary><strong>{{.Title}}</strong></summary>{{.Body}}</details>{{end}}
+{{else}}<div class="list">{{range .Docs}}<a href="/p/{{$.Space.Slug}}/{{.Slug}}"><strong>{{.Title}}</strong> <span class="muted">· {{.DocType}}</span></a>{{else}}<p class="muted">暂无已发布公开文档。</p>{{end}}</div>{{end}}
+</main></body></html>`))
+
+var docTmpl = template.Must(template.New("doc").Parse(baseStyleAndHead + `<title>{{.Doc.Title}} - {{.Space.Name}}</title><meta name="description" content="{{.Doc.Title}}"></head><body>
+<header><a href="/p/{{.Space.Slug}}">← {{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/llms-full.txt">/llms-full.txt</a></header>
+<main><article><h1>{{.Doc.Title}}</h1>{{.Body}}</article></main></body></html>`))
+
+var shareTmpl = template.Must(template.New("share").Parse(baseStyleAndHead + `<title>{{.Title}} - SynapWiki 分享</title></head><body>
+<header><strong>SynapWiki 分享</strong></header><main><article><h1>{{.Title}}</h1>{{.Body}}</article></main></body></html>`))
+
+var passwordTmpl = template.Must(template.New("pwd").Parse(baseStyleAndHead + `<title>需要访问密码 - SynapWiki</title></head><body>
+<header><strong>SynapWiki 加密分享</strong></header>
+<main style="max-width:400px"><h1>输入访问密码</h1>
+<form id="f"><input id="p" type="password" placeholder="访问密码" required><p id="e" style="color:#f87171"></p><button type="submit">验证并查看</button></form>
+<script>document.getElementById('f').addEventListener('submit',async function(ev){ev.preventDefault();var r=await fetch('/api/v1/public/shares/{{.Token}}/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('p').value})});if(r.ok){location.reload()}else{document.getElementById('e').textContent='密码错误或链接已失效'}});</script>
+</main></body></html>`))

@@ -16,12 +16,17 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
+	"github.com/synapwiki/synapwiki/server/internal/exporter"
+	"github.com/synapwiki/synapwiki/server/internal/importer"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
+	"github.com/synapwiki/synapwiki/server/internal/publicsite"
 	ragqa "github.com/synapwiki/synapwiki/server/internal/rag/qa"
 	ragretriever "github.com/synapwiki/synapwiki/server/internal/rag/retriever"
 	ragworker "github.com/synapwiki/synapwiki/server/internal/rag/worker"
+	"github.com/synapwiki/synapwiki/server/internal/roadmap"
+	"github.com/synapwiki/synapwiki/server/internal/share"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -65,14 +70,23 @@ func main() {
 		os.Exit(1)
 	}
 	assetHandler := asset.NewHandler(runtime, spaceSvc, store)
-	modelHandler := modelcfg.NewHandler(modelSvc)
 	retrieverSvc := ragretriever.NewService(runtime, modelSvc)
-	searchHandler := ragretriever.NewHandler(retrieverSvc)
-	qaHandler := ragqa.NewHandler(ragqa.NewService(runtime, modelSvc, retrieverSvc))
-
 	server := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           app.NewRouter(cfg, runtime, authHandler, spaceHandler, docHandler, assetHandler, modelHandler, searchHandler, qaHandler),
+		Addr: cfg.HTTPAddr,
+		Handler: app.NewRouter(cfg, runtime, app.Handlers{
+			Auth:       authHandler,
+			Space:      spaceHandler,
+			Doc:        docHandler,
+			Asset:      assetHandler,
+			Model:      modelcfg.NewHandler(modelSvc),
+			Search:     ragretriever.NewHandler(retrieverSvc),
+			QA:         ragqa.NewHandler(ragqa.NewService(runtime, modelSvc, retrieverSvc)),
+			Roadmap:    roadmap.NewHandler(roadmap.NewService(runtime, spaceSvc)),
+			Import:     importer.NewHandler(importer.NewService(runtime, spaceSvc, docSvc)),
+			Export:     exporter.NewHandler(exporter.NewService(runtime, spaceSvc, docSvc, store)),
+			Share:      share.NewHandler(share.NewService(runtime, spaceSvc, cfg), cfg.CookieSecure),
+			PublicSite: publicsite.NewHandler(runtime, cfg, store),
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

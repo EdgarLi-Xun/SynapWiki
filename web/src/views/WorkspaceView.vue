@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { BookOpen, Bot, FolderTree, HelpCircle, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Sun, X } from 'lucide-vue-next'
+import { BookOpen, Bot, Download, FolderTree, HelpCircle, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Share2, Sun, Upload, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
@@ -12,6 +12,9 @@ import DocTree, { type MovePayload, type TreeNode } from '../components/tree/Doc
 import DocEditor from '../components/editor/DocEditor.vue'
 import CommandPalette, { type SearchHit } from '../components/command-palette/CommandPalette.vue'
 import QAPanel from '../components/qa-drawer/QAPanel.vue'
+import RoadmapPanel from '../components/roadmap/RoadmapPanel.vue'
+import ImportModal from '../components/modals/ImportModal.vue'
+import ShareModal from '../components/modals/ShareModal.vue'
 
 type DocumentDetail = {
   id: string
@@ -42,6 +45,10 @@ const router = useRouter()
 const qaOpen = ref(true)
 const tocOpen = ref(true)
 const paletteOpen = ref(false)
+const importOpen = ref(false)
+const shareOpen = ref(false)
+const shareTarget = ref<'space' | 'document'>('space')
+const exportMenuOpen = ref(false)
 const pendingQuestion = ref('')
 const mobileSidebarOpen = ref(false)
 const keys = useMagicKeys()
@@ -70,6 +77,12 @@ const views = [
 ]
 
 const currentName = computed(() => spaces.current?.name ?? '未选择空间')
+const hasActiveDoc = computed(() => view.value !== 'roadmap' && Boolean(current.value && !current.value.is_folder))
+const showToc = computed(() => tocOpen.value && hasActiveDoc.value && toc.value.length > 0)
+const shareTargetId = computed(() => (shareTarget.value === 'document' ? current.value?.id : spaces.currentId))
+const shareTargetVisibility = computed(() =>
+  shareTarget.value === 'document' ? current.value?.visibility : spaces.current?.visibility,
+)
 const toc = computed(() => extractToc(splitFrontmatter(draft.value).body))
 const modelBadge = computed(() => {
   const hasChat = modelList.value.some((m) => m.model_type === 'chat')
@@ -122,7 +135,95 @@ async function onSavedNote(docId: string) {
   await loadTree()
   await openDoc(docId)
 }
-onUnmounted(() => window.removeEventListener('keydown', onKey))
+
+function openShare(target: 'space' | 'document') {
+  shareTarget.value = target
+  shareOpen.value = true
+}
+
+async function onVisibilityUpdated(vis: string) {
+  if (shareTarget.value === 'space') {
+    await spaces.load()
+  } else if (current.value) {
+    current.value.visibility = vis
+  }
+}
+
+function parseFilename(disposition: string | null, fallback: string) {
+  if (!disposition) return fallback
+  const match = disposition.match(/filename="([^"]+)"/)
+  return match?.[1] || fallback
+}
+
+async function downloadExport(url: string, init: RequestInit, fallbackName: string, retry = true) {
+  exportMenuOpen.value = false
+  actionError.value = ''
+  try {
+    const response = await fetch(url, { ...init, credentials: 'include' })
+    if (response.status === 401 && retry) {
+      const refreshed = await fetch('/api/v1/auth/refresh', { method: 'POST', credentials: 'include' })
+      if (refreshed.ok) {
+        await downloadExport(url, init, fallbackName, false)
+        return
+      }
+    }
+    if (!response.ok) {
+      const text = await response.text()
+      let message = `导出失败 (${response.status})`
+      if (text) {
+        try {
+          const parsed = JSON.parse(text)
+          message = parsed?.error?.message || message
+        } catch {
+          // ignore non-JSON error body
+        }
+      }
+      actionError.value = message
+      return
+    }
+    const blob = await response.blob()
+    const href = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = href
+    a.download = parseFilename(response.headers.get('Content-Disposition'), fallbackName)
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(href)
+  } catch (err) {
+    reportError(err, '导出失败')
+  }
+}
+
+function exportDoc(format: string, bundle = false) {
+  if (!current.value) return
+  const params = new URLSearchParams({ format })
+  if (bundle) params.set('bundle_assets', 'true')
+  const ext = bundle ? 'zip' : format
+  void downloadExport(`/api/v1/documents/${current.value.id}/export?${params.toString()}`, { method: 'GET' }, `document.${ext}`)
+}
+
+function exportSpace() {
+  if (!spaces.currentId) return
+  void downloadExport(`/api/v1/spaces/${spaces.currentId}/export`, { method: 'POST' }, `${spaces.current?.slug || 'space'}.zip`)
+}
+
+function printDoc() {
+  exportMenuOpen.value = false
+  window.print()
+}
+
+function onDocClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null
+  if (exportMenuOpen.value && target && !target.closest('.export-wrap')) {
+    exportMenuOpen.value = false
+  }
+}
+onMounted(() => window.addEventListener('click', onDocClick))
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKey)
+  window.removeEventListener('click', onDocClick)
+})
 
 watch(() => spaces.currentId, () => {
   current.value = null
@@ -159,6 +260,7 @@ async function openDoc(id: string) {
   actionError.value = ''
   try {
     const doc = await api<DocumentDetail>(`/api/v1/documents/${id}`)
+    if (view.value === 'roadmap') view.value = 'tech_doc'
     current.value = doc
     draft.value = doc.content_md
     saveState.value = '已保存'
@@ -316,6 +418,9 @@ function isPlainInputTarget(target: EventTarget | null) {
 }
 
 function onKey(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    exportMenuOpen.value = false
+  }
   const meta = event.ctrlKey || event.metaKey
   if (meta && event.key.toLowerCase() === 'k') {
     event.preventDefault()
@@ -448,20 +553,50 @@ async function createInvite() {
     <div class="crumb">
       <span>{{ currentName }}</span>
       <span>›</span>
-      <span>{{ current?.title || '工作台' }}</span>
+      <span>{{ view === 'roadmap' ? '学习路线图' : current?.title || '工作台' }}</span>
       <span class="spacer" />
-      <span class="muted">{{ saveState }}</span>
-      <button v-if="current && !current.is_folder" type="button" class="ghost" @click="tocOpen = !tocOpen">
+      <span v-if="hasActiveDoc" class="muted">{{ saveState }}</span>
+      <button v-if="spaces.currentId" type="button" class="ghost" @click="importOpen = true">
+        <Upload :size="14" />
+        导入
+      </button>
+      <div v-if="spaces.currentId" class="export-wrap">
+        <button type="button" class="ghost" @click.stop="exportMenuOpen = !exportMenuOpen">
+          <Download :size="14" />
+          导出
+        </button>
+        <div v-if="exportMenuOpen" class="export-menu">
+          <template v-if="hasActiveDoc">
+            <button type="button" @click="exportDoc('md')">Markdown (.md)</button>
+            <button type="button" @click="exportDoc('md', true)">Markdown + 资源包 (.zip)</button>
+            <button type="button" @click="exportDoc('docx')">Word 文档 (.docx)</button>
+            <button type="button" @click="exportDoc('html')">HTML 页面 (.html)</button>
+            <button type="button" @click="exportDoc('pdf')">PDF (.pdf / Typst)</button>
+            <button type="button" @click="printDoc">浏览器打印 / 另存 PDF</button>
+            <div class="export-divider" />
+          </template>
+          <button type="button" @click="exportSpace">导出整个空间 (.zip)</button>
+        </div>
+      </div>
+      <button v-if="hasActiveDoc" type="button" class="ghost" @click="openShare('document')">
+        <Share2 :size="14" />
+        分享
+      </button>
+      <button v-else-if="spaces.currentId" type="button" class="ghost" @click="openShare('space')">
+        <Share2 :size="14" />
+        公开/分享
+      </button>
+      <button v-if="hasActiveDoc" type="button" class="ghost" @click="tocOpen = !tocOpen">
         <ListTree :size="14" />
         大纲
       </button>
-      <button v-if="current && !current.is_folder" type="button" class="ghost" @click="saveDraft">保存</button>
-      <button v-if="current && !current.is_folder" type="button" class="ghost" @click="publishDoc">发布</button>
+      <button v-if="hasActiveDoc" type="button" class="ghost" @click="saveDraft">保存</button>
+      <button v-if="hasActiveDoc" type="button" class="ghost" @click="publishDoc">发布</button>
       <button v-if="auth.isAdmin" type="button" class="ghost" @click="createInvite">生成邀请链接</button>
       <span v-if="inviteUrl" class="invite">{{ inviteUrl }}</span>
     </div>
 
-    <div class="body" :class="{ 'qa-collapsed': !qaOpen, 'toc-visible': tocOpen && current && !current.is_folder && toc.length > 0 }">
+    <div class="body" :class="{ 'qa-collapsed': !qaOpen, 'toc-visible': showToc }">
       <aside class="sidebar" :class="{ 'mobile-open': mobileSidebarOpen }">
         <p class="section-label">空间</p>
         <button
@@ -513,7 +648,12 @@ async function createInvite() {
 
       <main ref="mainRef" class="main" @scroll="onMainScroll">
         <p v-if="actionError" class="action-error">{{ actionError }}</p>
-        <template v-if="current && !current.is_folder">
+        <RoadmapPanel
+          v-if="view === 'roadmap' && spaces.currentId"
+          :space-id="spaces.currentId"
+          @open-doc="openDoc"
+        />
+        <template v-else-if="current && !current.is_folder">
           <input
             v-model="current.title"
             class="doc-title-input"
@@ -550,7 +690,7 @@ async function createInvite() {
         </div>
       </main>
 
-      <aside v-if="tocOpen && current && !current.is_folder && toc.length > 0" class="toc-panel">
+      <aside v-if="showToc" class="toc-panel">
         <strong class="section-label">大纲 (TOC)</strong>
         <a
           v-for="item in toc"
@@ -592,6 +732,21 @@ async function createInvite() {
       @close="paletteOpen = false"
       @select="onSearchSelect"
       @ask="askFromPalette"
+    />
+    <ImportModal
+      :open="importOpen"
+      :space-id="spaces.currentId"
+      @close="importOpen = false"
+      @imported="loadTree"
+    />
+    <ShareModal
+      :open="shareOpen"
+      :target-type="shareTarget"
+      :target-id="shareTargetId"
+      :space-slug="spaces.current?.slug"
+      :current-visibility="shareTargetVisibility"
+      @close="shareOpen = false"
+      @updated-visibility="onVisibilityUpdated"
     />
   </div>
 </template>
@@ -660,6 +815,33 @@ async function createInvite() {
 .qa-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .qa-head button { margin-left: auto; }
 .invite { font-size: 12px; color: var(--accent-primary); }
+.export-wrap { position: relative; }
+.export-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 200px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  z-index: 60;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+}
+.export-menu button {
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.export-menu button:hover { background: var(--bg-elevated); }
+.export-divider { height: 1px; background: var(--border-subtle); margin: 4px 0; }
 .spacer { flex: 1; }
 .mobile-menu { display: none; }
 .qa-toggle { border-radius: 0; border-right: 0; border-top: 0; border-bottom: 0; justify-content: center; writing-mode: vertical-rl; }

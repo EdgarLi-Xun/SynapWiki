@@ -12,3 +12,20 @@ html[data-mode='dark'] .shiki span {
   font-weight: var(--shiki-dark-font-weight) !important;
   text-decoration: var(--shiki-dark-text-decoration) !important;
 }
+
+@media print {
+  .topbar, .crumb, .sidebar, .qa, .qa-toggle, .toc-panel, .toolbar, .ai-bar, .ai-popover {
+    display: none !important;
+  }
+  body, .shell, .body, .main {
+    height: auto !important;
+    overflow: visible !important;
+    display: block !important;
+    background: #fff !important;
+    color: #111827 !important;
+  }
+  pre, code {
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+  }
+}
