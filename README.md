@@ -136,4 +136,4 @@ go run ./cmd/seed
 
 ## 许可证
 
-许可证文件将在首次公开发布时一并提供。
+本项目采用 [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE) 许可证开源。
