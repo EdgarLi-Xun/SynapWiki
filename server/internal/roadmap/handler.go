@@ -3,8 +3,11 @@ package roadmap
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"path/filepath"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -312,12 +315,104 @@ func (h *Handler) SaveNodePos(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// PreviewImportMarkdown 解析 Markdown 路线图并返回预览结果，不写库。
+func (h *Handler) PreviewImportMarkdown(w http.ResponseWriter, r *http.Request) {
+	spaceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "空间标识无效")
+		return
+	}
+	in, err := readImportInput(r)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	parsed, err := h.svc.PreviewMarkdownImport(r.Context(), actorFrom(r), spaceID, in)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, parsed)
+}
+
+// ImportMarkdown 从粘贴文本或上传的 .md 文件导入结构化学习路线图。
+func (h *Handler) ImportMarkdown(w http.ResponseWriter, r *http.Request) {
+	spaceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "空间标识无效")
+		return
+	}
+	in, err := readImportInput(r)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	detail, err := h.svc.ImportMarkdown(r.Context(), actorFrom(r), spaceID, in)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusCreated, detail)
+}
+
+func readImportInput(r *http.Request) (ImportMarkdownInput, error) {
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if strings.HasPrefix(ct, "multipart/form-data") {
+		if err := r.ParseMultipartForm(MaxImportMarkdownBytes + (1 << 20)); err != nil {
+			return ImportMarkdownInput{}, ErrInvalidMarkdown
+		}
+		file, fh, err := r.FormFile("file")
+		if err != nil {
+			return ImportMarkdownInput{}, ErrInvalidMarkdown
+		}
+		defer file.Close()
+		ext := strings.ToLower(filepath.Ext(fh.Filename))
+		if ext != ".md" && ext != ".markdown" && ext != ".txt" {
+			return ImportMarkdownInput{}, ErrInvalidMarkdown
+		}
+		raw, err := io.ReadAll(io.LimitReader(file, MaxImportMarkdownBytes+1))
+		if err != nil {
+			return ImportMarkdownInput{}, ErrInvalidMarkdown
+		}
+		if len(raw) > MaxImportMarkdownBytes {
+			return ImportMarkdownInput{}, ErrImportTooLarge
+		}
+		fallback := strings.TrimSpace(r.FormValue("title"))
+		if fallback == "" {
+			fallback = strings.TrimSuffix(filepath.Base(fh.Filename), filepath.Ext(fh.Filename))
+		}
+		return ImportMarkdownInput{
+			ContentMd:     string(raw),
+			FallbackTitle: fallback,
+			RangeMode:     r.FormValue("range_mode"),
+		}, nil
+	}
+
+	var in ImportMarkdownInput
+	r.Body = http.MaxBytesReader(nil, r.Body, MaxImportMarkdownBytes+(1<<20))
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return ImportMarkdownInput{}, ErrImportTooLarge
+		}
+		return ImportMarkdownInput{}, ErrInvalidMarkdown
+	}
+	if len(in.ContentMd) > MaxImportMarkdownBytes {
+		return ImportMarkdownInput{}, ErrImportTooLarge
+	}
+	return in, nil
+}
+
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpx.Error(w, r, http.StatusNotFound, "ROADMAP_NOT_FOUND", "路线图或节点不存在")
 	case errors.Is(err, ErrForbidden):
 		httpx.Error(w, r, http.StatusForbidden, "FORBIDDEN", "无权操作该路线图")
+	case errors.Is(err, ErrImportTooLarge):
+		httpx.Error(w, r, http.StatusBadRequest, "IMPORT_TOO_LARGE", "导入内容超出限制（单次最多 2 MB、50 个阶段、500 个节点）")
+	case errors.Is(err, ErrInvalidMarkdown):
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_MARKDOWN", "无法解析路线图（请上传 .md/.markdown/.txt 文件，并包含至少一个列表或任务节点）")
 	case errors.Is(err, ErrInvalid):
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ROADMAP", "路线图或打卡参数无效")
 	default:

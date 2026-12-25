@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { Bot, ChevronDown, Download, FileCode2, FilePlus2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Newspaper, Plus, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
+import { Activity, Bot, ChevronDown, Cpu, Download, FileCode2, FilePlus2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, KeyRound, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Newspaper, PanelRightClose, Plus, RefreshCw, Search, SearchCheck, Settings, Share2, ShieldAlert, Sparkles, Sun, Table2, Terminal, Upload, UserCog, Users, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { PRESET_ACCENT, useThemeStore, type ThemePreset } from '../stores/theme'
@@ -74,6 +74,9 @@ const mobileMoreStyle = ref<{ top: string; left: string }>({ top: '0px', left: '
 const userMenuOpen = ref(false)
 const userMenuBtnRef = ref<HTMLButtonElement | null>(null)
 const userMenuStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' })
+const aiMenuOpen = ref(false)
+const aiMenuBtnRef = ref<HTMLButtonElement | null>(null)
+const aiMenuStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' })
 const scanModalOpen = ref(false)
 const scanModalResult = ref<SecretScanResult | null>(null)
 const scanModalTitle = ref('')
@@ -85,7 +88,6 @@ const keys = useMagicKeys()
 whenever(() => Boolean(keys.Ctrl_K?.value || keys.Meta_K?.value), () => {
   paletteOpen.value = true
 })
-const inviteUrl = ref('')
 const view = ref('tech_doc')
 const nodes = ref<TreeNode[]>([])
 const current = ref<DocumentDetail | null>(null)
@@ -254,6 +256,7 @@ function toggleExportMenu() {
   const next = !exportMenuOpen.value
   mobileMoreOpen.value = false
   userMenuOpen.value = false
+  aiMenuOpen.value = false
   if (next) {
     exportMenuStyle.value = computePopoverPosition(exportBtnRef.value, 220, hasActiveDoc.value ? 260 : 60)
   }
@@ -264,8 +267,9 @@ function toggleMobileMore() {
   const next = !mobileMoreOpen.value
   exportMenuOpen.value = false
   userMenuOpen.value = false
+  aiMenuOpen.value = false
   if (next) {
-    mobileMoreStyle.value = computePopoverPosition(mobileMoreBtnRef.value, 228, 360)
+    mobileMoreStyle.value = computePopoverPosition(mobileMoreBtnRef.value, 236, 460)
   }
   mobileMoreOpen.value = next
 }
@@ -274,10 +278,31 @@ function toggleUserMenu() {
   const next = !userMenuOpen.value
   exportMenuOpen.value = false
   mobileMoreOpen.value = false
+  aiMenuOpen.value = false
   if (next) {
     userMenuStyle.value = computePopoverPosition(userMenuBtnRef.value, 232, 240)
   }
   userMenuOpen.value = next
+}
+
+function toggleAiMenu() {
+  const next = !aiMenuOpen.value
+  exportMenuOpen.value = false
+  mobileMoreOpen.value = false
+  userMenuOpen.value = false
+  if (next) {
+    aiMenuStyle.value = computePopoverPosition(aiMenuBtnRef.value, 276, 370)
+  }
+  aiMenuOpen.value = next
+}
+
+function toggleQaDrawerFromMenu() {
+  aiMenuOpen.value = false
+  if (window.innerWidth <= 960) {
+    toggleMobileQa()
+    return
+  }
+  qaOpen.value = !qaOpen.value
 }
 
 function openMobileAction(action: () => void) {
@@ -288,6 +313,7 @@ function openMobileAction(action: () => void) {
 useEscapeLayer(() => exportMenuOpen.value, () => { exportMenuOpen.value = false }, 65)
 useEscapeLayer(() => mobileMoreOpen.value, () => { mobileMoreOpen.value = false }, 65)
 useEscapeLayer(() => userMenuOpen.value, () => { userMenuOpen.value = false }, 65)
+useEscapeLayer(() => aiMenuOpen.value, () => { aiMenuOpen.value = false }, 65)
 useEscapeLayer(() => mobileSidebarOpen.value || mobileQaOpen.value, closeMobileDrawers, 55)
 
 async function onSavedNote(docId: string) {
@@ -393,12 +419,16 @@ function onDocClick(event: MouseEvent) {
   if (userMenuOpen.value && target && !target.closest('.user-menu-wrap') && !target.closest('.user-menu')) {
     userMenuOpen.value = false
   }
+  if (aiMenuOpen.value && target && !target.closest('.ai-menu-wrap') && !target.closest('.ai-menu')) {
+    aiMenuOpen.value = false
+  }
 }
 
 function onViewportChange() {
   exportMenuOpen.value = false
   mobileMoreOpen.value = false
   userMenuOpen.value = false
+  aiMenuOpen.value = false
   if (window.innerWidth > 960) {
     mobileSidebarOpen.value = false
     mobileQaOpen.value = false
@@ -860,19 +890,6 @@ async function changePreset(preset: ThemePreset) {
     }
   }
 }
-
-async function createInvite() {
-  actionError.value = ''
-  try {
-    const data = await api<{ invite_url: string }>('/api/v1/auth/invites', {
-      method: 'POST',
-      body: JSON.stringify({ role: 'member', expires_in: '168h' }),
-    })
-    inviteUrl.value = `${window.location.origin}${data.invite_url}`
-  } catch (err) {
-    reportError(err, '生成邀请链接失败')
-  }
-}
 </script>
 
 <template>
@@ -906,10 +923,23 @@ async function createInvite() {
             <FileQuestion :size="15" />
           </RouterLink>
         </div>
-        <RouterLink to="/app/settings" class="model-pill desktop-nav-item" :class="modelBadge.cls" :title="modelBadge.label">
-          <span class="status-dot" />
-          <span class="model-label">{{ modelBadge.label }}</span>
-        </RouterLink>
+        <div class="ai-menu-wrap desktop-nav-item">
+          <button
+            ref="aiMenuBtnRef"
+            type="button"
+            class="ai-menu-btn"
+            :class="[modelBadge.cls, { active: aiMenuOpen }]"
+            :aria-expanded="aiMenuOpen"
+            aria-haspopup="menu"
+            :title="`AI 功能菜单 · ${modelBadge.label}`"
+            @click.stop="toggleAiMenu"
+          >
+            <Sparkles :size="14" class="ai-menu-icon" />
+            <span class="ai-menu-label">AI 中心</span>
+            <span class="status-dot" />
+            <ChevronDown :size="12" class="user-chevron" />
+          </button>
+        </div>
         <button type="button" class="icon-ghost mobile-qa-btn" :class="{ active: mobileQaOpen }" title="AI 问答" aria-label="AI 问答" @click="toggleMobileQa">
           <Bot :size="15" />
         </button>
@@ -984,8 +1014,10 @@ async function createInvite() {
           <ListTree :size="13" />
           大纲
         </button>
-        <button v-if="auth.isAdmin" type="button" class="ghost-btn" @click="createInvite">邀请</button>
-        <span v-if="inviteUrl" class="invite" :title="inviteUrl">已生成邀请</span>
+        <RouterLink v-if="auth.isAdmin" to="/app/settings?section=users" class="ghost-btn">
+          <UserCog :size="13" />
+          用户与邀请
+        </RouterLink>
         <span v-if="hasActiveDoc" class="crumb-divider" aria-hidden="true" />
         <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="saveDraft">保存</button>
         <button v-if="hasActiveDoc" type="button" class="btn-primary-sm" @click="publishDoc()">发布</button>
@@ -1005,21 +1037,31 @@ async function createInvite() {
           </button>
         </div>
         <div class="sidebar-scroll">
-          <div class="space-picker-wrap">
-            <select
-              class="space-picker"
-              :value="spaces.currentId"
-              aria-label="切换知识空间"
-              @change="spaces.select(($event.target as HTMLSelectElement).value)"
+          <div class="space-picker-row">
+            <div class="space-picker-wrap">
+              <select
+                class="space-picker"
+                :value="spaces.currentId"
+                aria-label="切换知识空间"
+                @change="spaces.select(($event.target as HTMLSelectElement).value)"
+              >
+                <optgroup v-if="spaces.personal.length" label="个人私有空间">
+                  <option v-for="item in spaces.personal" :key="item.id" :value="item.id">{{ item.name }}（个人）</option>
+                </optgroup>
+                <optgroup v-if="spaces.team.length" label="团队共享空间">
+                  <option v-for="item in spaces.team" :key="item.id" :value="item.id">{{ item.name }}（团队）</option>
+                </optgroup>
+              </select>
+              <ChevronDown :size="14" class="space-picker-caret" aria-hidden="true" />
+            </div>
+            <RouterLink
+              to="/app/settings?section=teams"
+              class="space-manage-btn"
+              title="管理团队空间与成员"
+              aria-label="管理团队空间与成员"
             >
-              <optgroup v-if="spaces.personal.length" label="个人私有空间">
-                <option v-for="item in spaces.personal" :key="item.id" :value="item.id">{{ item.name }}（个人）</option>
-              </optgroup>
-              <optgroup v-if="spaces.team.length" label="团队共享空间">
-                <option v-for="item in spaces.team" :key="item.id" :value="item.id">{{ item.name }}（团队）</option>
-              </optgroup>
-            </select>
-            <ChevronDown :size="14" class="space-picker-caret" aria-hidden="true" />
+              <Users :size="15" />
+            </RouterLink>
           </div>
           <p class="section-label">知识视图</p>
           <button
@@ -1246,6 +1288,67 @@ async function createInvite() {
     </Teleport>
 
     <Teleport to="body">
+      <div v-if="aiMenuOpen" class="ai-menu" :style="aiMenuStyle" role="menu" @click.stop>
+        <div class="ai-menu-head">
+          <div class="ai-menu-title">
+            <Sparkles :size="14" />
+            <strong>AI 中心</strong>
+          </div>
+          <span class="ai-status-pill" :class="modelBadge.cls">
+            <span class="status-dot" />
+            {{ modelBadge.label }}
+          </span>
+        </div>
+        <div class="export-divider" />
+        <div class="um-section-title">对话与检索</div>
+        <RouterLink to="/app/qa" role="menuitem" class="ai-menu-item" @click="aiMenuOpen = false">
+          <span class="ai-item-icon"><Bot :size="15" /></span>
+          <span class="ai-item-text">
+            <strong>AI 知识库问答</strong>
+            <small>独立全屏对话与引用溯源</small>
+          </span>
+        </RouterLink>
+        <RouterLink to="/app/qa?tab=inspector" role="menuitem" class="ai-menu-item" @click="aiMenuOpen = false">
+          <span class="ai-item-icon"><SearchCheck :size="15" /></span>
+          <span class="ai-item-text">
+            <strong>RAG 检索透视</strong>
+            <small>查看召回、RRF 与重排分数</small>
+          </span>
+        </RouterLink>
+        <button type="button" role="menuitem" class="ai-menu-item" @click="toggleQaDrawerFromMenu">
+          <span class="ai-item-icon"><PanelRightClose :size="15" /></span>
+          <span class="ai-item-text">
+            <strong>{{ qaOpen ? '收起右侧 AI 栏' : '展开右侧 AI 栏' }}</strong>
+            <small>在当前文档旁快速问答</small>
+          </span>
+        </button>
+        <div class="export-divider" />
+        <div class="um-section-title">配置与接入</div>
+        <RouterLink to="/app/settings?section=models" role="menuitem" class="ai-menu-item" @click="aiMenuOpen = false">
+          <span class="ai-item-icon"><Cpu :size="15" /></span>
+          <span class="ai-item-text">
+            <strong>模型管理</strong>
+            <small>Chat / Embedding / Rerank / VLM</small>
+          </span>
+        </RouterLink>
+        <RouterLink to="/app/settings?section=usage" role="menuitem" class="ai-menu-item" @click="aiMenuOpen = false">
+          <span class="ai-item-icon"><Activity :size="15" /></span>
+          <span class="ai-item-text">
+            <strong>AI 调用指标</strong>
+            <small>Token 用量、延迟与拒答统计</small>
+          </span>
+        </RouterLink>
+        <RouterLink to="/app/settings?section=tokens" role="menuitem" class="ai-menu-item" @click="aiMenuOpen = false">
+          <span class="ai-item-icon"><KeyRound :size="15" /></span>
+          <span class="ai-item-text">
+            <strong>PAT 与 MCP 接入</strong>
+            <small>访问令牌与外部 AI 客户端</small>
+          </span>
+        </RouterLink>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
       <div v-if="userMenuOpen" class="user-menu" :style="userMenuStyle" role="menu" @click.stop>
         <div class="mm-user">
           <span class="app-avatar">{{ userInitial }}</span>
@@ -1270,6 +1373,14 @@ async function createInvite() {
           </button>
         </div>
         <div class="export-divider" />
+        <RouterLink to="/app/settings?section=teams" role="menuitem" @click="userMenuOpen = false">
+          <Users :size="15" />
+          团队与空间管理
+        </RouterLink>
+        <RouterLink v-if="auth.isAdmin" to="/app/settings?section=users" role="menuitem" @click="userMenuOpen = false">
+          <UserCog :size="15" />
+          用户与邀请管理
+        </RouterLink>
         <RouterLink to="/app/settings" role="menuitem" @click="userMenuOpen = false">
           <Settings :size="15" />
           外观与系统设置
@@ -1291,6 +1402,28 @@ async function createInvite() {
           </div>
         </div>
         <div class="export-divider" />
+        <div class="um-section-title">AI 中心</div>
+        <RouterLink to="/app/qa" role="menuitem" @click="mobileMoreOpen = false">
+          <Bot :size="15" />
+          AI 知识库问答（全屏）
+        </RouterLink>
+        <RouterLink to="/app/qa?tab=inspector" role="menuitem" @click="mobileMoreOpen = false">
+          <SearchCheck :size="15" />
+          RAG 检索透视
+        </RouterLink>
+        <RouterLink to="/app/settings?section=models" role="menuitem" @click="mobileMoreOpen = false">
+          <Cpu :size="15" />
+          模型管理
+        </RouterLink>
+        <RouterLink to="/app/settings?section=usage" role="menuitem" @click="mobileMoreOpen = false">
+          <Activity :size="15" />
+          AI 调用指标
+        </RouterLink>
+        <RouterLink to="/app/settings?section=tokens" role="menuitem" @click="mobileMoreOpen = false">
+          <KeyRound :size="15" />
+          PAT 与 MCP 接入
+        </RouterLink>
+        <div class="export-divider" />
         <button type="button" role="menuitem" @click="openMobileAction(() => { inboxOpen = true })">
           <Inbox :size="15" />
           闪念收集箱
@@ -1306,6 +1439,14 @@ async function createInvite() {
         <RouterLink to="/app/requests" role="menuitem" @click="mobileMoreOpen = false">
           <FileQuestion :size="15" />
           求补档与知识洞察
+        </RouterLink>
+        <RouterLink to="/app/settings?section=teams" role="menuitem" @click="mobileMoreOpen = false">
+          <Users :size="15" />
+          团队与空间管理
+        </RouterLink>
+        <RouterLink v-if="auth.isAdmin" to="/app/settings?section=users" role="menuitem" @click="mobileMoreOpen = false">
+          <UserCog :size="15" />
+          用户与邀请管理
         </RouterLink>
         <RouterLink to="/app/settings" role="menuitem" @click="mobileMoreOpen = false">
           <Settings :size="15" />
@@ -1423,13 +1564,28 @@ async function createInvite() {
   background: var(--accent-primary); color: #fff; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
 }
 .btn-primary-sm:hover { filter: brightness(1.08); }
-.model-pill {
-  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
-  border-radius: 99px; font-size: 11px; font-weight: 500; text-decoration: none; white-space: nowrap;
-  border: 1px solid var(--border-subtle); margin: 0 2px; transition: border-color 0.14s ease, filter 0.14s ease;
+.ai-menu-wrap { position: relative; display: inline-flex; }
+.ai-menu-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px;
+  border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary);
+  margin: 0 2px; cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
-.model-pill:hover { border-color: var(--border-strong); filter: brightness(0.98); }
-.status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; }
+.ai-menu-btn:hover, .ai-menu-btn.active {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ai-menu-btn .ai-menu-icon { color: var(--accent-primary); flex-shrink: 0; }
+.ai-menu-btn.badge-ok .status-dot { color: var(--accent-success); }
+.ai-menu-btn.badge-warn .status-dot { color: var(--accent-warning); }
+.ai-menu-btn.badge-muted .status-dot { color: var(--text-muted); }
+.ai-menu-btn.badge-ok, .ai-menu-btn.badge-warn, .ai-menu-btn.badge-muted {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+.status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; flex-shrink: 0; }
 .preset-dots { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 99px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); margin: 0 2px; }
 .preset-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; transition: transform 0.12s ease; }
 .preset-dot:hover { transform: scale(1.18); }
@@ -1468,7 +1624,8 @@ async function createInvite() {
 .body.qa-collapsed { grid-template-columns: 256px minmax(0, 1fr) 40px; }
 .sidebar { background: var(--bg-chrome); border-right: 1px solid var(--border-subtle); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
-.space-picker-wrap { position: relative; margin-bottom: 10px; }
+.space-picker-row { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+.space-picker-wrap { position: relative; flex: 1; min-width: 0; }
 .space-picker {
   width: 100%; height: 36px; padding: 0 30px 0 11px; border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary);
@@ -1479,6 +1636,15 @@ async function createInvite() {
 .space-picker:hover { border-color: var(--border-strong); }
 .space-picker:focus { border-color: var(--accent-primary); box-shadow: 0 0 0 3px var(--accent-soft); }
 .space-picker-caret { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; }
+.space-manage-btn {
+  width: 36px; height: 36px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);
+  background: var(--bg-surface); color: var(--text-secondary);
+  box-shadow: var(--shadow-xs); text-decoration: none;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+.space-manage-btn:hover { border-color: var(--border-strong); color: var(--accent-primary); background: var(--bg-elevated); }
 .section-label { color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; margin: 12px 8px 5px; }
 .view {
   position: relative; width: 100%; display: flex; align-items: center; gap: 8px;
@@ -1600,9 +1766,8 @@ async function createInvite() {
 }
 .welcome-hints span { display: inline-flex; align-items: center; gap: 5px; }
 .action-error { color: var(--accent-danger); background: var(--accent-danger-soft); border: 1px solid color-mix(in srgb, var(--accent-danger) 40%, transparent); border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
-.invite { font-size: 11px; color: var(--accent-success); }
 .export-wrap { position: relative; }
-.export-menu, .mobile-more-menu, .user-menu {
+.export-menu, .mobile-more-menu, .user-menu, .ai-menu {
   position: fixed;
   width: 220px;
   max-width: calc(100vw - 16px);
@@ -1615,13 +1780,28 @@ async function createInvite() {
   z-index: 70;
   box-shadow: var(--shadow-md);
 }
-.mobile-more-menu { width: 228px; }
+.mobile-more-menu { width: 236px; max-height: calc(100vh - 72px); overflow-y: auto; }
 .user-menu { width: 232px; }
+.ai-menu { width: 276px; }
+.ai-menu-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 8px 4px;
+}
+.ai-menu-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-primary); }
+.ai-menu-title svg { color: var(--accent-primary); }
+.ai-status-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 7px; border-radius: 99px; font-size: 10.5px; font-weight: 500;
+  border: 1px solid transparent; white-space: nowrap; max-width: 165px;
+  overflow: hidden; text-overflow: ellipsis;
+}
 .export-menu button,
 .mobile-more-menu button,
 .mobile-more-menu a,
 .user-menu > button,
-.user-menu > a {
+.user-menu > a,
+.ai-menu > button,
+.ai-menu > a {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1635,11 +1815,24 @@ async function createInvite() {
   text-decoration: none;
   cursor: pointer;
 }
+.ai-menu > .ai-menu-item { gap: 10px; padding: 7px 9px; }
+.ai-item-icon {
+  width: 28px; height: 28px; border-radius: var(--radius-xs); flex-shrink: 0;
+  display: grid; place-items: center;
+  background: var(--bg-elevated); color: var(--text-secondary);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.ai-menu-item:hover .ai-item-icon { background: var(--accent-soft); color: var(--accent-primary); }
+.ai-item-text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.ai-item-text strong { font-size: 12.5px; font-weight: 600; color: var(--text-primary); line-height: 1.3; }
+.ai-item-text small { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .export-menu button:hover,
 .mobile-more-menu button:hover,
 .mobile-more-menu a:hover,
 .user-menu > button:hover,
-.user-menu > a:hover { background: var(--bg-elevated); }
+.user-menu > a:hover,
+.ai-menu > button:hover,
+.ai-menu > a:hover { background: var(--bg-elevated); }
 .mobile-more-menu .mm-logout, .user-menu .mm-logout { color: var(--accent-danger); }
 .mobile-more-menu .mm-logout:hover, .user-menu .mm-logout:hover { background: var(--accent-danger-soft); color: var(--accent-danger); }
 .um-sub { font-size: 11px; color: var(--text-muted); }
@@ -1674,8 +1867,8 @@ async function createInvite() {
   .topbar { padding: 0 12px; gap: 8px; }
   .crumb { padding: 0 12px; gap: 8px; }
   .kbd { display: none; }
-  .model-pill { width: 28px; height: 28px; padding: 0; justify-content: center; margin: 0; border-radius: 7px; }
-  .model-label { display: none; }
+  .ai-menu-btn { padding: 0 7px; gap: 5px; }
+  .ai-menu-label { display: none; }
   .mobile-backdrop {
     display: block;
     position: fixed;

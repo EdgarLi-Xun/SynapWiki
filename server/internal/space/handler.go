@@ -67,6 +67,36 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusOK, space)
 }
 
+// ListMembers 返回空间成员列表。
+func (h *Handler) ListMembers(w http.ResponseWriter, r *http.Request) {
+	spaceID, err := ParseID(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "空间标识无效")
+		return
+	}
+	members, err := h.svc.ListMembers(r.Context(), actorFrom(r), spaceID)
+	if err != nil {
+		writeSpaceError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, members)
+}
+
+// CandidateUsers 返回可加入团队空间的候选用户列表。
+func (h *Handler) CandidateUsers(w http.ResponseWriter, r *http.Request) {
+	spaceID, err := ParseID(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "空间标识无效")
+		return
+	}
+	users, err := h.svc.ListCandidateUsers(r.Context(), actorFrom(r), spaceID)
+	if err != nil {
+		writeSpaceError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, users)
+}
+
 // AddMember 添加团队空间成员。
 func (h *Handler) AddMember(w http.ResponseWriter, r *http.Request) {
 	spaceID, err := ParseID(chi.URLParam(r, "id"))
@@ -80,6 +110,30 @@ func (h *Handler) AddMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.svc.AddMember(r.Context(), actorFrom(r), spaceID, input); err != nil {
+		writeSpaceError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// UpdateMember 调整团队空间成员角色。
+func (h *Handler) UpdateMember(w http.ResponseWriter, r *http.Request) {
+	spaceID, err := ParseID(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "空间标识无效")
+		return
+	}
+	userID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "用户标识无效")
+		return
+	}
+	var input UpdateMemberInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	if err := h.svc.UpdateMemberRole(r.Context(), actorFrom(r), spaceID, userID, input); err != nil {
 		writeSpaceError(w, r, err)
 		return
 	}
@@ -120,6 +174,12 @@ func writeSpaceError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_SPACE", "空间信息不完整")
 	case errors.Is(err, ErrConflict):
 		httpx.Error(w, r, http.StatusConflict, "CONFLICT", "空间或成员已存在")
+	case errors.Is(err, ErrOwnerProtected):
+		httpx.Error(w, r, http.StatusConflict, "OWNER_PROTECTED", "不能移除或降级空间拥有者")
+	case errors.Is(err, ErrMemberNotFound):
+		httpx.Error(w, r, http.StatusNotFound, "MEMBER_NOT_FOUND", "成员不存在")
+	case errors.Is(err, ErrUserNotFound):
+		httpx.Error(w, r, http.StatusNotFound, "USER_NOT_FOUND", "目标用户不存在")
 	default:
 		slog.Error("space request error", "request_id", httpx.RequestIDFrom(r), "err", err)
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无效或操作失败")

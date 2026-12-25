@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
-import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, GitBranch, KeyRound, Loader2, Plus, ShieldCheck, Star, Trash2, XCircle, Zap } from 'lucide-vue-next'
+import { computed, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, GitBranch, KeyRound, Loader2, Plus, ShieldCheck, Star, Trash2, UserCog, Users, XCircle, Zap } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import TokensPanel from '../components/settings/TokensPanel.vue'
@@ -9,6 +9,8 @@ import BackupsPanel from '../components/settings/BackupsPanel.vue'
 import SecurityPanel from '../components/settings/SecurityPanel.vue'
 import AppearanceUsagePanel from '../components/settings/AppearanceUsagePanel.vue'
 import GitSyncPanel from '../components/settings/GitSyncPanel.vue'
+import TeamsPanel from '../components/settings/TeamsPanel.vue'
+import UsersPanel from '../components/settings/UsersPanel.vue'
 import ModelConfigForm, { type ModelFormInitial, type ModelPreset, type ModelType } from '../components/settings/ModelConfigForm.vue'
 import { confirmDialog } from '../components/ui/dialog'
 
@@ -40,8 +42,33 @@ type TestResult = ProtocolTestResult & {
   results?: Partial<Record<ModelType, ProtocolTestResult>>
 }
 
+const validSections = ['models', 'tokens', 'teams', 'users', 'backups', 'security', 'gitsync', 'usage'] as const
+type SettingsSection = (typeof validSections)[number]
+
+function parseSection(raw: unknown): SettingsSection {
+  return typeof raw === 'string' && (validSections as readonly string[]).includes(raw)
+    ? (raw as SettingsSection)
+    : 'models'
+}
+
+const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
-const section = ref<'models' | 'tokens' | 'backups' | 'security' | 'gitsync' | 'usage'>('models')
+const section = ref<SettingsSection>(parseSection(route.query.section))
+
+function selectSection(next: SettingsSection) {
+  section.value = next
+  if (route.query.section !== next) {
+    void router.replace({ query: { ...route.query, section: next } })
+  }
+}
+
+watch(
+  () => route.query.section,
+  (val) => {
+    section.value = parseSection(val)
+  },
+)
 const filterType = ref<'all' | ModelType>('all')
 const models = ref<PublicModel[]>([])
 const presets = ref<ModelPreset[]>([])
@@ -317,29 +344,38 @@ onMounted(() => void loadAll())
     <div class="settings-layout">
       <aside class="settings-nav">
         <p class="nav-group">AI 与接入</p>
-        <button type="button" class="nav-item" :class="{ active: section === 'models' }" @click="section = 'models'">
+        <button type="button" class="nav-item" :class="{ active: section === 'models' }" @click="selectSection('models')">
           <Cpu :size="15" />
           模型管理
         </button>
-        <button type="button" class="nav-item" :class="{ active: section === 'tokens' }" @click="section = 'tokens'">
+        <button type="button" class="nav-item" :class="{ active: section === 'tokens' }" @click="selectSection('tokens')">
           <KeyRound :size="15" />
           PAT 与 MCP
         </button>
+        <p class="nav-group">空间与权限</p>
+        <button type="button" class="nav-item" :class="{ active: section === 'teams' }" @click="selectSection('teams')">
+          <Users :size="15" />
+          团队与空间
+        </button>
+        <button v-if="auth.isAdmin" type="button" class="nav-item" :class="{ active: section === 'users' }" @click="selectSection('users')">
+          <UserCog :size="15" />
+          用户与邀请
+        </button>
         <p class="nav-group">数据与治理</p>
-        <button type="button" class="nav-item" :class="{ active: section === 'backups' }" @click="section = 'backups'">
+        <button type="button" class="nav-item" :class="{ active: section === 'backups' }" @click="selectSection('backups')">
           <Archive :size="15" />
           系统备份与恢复
         </button>
-        <button type="button" class="nav-item" :class="{ active: section === 'security' }" @click="section = 'security'">
+        <button type="button" class="nav-item" :class="{ active: section === 'security' }" @click="selectSection('security')">
           <ShieldCheck :size="15" />
           安全与保鲜
         </button>
-        <button type="button" class="nav-item" :class="{ active: section === 'gitsync' }" @click="section = 'gitsync'">
+        <button type="button" class="nav-item" :class="{ active: section === 'gitsync' }" @click="selectSection('gitsync')">
           <GitBranch :size="15" />
           Git 自动同步
         </button>
         <p class="nav-group">偏好与统计</p>
-        <button type="button" class="nav-item" :class="{ active: section === 'usage' }" @click="section = 'usage'">
+        <button type="button" class="nav-item" :class="{ active: section === 'usage' }" @click="selectSection('usage')">
           <Activity :size="15" />
           用量与外观
         </button>
@@ -347,6 +383,8 @@ onMounted(() => void loadAll())
 
       <main class="settings-main">
         <TokensPanel v-if="section === 'tokens'" />
+        <TeamsPanel v-else-if="section === 'teams'" />
+        <UsersPanel v-else-if="section === 'users'" />
         <BackupsPanel v-else-if="section === 'backups'" />
         <SecurityPanel v-else-if="section === 'security'" />
         <GitSyncPanel v-else-if="section === 'gitsync'" />

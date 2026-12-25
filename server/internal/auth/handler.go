@@ -3,9 +3,14 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
@@ -189,24 +194,87 @@ func (h *Handler) CreateInvite(w http.ResponseWriter, r *http.Request) {
 		Role      string `json:"role"`
 		ExpiresIn string `json:"expires_in"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&input)
-	ttl := 7 * 24 * time.Hour
-	if input.ExpiresIn != "" {
-		if parsed, err := time.ParseDuration(input.ExpiresIn); err == nil {
-			ttl = parsed
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+			httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+			return
 		}
+	}
+	ttl := 7 * 24 * time.Hour
+	if strings.TrimSpace(input.ExpiresIn) != "" {
+		parsed, err := time.ParseDuration(strings.TrimSpace(input.ExpiresIn))
+		if err != nil || ValidateInviteTTL(parsed) != nil {
+			httpx.Error(w, r, http.StatusBadRequest, "INVALID_INVITE", "邀请有效期格式无效（需大于 0 且不超过 720h）")
+			return
+		}
+		ttl = parsed
 	}
 	raw, invite, err := h.svc.CreateInvite(r.Context(), user.ID, input.Role, ttl)
 	if err != nil {
-		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "无法创建邀请")
+		writeAuthError(w, r, err)
 		return
 	}
 	httpx.Data(w, http.StatusCreated, map[string]any{
+		"id":         invite.ID,
 		"token":      raw,
 		"role":       invite.Role,
 		"expires_at": invite.ExpiresAt.Time,
 		"invite_url": "/register?invite=" + raw,
 	})
+}
+
+// ListInvites 返回邀请记录列表（管理员）。
+func (h *Handler) ListInvites(w http.ResponseWriter, r *http.Request) {
+	items, err := h.svc.ListInvites(r.Context())
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, items)
+}
+
+// DeleteInvite 撤销未消费的邀请记录（管理员）。
+func (h *Handler) DeleteInvite(w http.ResponseWriter, r *http.Request) {
+	inviteID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "邀请标识无效")
+		return
+	}
+	if err := h.svc.DeleteInvite(r.Context(), inviteID); err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// ListUsers 返回系统用户列表（管理员）。
+func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
+	items, err := h.svc.ListUsers(r.Context())
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, items)
+}
+
+// UpdateUser 更新用户显示名或全局角色（管理员）。
+func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
+	targetID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "用户标识无效")
+		return
+	}
+	var input UpdateUserInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	updated, err := h.svc.UpdateUser(r.Context(), targetID, input)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, updated)
 }
 
 // Register 凭邀请码注册。
@@ -285,6 +353,18 @@ func writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, r, http.StatusUnauthorized, "INVALID_CREDENTIALS", "用户名或密码错误")
 	case errors.Is(err, ErrInviteInvalid):
 		httpx.Error(w, r, http.StatusBadRequest, "INVITE_INVALID", "邀请码无效或已过期")
+	case errors.Is(err, ErrInvalidInviteInput):
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_INVITE", "邀请角色或有效期无效（角色仅支持 member/viewer，有效期不超过 30 天）")
+	case errors.Is(err, ErrInviteNotFound):
+		httpx.Error(w, r, http.StatusNotFound, "INVITE_NOT_FOUND", "邀请记录不存在")
+	case errors.Is(err, ErrInviteAlreadyConsumed):
+		httpx.Error(w, r, http.StatusConflict, "INVITE_CONSUMED", "已使用的邀请无法撤销")
+	case errors.Is(err, ErrUserNotFound):
+		httpx.Error(w, r, http.StatusNotFound, "USER_NOT_FOUND", "用户不存在")
+	case errors.Is(err, ErrLastAdmin):
+		httpx.Error(w, r, http.StatusConflict, "LAST_ADMIN", "系统至少需保留一名管理员")
+	case errors.Is(err, ErrInvalidUserInput):
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_USER", "显示名或角色取值无效")
 	case errors.Is(err, ErrRuntimeNotReady):
 		httpx.Error(w, r, http.StatusServiceUnavailable, "RUNTIME_NOT_READY", "请先完成数据库配置")
 	case errors.Is(err, ErrConflict):

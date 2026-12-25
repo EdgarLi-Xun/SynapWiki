@@ -192,3 +192,102 @@ func TestModelsWriteRequiresAdmin(t *testing.T) {
 		t.Fatalf("member POST /models status = %d, want 403", rec.Code)
 	}
 }
+
+func TestRoadmapImportRoutesRequireAuth(t *testing.T) {
+	router, rt := testRouter(t)
+	rt.MarkReadyForTest()
+	for _, p := range []string{
+		"/api/v1/spaces/11111111-1111-1111-1111-111111111111/roadmaps/import/preview",
+		"/api/v1/spaces/11111111-1111-1111-1111-111111111111/roadmaps/import",
+	} {
+		req := httptest.NewRequest(http.MethodPost, p, bytes.NewBufferString(`{"content_md":"- [ ] A"}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("POST %s status = %d, want 401", p, rec.Code)
+		}
+	}
+}
+
+func TestUsersAndInvitesRoutesRequireAdmin(t *testing.T) {
+	router, rt := testRouter(t)
+	rt.MarkReadyForTest()
+	memberToken, err := auth.IssueToken("0123456789abcdef0123456789abcdef", "11111111-1111-1111-1111-111111111111", "member", auth.TokenTypeAccess, 10*60*1e9)
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+	cases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/v1/users", ""},
+		{http.MethodPatch, "/api/v1/users/22222222-2222-2222-2222-222222222222", `{"global_role":"viewer"}`},
+		{http.MethodGet, "/api/v1/auth/invites", ""},
+		{http.MethodDelete, "/api/v1/auth/invites/22222222-2222-2222-2222-222222222222", ""},
+	}
+	for _, tc := range cases {
+		var body *bytes.Buffer
+		if tc.body != "" {
+			body = bytes.NewBufferString(tc.body)
+		} else {
+			body = bytes.NewBuffer(nil)
+		}
+		req := httptest.NewRequest(tc.method, tc.path, body)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unauth %s %s status = %d, want 401", tc.method, tc.path, rec.Code)
+		}
+
+		req2 := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req2.Header.Set("Authorization", "Bearer "+memberToken)
+		rec2 := httptest.NewRecorder()
+		router.ServeHTTP(rec2, req2)
+		if rec2.Code != http.StatusForbidden {
+			t.Fatalf("member %s %s status = %d, want 403", tc.method, tc.path, rec2.Code)
+		}
+	}
+}
+
+func TestSpaceMemberRoutesRequireAuthAndRejectInvalidInviteInput(t *testing.T) {
+	router, rt := testRouter(t)
+	rt.MarkReadyForTest()
+	cases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/v1/spaces/11111111-1111-1111-1111-111111111111/members", ""},
+		{http.MethodGet, "/api/v1/spaces/11111111-1111-1111-1111-111111111111/candidate-users", ""},
+		{http.MethodPatch, "/api/v1/spaces/11111111-1111-1111-1111-111111111111/members/22222222-2222-2222-2222-222222222222", `{"role":"viewer"}`},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unauth %s %s status = %d, want 401", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	adminToken, err := auth.IssueToken("0123456789abcdef0123456789abcdef", "11111111-1111-1111-1111-111111111111", "admin", auth.TokenTypeAccess, 10*60*1e9)
+	if err != nil {
+		t.Fatalf("issue admin token: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/invites", bytes.NewBufferString(`{"role":"member","expires_in":"0s"}`))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("zero expires_in status = %d, want 400", rec.Code)
+	}
+
+	reqBadDur := httptest.NewRequest(http.MethodPost, "/api/v1/auth/invites", bytes.NewBufferString(`{"role":"member","expires_in":"not-a-duration"}`))
+	reqBadDur.Header.Set("Authorization", "Bearer "+adminToken)
+	recBadDur := httptest.NewRecorder()
+	router.ServeHTTP(recBadDur, reqBadDur)
+	if recBadDur.Code != http.StatusBadRequest {
+		t.Fatalf("bad expires_in status = %d, want 400", recBadDur.Code)
+	}
+}

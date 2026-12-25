@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -19,13 +20,106 @@ import (
 )
 
 var (
-	ErrAlreadyInitialized = errors.New("already initialized")
-	ErrNotInitialized     = errors.New("not initialized")
-	ErrInvalidCredentials = errors.New("invalid credentials")
-	ErrInviteInvalid      = errors.New("invite invalid")
-	ErrConflict           = errors.New("conflict")
-	ErrRuntimeNotReady    = errors.New("runtime not ready")
+	ErrAlreadyInitialized    = errors.New("already initialized")
+	ErrNotInitialized        = errors.New("not initialized")
+	ErrInvalidCredentials    = errors.New("invalid credentials")
+	ErrInviteInvalid         = errors.New("invite invalid")
+	ErrInviteNotFound        = errors.New("invite not found")
+	ErrInviteAlreadyConsumed = errors.New("invite already consumed")
+	ErrInvalidInviteInput    = errors.New("invalid invite input")
+	ErrUserNotFound          = errors.New("user not found")
+	ErrLastAdmin             = errors.New("cannot demote last admin")
+	ErrInvalidUserInput      = errors.New("invalid user input")
+	ErrConflict              = errors.New("conflict")
+	ErrRuntimeNotReady       = errors.New("runtime not ready")
 )
+
+const MaxInviteTTL = 30 * 24 * time.Hour
+
+// ManagedUser 是管理员用户管理接口返回的基础用户信息（不含密码与偏好）。
+type ManagedUser struct {
+	ID          uuid.UUID `json:"id"`
+	Email       string    `json:"email"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"display_name"`
+	GlobalRole  string    `json:"global_role"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// UpdateUserInput 是管理员更新用户基础信息或角色的请求。
+type UpdateUserInput struct {
+	DisplayName *string `json:"display_name"`
+	GlobalRole  *string `json:"global_role"`
+}
+
+// InviteItem 是邀请记录视图。
+type InviteItem struct {
+	ID           uuid.UUID  `json:"id"`
+	TokenPrefix  string     `json:"token_prefix"`
+	Role         string     `json:"role"`
+	CreatedBy    uuid.UUID  `json:"created_by"`
+	CreatorName  string     `json:"creator_name"`
+	ExpiresAt    time.Time  `json:"expires_at"`
+	ConsumedAt   *time.Time `json:"consumed_at"`
+	ConsumedBy   *uuid.UUID `json:"consumed_by"`
+	ConsumerName *string    `json:"consumer_name"`
+	Status       string     `json:"status"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+// IsValidGlobalRole 校验全局角色取值。
+func IsValidGlobalRole(role string) bool {
+	return role == "admin" || role == "member" || role == "viewer"
+}
+
+// IsValidInviteRole 校验邀请默认角色取值。
+func IsValidInviteRole(role string) bool {
+	return role == "member" || role == "viewer"
+}
+
+// ValidateInviteTTL 校验邀请有效期范围（0 < ttl <= 30 天）。
+func ValidateInviteTTL(ttl time.Duration) error {
+	if ttl <= 0 || ttl > MaxInviteTTL {
+		return ErrInvalidInviteInput
+	}
+	return nil
+}
+
+// ComputeInviteStatus 计算邀请状态：consumed / expired / active。
+func ComputeInviteStatus(consumedAt *time.Time, expiresAt, now time.Time) string {
+	if consumedAt != nil {
+		return "consumed"
+	}
+	if !expiresAt.After(now) {
+		return "expired"
+	}
+	return "active"
+}
+
+// ValidateUserUpdate 校验管理员修改用户显示名与全局角色的边界条件。
+func ValidateUserUpdate(currentRole string, input UpdateUserInput, adminCount int64) (nextRole string, nextDisplayName *string, err error) {
+	if input.DisplayName == nil && input.GlobalRole == nil {
+		return "", nil, ErrInvalidUserInput
+	}
+	if input.DisplayName != nil {
+		trimmed := strings.TrimSpace(*input.DisplayName)
+		if trimmed == "" || utf8.RuneCountInString(trimmed) > 80 {
+			return "", nil, ErrInvalidUserInput
+		}
+		nextDisplayName = &trimmed
+	}
+	if input.GlobalRole != nil {
+		role := strings.TrimSpace(*input.GlobalRole)
+		if !IsValidGlobalRole(role) {
+			return "", nil, ErrInvalidUserInput
+		}
+		if currentRole == "admin" && role != "admin" && adminCount <= 1 {
+			return "", nil, ErrLastAdmin
+		}
+		nextRole = role
+	}
+	return nextRole, nextDisplayName, nil
+}
 
 // Service 处理初始化、登录、邀请与个人偏好。
 type Service struct {
@@ -263,11 +357,18 @@ func (s *Service) CreateInvite(ctx context.Context, adminID uuid.UUID, role stri
 	if err := s.ensureReady(); err != nil {
 		return "", dbgen.UserInvite{}, err
 	}
-	if role != "member" && role != "viewer" {
+	role = strings.TrimSpace(role)
+	if role == "" {
 		role = "member"
 	}
-	if ttl <= 0 {
+	if !IsValidInviteRole(role) {
+		return "", dbgen.UserInvite{}, ErrInvalidInviteInput
+	}
+	if ttl == 0 {
 		ttl = 7 * 24 * time.Hour
+	}
+	if err := ValidateInviteTTL(ttl); err != nil {
+		return "", dbgen.UserInvite{}, err
 	}
 	raw, err := crypto.RandomToken(24)
 	if err != nil {
@@ -281,6 +382,199 @@ func (s *Service) CreateInvite(ctx context.Context, adminID uuid.UUID, role stri
 		ExpiresAt:   pgtype.Timestamptz{Time: time.Now().Add(ttl), Valid: true},
 	})
 	return raw, invite, err
+}
+
+// ListInvites 返回最近邀请记录及当前状态（不含令牌哈希或明文）。
+func (s *Service) ListInvites(ctx context.Context) ([]InviteItem, error) {
+	if err := s.ensureReady(); err != nil {
+		return nil, err
+	}
+	rows, err := s.rt.Pool().Query(ctx, `
+		SELECT i.id, i.token_prefix, i.role, i.created_by, c.display_name,
+		       i.expires_at, i.consumed_at, i.consumed_by, u.display_name, i.created_at
+		FROM user_invites i
+		JOIN users c ON c.id = i.created_by
+		LEFT JOIN users u ON u.id = i.consumed_by
+		ORDER BY i.created_at DESC
+		LIMIT 200
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	now := time.Now()
+	out := []InviteItem{}
+	for rows.Next() {
+		var (
+			item         InviteItem
+			expiresAt    pgtype.Timestamptz
+			consumedAt   pgtype.Timestamptz
+			consumedBy   pgtype.UUID
+			consumerName pgtype.Text
+			createdAt    pgtype.Timestamptz
+		)
+		if err := rows.Scan(
+			&item.ID, &item.TokenPrefix, &item.Role, &item.CreatedBy, &item.CreatorName,
+			&expiresAt, &consumedAt, &consumedBy, &consumerName, &createdAt,
+		); err != nil {
+			return nil, err
+		}
+		item.ExpiresAt = expiresAt.Time
+		item.CreatedAt = createdAt.Time
+		if consumedAt.Valid {
+			t := consumedAt.Time
+			item.ConsumedAt = &t
+		}
+		if consumedBy.Valid {
+			id := uuid.UUID(consumedBy.Bytes)
+			item.ConsumedBy = &id
+		}
+		if consumerName.Valid {
+			name := consumerName.String
+			item.ConsumerName = &name
+		}
+		item.Status = ComputeInviteStatus(item.ConsumedAt, item.ExpiresAt, now)
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// DeleteInvite 撤销未消费的邀请记录。
+func (s *Service) DeleteInvite(ctx context.Context, inviteID uuid.UUID) error {
+	if err := s.ensureReady(); err != nil {
+		return err
+	}
+	var consumedAt pgtype.Timestamptz
+	err := s.rt.Pool().QueryRow(ctx, `SELECT consumed_at FROM user_invites WHERE id = $1`, inviteID).Scan(&consumedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInviteNotFound
+		}
+		return err
+	}
+	if consumedAt.Valid {
+		return ErrInviteAlreadyConsumed
+	}
+	tag, err := s.rt.Pool().Exec(ctx, `DELETE FROM user_invites WHERE id = $1 AND consumed_at IS NULL`, inviteID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrInviteAlreadyConsumed
+	}
+	return nil
+}
+
+// ListUsers 返回系统用户基础列表（不含密码与个人偏好）。
+func (s *Service) ListUsers(ctx context.Context) ([]ManagedUser, error) {
+	if err := s.ensureReady(); err != nil {
+		return nil, err
+	}
+	rows, err := s.rt.Pool().Query(ctx, `
+		SELECT id, email, username, display_name, global_role, created_at
+		FROM users
+		ORDER BY created_at ASC, username ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []ManagedUser{}
+	for rows.Next() {
+		var (
+			item      ManagedUser
+			createdAt pgtype.Timestamptz
+		)
+		if err := rows.Scan(&item.ID, &item.Email, &item.Username, &item.DisplayName, &item.GlobalRole, &createdAt); err != nil {
+			return nil, err
+		}
+		item.CreatedAt = createdAt.Time
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// UpdateUser 由管理员修改用户显示名或全局角色，并保护最后一个管理员不被降级。
+func (s *Service) UpdateUser(ctx context.Context, targetID uuid.UUID, input UpdateUserInput) (ManagedUser, error) {
+	if err := s.ensureReady(); err != nil {
+		return ManagedUser{}, err
+	}
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return ManagedUser{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var (
+		current   ManagedUser
+		createdAt pgtype.Timestamptz
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT id, email, username, display_name, global_role, created_at
+		FROM users
+		WHERE id = $1
+		FOR UPDATE
+	`, targetID).Scan(&current.ID, &current.Email, &current.Username, &current.DisplayName, &current.GlobalRole, &createdAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ManagedUser{}, ErrUserNotFound
+		}
+		return ManagedUser{}, err
+	}
+	current.CreatedAt = createdAt.Time
+
+	var adminCount int64
+	if current.GlobalRole == "admin" && input.GlobalRole != nil && strings.TrimSpace(*input.GlobalRole) != "admin" {
+		// 锁定全部管理员行，避免并发请求同时降级最后两名管理员导致系统无管理员。
+		rows, err := tx.Query(ctx, `SELECT id FROM users WHERE global_role = 'admin' FOR UPDATE`)
+		if err != nil {
+			return ManagedUser{}, err
+		}
+		for rows.Next() {
+			var id uuid.UUID
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return ManagedUser{}, err
+			}
+			adminCount++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return ManagedUser{}, err
+		}
+	}
+
+	nextRole, nextDisplayName, err := ValidateUserUpdate(current.GlobalRole, input, adminCount)
+	if err != nil {
+		return ManagedUser{}, err
+	}
+	if nextDisplayName != nil {
+		current.DisplayName = *nextDisplayName
+	}
+	if nextRole != "" {
+		current.GlobalRole = nextRole
+	}
+
+	var updatedCreatedAt pgtype.Timestamptz
+	err = tx.QueryRow(ctx, `
+		UPDATE users
+		SET display_name = $2, global_role = $3, updated_at = now()
+		WHERE id = $1
+		RETURNING id, email, username, display_name, global_role, created_at
+	`, targetID, current.DisplayName, current.GlobalRole).Scan(
+		&current.ID, &current.Email, &current.Username, &current.DisplayName, &current.GlobalRole, &updatedCreatedAt,
+	)
+	if err != nil {
+		return ManagedUser{}, err
+	}
+	current.CreatedAt = updatedCreatedAt.Time
+
+	if err := tx.Commit(ctx); err != nil {
+		return ManagedUser{}, err
+	}
+	return current, nil
 }
 
 // RegisterInput 是邀请注册请求。

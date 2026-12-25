@@ -6,9 +6,14 @@ export type SpaceItem = {
   id: string
   slug: string
   name: string
+  description?: string | null
   space_type: 'personal' | 'team'
   visibility: string
   default_view: string
+  owner_id?: string
+  settings?: Record<string, unknown>
+  can_manage?: boolean
+  can_manage_members?: boolean
 }
 
 type GroupedSpaces = {
@@ -27,7 +32,8 @@ export const useSpaceStore = defineStore('space', () => {
     const data = await api<GroupedSpaces>('/api/v1/spaces')
     personal.value = data.personal
     team.value = data.team
-    if (!currentId.value) {
+    const all = [...data.personal, ...data.team]
+    if (!currentId.value || !all.some((item) => item.id === currentId.value)) {
       currentId.value = data.personal[0]?.id || data.team[0]?.id || ''
     }
   }
@@ -36,12 +42,23 @@ export const useSpaceStore = defineStore('space', () => {
     currentId.value = id
   }
 
-  async function createTeam(name: string, slug: string) {
-    await api('/api/v1/spaces', {
+  async function createTeam(
+    name: string,
+    slug: string,
+    opts?: { description?: string; visibility?: string; default_view?: string },
+  ) {
+    const created = await api<SpaceItem>('/api/v1/spaces', {
       method: 'POST',
-      body: JSON.stringify({ name, slug, visibility: 'internal' }),
+      body: JSON.stringify({
+        name,
+        slug,
+        description: opts?.description ?? '',
+        visibility: opts?.visibility ?? 'internal',
+        default_view: opts?.default_view ?? 'tech_doc',
+      }),
     })
     await load()
+    return created
   }
 
   return { personal, team, currentId, current, load, select, createTeam }

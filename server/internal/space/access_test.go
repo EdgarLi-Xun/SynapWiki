@@ -78,3 +78,32 @@ func TestLinkAndPublicTeamReadableWhenAuthenticated(t *testing.T) {
 		t.Fatal("public team space should be readable by authenticated users")
 	}
 }
+
+func TestOwnerMemberProtection(t *testing.T) {
+	ownerID := uuid.New()
+	otherID := uuid.New()
+	sp := Space{ID: uuid.New(), SpaceType: TypeTeam, Visibility: VisInternal, OwnerID: ownerID}
+
+	if err := CanRemoveMember(sp, ownerID); err != ErrOwnerProtected {
+		t.Fatalf("remove owner err = %v, want ErrOwnerProtected", err)
+	}
+	if err := CanRemoveMember(sp, uuid.Nil); err != ErrInvalid {
+		t.Fatalf("remove nil err = %v, want ErrInvalid", err)
+	}
+	if err := CanRemoveMember(sp, otherID); err != nil {
+		t.Fatalf("remove member err = %v, want nil", err)
+	}
+
+	if err := CanUpdateMemberRole(sp, ownerID, RoleEditor); err != ErrOwnerProtected {
+		t.Fatalf("demote owner err = %v, want ErrOwnerProtected", err)
+	}
+	if err := CanUpdateMemberRole(sp, ownerID, RoleAdmin); err != nil {
+		t.Fatalf("keep owner admin err = %v, want nil", err)
+	}
+	if err := CanUpdateMemberRole(sp, otherID, "superadmin"); err != ErrInvalid {
+		t.Fatalf("invalid member role err = %v, want ErrInvalid", err)
+	}
+	if err := CanUpdateMemberRole(sp, otherID, RoleViewer); err != nil {
+		t.Fatalf("update member role err = %v, want nil", err)
+	}
+}

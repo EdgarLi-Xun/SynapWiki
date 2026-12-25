@@ -1,23 +1,50 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { CheckCircle2, Clock, Flame, GitFork, Plus, Sparkles, Trash2 } from 'lucide-vue-next'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  ExternalLink,
+  FileText,
+  Flame,
+  GitFork,
+  Layers,
+  Map as MapIcon,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  Users,
+  X,
+} from 'lucide-vue-next'
+import { marked } from 'marked'
 import { api, ApiClientError } from '../../lib/api'
+import { sanitizeHtml } from '../../lib/sanitize'
 import { postSSE } from '../../lib/sse'
 import RoadmapGraph from './RoadmapGraph.vue'
+import RoadmapImportModal from './RoadmapImportModal.vue'
 import { confirmDialog } from '../ui/dialog'
 
 type RoadmapSummary = {
   id: string
   title: string
   description: string | null
+  is_team_shared?: boolean
+  default_view?: string
   node_count: number
   mastered_count: number
+  updated_at?: string
 }
 
 type NodeView = {
   id: string
   stage_id: string | null
   title: string
+  goal_md?: string | null
   difficulty: 'required' | 'advanced' | 'project' | 'source_code'
   estimated_hours: number | null
   linked_doc_ids: string[]
@@ -30,6 +57,7 @@ type NodeView = {
 type StageView = {
   id: string
   title: string
+  description?: string | null
   estimated_hours: number | null
   nodes: NodeView[]
 }
@@ -38,10 +66,12 @@ type RoadmapDetail = {
   id: string
   title: string
   description: string | null
+  is_team_shared?: boolean
   stages: StageView[]
   unstaged_nodes: NodeView[]
   total_nodes: number
   mastered_nodes: number
+  updated_at?: string
 }
 
 type CheckinView = {
@@ -52,71 +82,55 @@ type CheckinView = {
   artifact_urls: string[]
 }
 
+type TeamProgressItem = {
+  user_id: string
+  display_name: string
+  mastered_count: number
+  learning_count: number
+  total_nodes: number
+}
+
+type RoadmapStatusKey = 'all' | 'todo' | 'learning' | 'done'
+
+type NodeSectionGroup = {
+  id: string
+  title: string
+  description?: string | null
+  estimated_hours: number | null
+  isUnstaged: boolean
+  nodes: NodeView[]
+}
+
 const props = defineProps<{ spaceId: string }>()
 const emit = defineEmits<{ openDoc: [id: string] }>()
 
 const roadmaps = ref<RoadmapSummary[]>([])
 const activeId = ref<string | null>(null)
 const detail = ref<RoadmapDetail | null>(null)
+const detailLoading = ref(false)
+const listLoading = ref(false)
 const checkins = ref<CheckinView[]>([])
-const teamProgress = ref<Array<{ user_id: string; display_name: string; mastered_count: number; learning_count: number; total_nodes: number }>>([])
+const teamProgress = ref<TeamProgressItem[]>([])
 const heatmap = ref<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number } | null>(null)
 const displayMode = ref<'list' | 'graph' | 'timeline'>('list')
 const weeklyGoalMin = ref<number>(Number(localStorage.getItem('roadmap_weekly_goal_min') || 180) || 180)
+const heatmapOpen = ref(false)
+const searchQuery = ref('')
+const statusFilter = ref<RoadmapStatusKey>('all')
+const createOpen = ref(false)
+const createInputRef = ref<HTMLInputElement | null>(null)
+const stageFormOpen = ref(false)
+const nodeFormOpen = ref(false)
+const collapsedStages = ref<Record<string, boolean>>({})
+
 const quizOpen = ref(false)
 const quizTitle = ref('')
 const quizText = ref('')
 const quizBusy = ref(false)
 
-const thisWeekMinutes = computed(() => {
-  const days = heatmap.value?.days ?? []
-  const cutoff = new Date()
-  cutoff.setDate(cutoff.getDate() - 6)
-  const cutKey = cutoff.toISOString().slice(0, 10)
-  return days.filter((d) => d.date >= cutKey).reduce((acc, d) => acc + d.minutes, 0)
-})
-
-const weeklyPct = computed(() => {
-  if (!weeklyGoalMin.value) return 0
-  return Math.min(100, Math.round((thisWeekMinutes.value / weeklyGoalMin.value) * 100))
-})
-
-function saveWeeklyGoal() {
-  const val = Math.max(15, Math.min(2400, Number(weeklyGoalMin.value) || 180))
-  weeklyGoalMin.value = val
-  localStorage.setItem('roadmap_weekly_goal_min', String(val))
-}
-
-async function openNodeQuiz(node: NodeView) {
-  quizOpen.value = true
-  quizTitle.value = node.title
-  quizText.value = ''
-  quizBusy.value = true
-  try {
-    await postSSE(
-      '/api/v1/ai/assist',
-      {
-        action: 'quiz',
-        selection_md: `学习节点：${node.title}\n难度：${diffLabels[node.difficulty] || node.difficulty}\n预计学时：${node.estimated_hours ?? '未指定'} 小时`,
-      },
-      ({ event, data }) => {
-        if (event === 'delta') {
-          const payload = data as { content?: string }
-          if (payload?.content) quizText.value += payload.content
-        }
-      },
-    )
-  } catch (err) {
-    quizText.value = err instanceof ApiClientError ? err.message : '生成自测题失败（请确认已配置 Chat 模型）'
-  } finally {
-    quizBusy.value = false
-  }
-}
-const allGraphNodes = computed(() => {
-  if (!detail.value) return []
-  return [...detail.value.stages.flatMap((s) => s.nodes), ...detail.value.unstaged_nodes]
-})
 const error = ref('')
+const notice = ref('')
+const importOpen = ref(false)
 
 const newRMTitle = ref('')
 const newStageTitle = ref('')
@@ -147,44 +161,155 @@ const statusLabels: Record<string, string> = {
   review: '需复习',
 }
 
+const filterOptions: { key: RoadmapStatusKey; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'learning', label: '学习中' },
+  { key: 'todo', label: '未开始' },
+  { key: 'done', label: '已完成' },
+]
+
+function renderMarkdown(raw?: string | null): string {
+  const src = (raw || '').trim()
+  if (!src) return ''
+  const parsed = marked.parse(src, { async: false, breaks: true, gfm: true })
+  return sanitizeHtml(typeof parsed === 'string' ? parsed : '')
+}
+
+function stripMarkdown(raw?: string | null): string {
+  const src = (raw || '').trim()
+  if (!src) return ''
+  return src
+    .replace(/\[([^\]]+)\]\((?:[^)]+)\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/^\s*(?:#+|>|[-+*])\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function safeExternalUrl(raw?: string): string | null {
+  if (!raw) return null
+  try {
+    const u = new URL(raw)
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.toString()
+  } catch {
+    return null
+  }
+  return null
+}
+
+function cardPct(rm: RoadmapSummary): number {
+  if (!rm.node_count) return 0
+  return Math.round((rm.mastered_count / rm.node_count) * 100)
+}
+
+function cardStatus(rm: RoadmapSummary): { key: 'todo' | 'learning' | 'done'; label: string } {
+  if (rm.node_count > 0 && rm.mastered_count >= rm.node_count) {
+    return { key: 'done', label: '已完成' }
+  }
+  if (rm.mastered_count > 0) {
+    return { key: 'learning', label: '学习中' }
+  }
+  return { key: 'todo', label: '未开始' }
+}
+
+function formatUpdatedAt(iso?: string): string {
+  if (!iso) return ''
+  const dt = new Date(iso)
+  if (Number.isNaN(dt.getTime())) return ''
+  const diffMin = Math.floor((Date.now() - dt.getTime()) / 60000)
+  if (diffMin >= 0 && diffMin < 1) return '刚刚更新'
+  if (diffMin >= 1 && diffMin < 60) return `${diffMin} 分钟前`
+  const diffHour = Math.floor(diffMin / 60)
+  if (diffHour >= 1 && diffHour < 24) return `${diffHour} 小时前`
+  const diffDay = Math.floor(diffHour / 24)
+  if (diffDay >= 1 && diffDay < 7) return `${diffDay} 天前`
+  const y = dt.getFullYear()
+  const m = String(dt.getMonth() + 1).padStart(2, '0')
+  const d = String(dt.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function memberPct(m: TeamProgressItem): number {
+  if (!m.total_nodes) return 0
+  return Math.round((m.mastered_count / m.total_nodes) * 100)
+}
+
+function memberInitial(name: string): string {
+  return (name.trim()[0] || '?').toUpperCase()
+}
+
+const thisWeekMinutes = computed(() => {
+  const days = heatmap.value?.days ?? []
+  const cutoff = new Date()
+  cutoff.setDate(cutoff.getDate() - 6)
+  const cutKey = cutoff.toISOString().slice(0, 10)
+  return days.filter((d) => d.date >= cutKey).reduce((acc, d) => acc + d.minutes, 0)
+})
+
+const weeklyPct = computed(() => {
+  if (!weeklyGoalMin.value) return 0
+  return Math.min(100, Math.round((thisWeekMinutes.value / weeklyGoalMin.value) * 100))
+})
+
+const filteredRoadmaps = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  return roadmaps.value.filter((rm) => {
+    const st = cardStatus(rm).key
+    if (statusFilter.value !== 'all' && st !== statusFilter.value) return false
+    if (!q) return true
+    const inTitle = rm.title.toLowerCase().includes(q)
+    const inDesc = stripMarkdown(rm.description).toLowerCase().includes(q)
+    return inTitle || inDesc
+  })
+})
+
+const allGraphNodes = computed(() => {
+  if (!detail.value) return []
+  return [...detail.value.stages.flatMap((s) => s.nodes), ...detail.value.unstaged_nodes]
+})
+
 const progressPct = computed(() => {
   if (!detail.value || detail.value.total_nodes === 0) return 0
   return Math.round((detail.value.mastered_nodes / detail.value.total_nodes) * 100)
 })
 
-async function loadList() {
-  if (!props.spaceId) return
-  error.value = ''
-  try {
-    const [rms, hm] = await Promise.all([
-      api<RoadmapSummary[]>(`/api/v1/spaces/${props.spaceId}/roadmaps`),
-      api<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number }>('/api/v1/checkins/heatmap'),
-    ])
-    roadmaps.value = rms
-    heatmap.value = hm
-    if (!activeId.value && roadmaps.value.length) {
-      await openRoadmap(roadmaps.value[0].id)
-    } else if (activeId.value && !roadmaps.value.some((r) => r.id === activeId.value)) {
-      activeId.value = null
-      detail.value = null
-    }
-  } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '加载路线图失败'
+const detailStatus = computed(() => {
+  if (!detail.value) return { key: 'todo' as const, label: '未开始' }
+  if (detail.value.total_nodes > 0 && detail.value.mastered_nodes >= detail.value.total_nodes) {
+    return { key: 'done' as const, label: '已完成' }
   }
-}
+  if (detail.value.mastered_nodes > 0) {
+    return { key: 'learning' as const, label: '学习中' }
+  }
+  return { key: 'todo' as const, label: '未开始' }
+})
 
-async function forkRoadmap(id: string) {
-  try {
-    const res = await api<{ id: string }>(`/api/v1/roadmaps/${id}/fork`, {
-      method: 'POST',
-      body: JSON.stringify({ space_id: props.spaceId }),
+const nodeSections = computed<NodeSectionGroup[]>(() => {
+  if (!detail.value) return []
+  const list: NodeSectionGroup[] = detail.value.stages.map((st) => ({
+    id: st.id,
+    title: st.title,
+    description: st.description,
+    estimated_hours: st.estimated_hours,
+    isUnstaged: false,
+    nodes: st.nodes,
+  }))
+  if (detail.value.unstaged_nodes.length) {
+    list.push({
+      id: '__unstaged__',
+      title: '未分阶段节点',
+      description: null,
+      estimated_hours: null,
+      isUnstaged: true,
+      nodes: detail.value.unstaged_nodes,
     })
-    await loadList()
-    await openRoadmap(res.id)
-  } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : 'Fork 路线图失败'
   }
-}
+  return list
+})
 
 const heatCells = computed(() => {
   const map = new Map((heatmap.value?.days ?? []).map((d) => [d.date, d.minutes]))
@@ -201,38 +326,159 @@ const heatCells = computed(() => {
   return cells
 })
 
-function stageProgress(st: StageView) {
-  const total = st.nodes.length
-  const done = st.nodes.filter((n) => n.progress_status === 'mastered').length
+function sectionProgress(nodes: NodeView[]) {
+  const total = nodes.length
+  const done = nodes.filter((n) => n.progress_status === 'mastered').length
   const pct = total ? Math.round((done / total) * 100) : 0
   return { done, total, pct }
 }
 
+function toggleStageCollapse(stageId: string) {
+  collapsedStages.value = {
+    ...collapsedStages.value,
+    [stageId]: !collapsedStages.value[stageId],
+  }
+}
+
+function saveWeeklyGoal() {
+  const val = Math.max(15, Math.min(2400, Number(weeklyGoalMin.value) || 180))
+  weeklyGoalMin.value = val
+  localStorage.setItem('roadmap_weekly_goal_min', String(val))
+}
+
+function resetFilters() {
+  searchQuery.value = ''
+  statusFilter.value = 'all'
+}
+
+async function openCreatePanel() {
+  createOpen.value = true
+  await nextTick()
+  createInputRef.value?.focus()
+}
+
+function openNodeFormForStage(stageId: string) {
+  newNodeStage.value = stageId === '__unstaged__' ? '' : stageId
+  nodeFormOpen.value = true
+  stageFormOpen.value = false
+}
+
+function toggleStageForm() {
+  stageFormOpen.value = !stageFormOpen.value
+  if (stageFormOpen.value) nodeFormOpen.value = false
+}
+
+function toggleNodeForm() {
+  nodeFormOpen.value = !nodeFormOpen.value
+  if (nodeFormOpen.value) stageFormOpen.value = false
+}
+
+function resetDetailState() {
+  activeId.value = null
+  detail.value = null
+  detailLoading.value = false
+  checkins.value = []
+  teamProgress.value = []
+  displayMode.value = 'list'
+  stageFormOpen.value = false
+  nodeFormOpen.value = false
+  collapsedStages.value = {}
+  quizOpen.value = false
+  quizTitle.value = ''
+  quizText.value = ''
+  checkinOpen.value = false
+  checkinNodeId.value = null
+}
+
+async function backToOverview() {
+  resetDetailState()
+  await loadList()
+}
+
+async function loadList() {
+  if (!props.spaceId) return
+  listLoading.value = true
+  error.value = ''
+  try {
+    const [rms, hm] = await Promise.all([
+      api<RoadmapSummary[]>(`/api/v1/spaces/${props.spaceId}/roadmaps`),
+      api<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number }>('/api/v1/checkins/heatmap'),
+    ])
+    roadmaps.value = rms
+    heatmap.value = hm
+    if (activeId.value && !roadmaps.value.some((r) => r.id === activeId.value)) {
+      resetDetailState()
+    }
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : '加载路线图失败'
+  } finally {
+    listLoading.value = false
+  }
+}
+
 async function openRoadmap(id: string) {
+  const switching = activeId.value !== id
   activeId.value = id
+  error.value = ''
+  if (switching) {
+    detail.value = null
+    detailLoading.value = true
+    displayMode.value = 'list'
+    stageFormOpen.value = false
+    nodeFormOpen.value = false
+    collapsedStages.value = {}
+    quizOpen.value = false
+    checkinOpen.value = false
+  }
   try {
     const [d, c, tp] = await Promise.all([
       api<RoadmapDetail>(`/api/v1/roadmaps/${id}`),
       api<CheckinView[]>(`/api/v1/checkins?roadmap_id=${id}`),
-      api<Array<{ user_id: string; display_name: string; mastered_count: number; learning_count: number; total_nodes: number }>>(`/api/v1/roadmaps/${id}/team-progress`).catch(() => []),
+      api<TeamProgressItem[]>(`/api/v1/roadmaps/${id}/team-progress`).catch(() => []),
     ])
+    if (activeId.value !== id) return
     detail.value = d
     checkins.value = c
     teamProgress.value = tp
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : '加载路线图详情失败'
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+async function onRoadmapImported(id: string, warning?: string) {
+  notice.value = warning || ''
+  createOpen.value = false
+  await loadList()
+  await openRoadmap(id)
+}
+
+async function forkRoadmap(id: string) {
+  error.value = ''
+  try {
+    const res = await api<{ id: string }>(`/api/v1/roadmaps/${id}/fork`, {
+      method: 'POST',
+      body: JSON.stringify({ space_id: props.spaceId }),
+    })
+    await loadList()
+    await openRoadmap(res.id)
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : 'Fork 路线图失败'
   }
 }
 
 async function createRoadmap() {
   const title = newRMTitle.value.trim()
   if (!title) return
+  error.value = ''
   try {
     const created = await api<RoadmapSummary>(`/api/v1/spaces/${props.spaceId}/roadmaps`, {
       method: 'POST',
       body: JSON.stringify({ title }),
     })
     newRMTitle.value = ''
+    createOpen.value = false
     await loadList()
     await openRoadmap(created.id)
   } catch (err) {
@@ -250,11 +496,11 @@ async function deleteRoadmap(id: string) {
     tone: 'danger',
   })
   if (!confirmed) return
+  error.value = ''
   try {
     await api(`/api/v1/roadmaps/${id}`, { method: 'DELETE' })
     if (activeId.value === id) {
-      activeId.value = null
-      detail.value = null
+      resetDetailState()
     }
     await loadList()
   } catch (err) {
@@ -264,12 +510,14 @@ async function deleteRoadmap(id: string) {
 
 async function createStage() {
   if (!activeId.value || !newStageTitle.value.trim()) return
+  error.value = ''
   try {
     await api(`/api/v1/roadmaps/${activeId.value}/stages`, {
       method: 'POST',
       body: JSON.stringify({ title: newStageTitle.value.trim(), sort_order: (detail.value?.stages.length ?? 0) * 10 }),
     })
     newStageTitle.value = ''
+    stageFormOpen.value = false
     await openRoadmap(activeId.value)
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : '添加阶段失败'
@@ -278,6 +526,7 @@ async function createStage() {
 
 async function createNode() {
   if (!activeId.value || !newNodeTitle.value.trim()) return
+  error.value = ''
   try {
     const ext = newNodeURL.value.trim() ? [{ title: '参考链接', url: newNodeURL.value.trim() }] : []
     await api(`/api/v1/roadmaps/${activeId.value}/nodes`, {
@@ -292,7 +541,9 @@ async function createNode() {
     })
     newNodeTitle.value = ''
     newNodeURL.value = ''
+    nodeFormOpen.value = false
     await openRoadmap(activeId.value)
+    await loadList()
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : '添加节点失败'
   }
@@ -300,6 +551,7 @@ async function createNode() {
 
 async function updateProgress(nodeId: string, status: string) {
   if (!activeId.value) return
+  error.value = ''
   try {
     await api(`/api/v1/roadmaps/${activeId.value}/nodes/${nodeId}/progress`, {
       method: 'PUT',
@@ -314,11 +566,39 @@ async function updateProgress(nodeId: string, status: string) {
 
 async function deleteNode(nodeId: string) {
   if (!activeId.value) return
+  error.value = ''
   try {
     await api(`/api/v1/roadmaps/${activeId.value}/nodes/${nodeId}`, { method: 'DELETE' })
     await openRoadmap(activeId.value)
+    await loadList()
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : '删除节点失败'
+  }
+}
+
+async function openNodeQuiz(node: NodeView) {
+  quizOpen.value = true
+  quizTitle.value = node.title
+  quizText.value = ''
+  quizBusy.value = true
+  try {
+    await postSSE(
+      '/api/v1/ai/assist',
+      {
+        action: 'quiz',
+        selection_md: `学习节点：${node.title}\n难度：${diffLabels[node.difficulty] || node.difficulty}\n预计学时：${node.estimated_hours ?? '未指定'} 小时`,
+      },
+      ({ event, data }) => {
+        if (event === 'delta') {
+          const payload = data as { content?: string }
+          if (payload?.content) quizText.value += payload.content
+        }
+      },
+    )
+  } catch (err) {
+    quizText.value = err instanceof ApiClientError ? err.message : '生成自测题失败（请确认已配置 Chat 模型）'
+  } finally {
+    quizBusy.value = false
   }
 }
 
@@ -329,6 +609,7 @@ function openCheckin(nodeId: string | null) {
 
 async function submitCheckin() {
   if (!activeId.value) return
+  error.value = ''
   try {
     const urls = checkinArtifact.value.trim() ? [checkinArtifact.value.trim()] : []
     await api('/api/v1/checkins', {
@@ -374,8 +655,10 @@ async function submitCheckin() {
 }
 
 watch(() => props.spaceId, () => {
-  activeId.value = null
-  detail.value = null
+  resetDetailState()
+  createOpen.value = false
+  searchQuery.value = ''
+  statusFilter.value = 'all'
   void loadList()
 })
 onMounted(() => void loadList())
@@ -384,262 +667,2368 @@ onMounted(() => void loadList())
 <template>
   <div class="rm-wrap">
     <p v-if="error" class="rm-err">{{ error }}</p>
+    <p v-if="notice" class="rm-notice">
+      <span>{{ notice }}</span>
+      <button type="button" class="rm-icon-btn" aria-label="关闭提示" @click="notice = ''"><X :size="13" /></button>
+    </p>
 
-    <section v-if="heatmap" class="stage-card">
-      <div class="hm-head">
-        <strong><Flame :size="14" /> 连续打卡 {{ heatmap.streak }} 天</strong>
-        <span class="muted">近 52 周热力图 · 累计 {{ heatmap.total_minutes }} 分钟</span>
-      </div>
-      <div class="weekly-goal">
-        <span class="muted">本周进度 {{ thisWeekMinutes }} /</span>
-        <input v-model.number="weeklyGoalMin" type="number" min="15" max="2400" step="15" class="goal-input" aria-label="周学习目标分钟数" @blur="saveWeeklyGoal" />
-        <span class="muted">分钟（{{ weeklyPct }}%）</span>
-        <div class="goal-track"><div class="goal-fill" :style="{ width: `${weeklyPct}%` }" /></div>
-      </div>
-      <div class="hm-scroll">
-        <div class="hm-grid">
-          <div
-            v-for="c in heatCells"
-            :key="c.date"
-            class="hm-cell"
-            :class="`lv-${c.level}`"
-            :title="`${c.date}: ${c.minutes} 分钟`"
-          />
-        </div>
-      </div>
-    </section>
-
-    <div class="rm-create-bar">
-      <input v-model="newRMTitle" placeholder="新路线图标题，例如：Go + pgvector 8周实战" @keydown.enter="createRoadmap" />
-      <button type="button" class="primary" @click="createRoadmap">
-        <Plus :size="14" />
-        新建路线图
-      </button>
-    </div>
-
-    <div v-if="roadmaps.length" class="rm-tabs">
-      <button
-        v-for="rm in roadmaps"
-        :key="rm.id"
-        type="button"
-        :class="{ active: rm.id === activeId }"
-        @click="openRoadmap(rm.id)"
-      >
-        {{ rm.title }} ({{ rm.mastered_count }}/{{ rm.node_count }})
-      </button>
-    </div>
-
-    <template v-if="detail">
-      <div class="rm-head">
-        <div>
-          <h2>{{ detail.title }}</h2>
-          <p class="muted">总进度：{{ detail.mastered_nodes }} / {{ detail.total_nodes }} ({{ progressPct }}%)</p>
+    <!-- 总览卡片视图 -->
+    <template v-if="!activeId">
+      <header class="rm-overview-head">
+        <div class="rm-title-group">
+          <span class="rm-title-icon"><MapIcon :size="17" /></span>
+          <div class="rm-title-text">
+            <h2>学习路线图</h2>
+            <p class="rm-sub">规划阶段性技术栈路径，打卡记录进度并关联知识库笔记</p>
+          </div>
+          <span v-if="roadmaps.length" class="rm-count-pill">{{ roadmaps.length }}</span>
         </div>
         <div class="rm-head-actions">
-          <button type="button" class="ghost" :class="{ active: displayMode === 'list' }" @click="displayMode = 'list'">清单</button>
-          <button type="button" class="ghost" :class="{ active: displayMode === 'graph' }" @click="displayMode = 'graph'">流程图</button>
-          <button type="button" class="ghost" :class="{ active: displayMode === 'timeline' }" @click="displayMode = 'timeline'">时间轴</button>
-          <button type="button" class="ghost" @click="forkRoadmap(detail.id)">
-            <GitFork :size="14" />
-            Fork
+          <button type="button" class="ghost" @click="importOpen = true">
+            <Upload :size="14" />
+            导入 Markdown
           </button>
-          <button type="button" class="ghost" @click="openCheckin(null)">
-            <CheckCircle2 :size="14" />
-            学习打卡
+          <button type="button" class="primary" @click="openCreatePanel">
+            <Plus :size="14" />
+            新建路线图
           </button>
-          <button type="button" class="ghost danger" @click="deleteRoadmap(detail.id)">
-            <Trash2 :size="14" />
+        </div>
+      </header>
+
+      <section v-if="createOpen" class="rm-create-panel">
+        <div class="rm-create-row">
+          <input
+            ref="createInputRef"
+            v-model="newRMTitle"
+            placeholder="新路线图标题，例如：Go + pgvector 8周实战"
+            @keydown.enter="createRoadmap"
+            @keydown.escape="createOpen = false"
+          />
+          <button type="button" class="ghost" @click="createOpen = false">取消</button>
+          <button type="button" class="primary" :disabled="!newRMTitle.trim()" @click="createRoadmap">创建并进入</button>
+        </div>
+      </section>
+
+      <section v-if="heatmap" class="rm-stats-card">
+        <div class="rm-stats-main">
+          <div class="rm-stats-left">
+            <span class="rm-streak-badge">
+              <Flame :size="14" />
+              连续打卡 <strong>{{ heatmap.streak }}</strong> 天
+            </span>
+            <span class="rm-stat-sep" />
+            <span class="rm-stat-muted">累计 <strong>{{ heatmap.total_minutes }}</strong> 分钟</span>
+            <span class="rm-stat-sep" />
+            <div class="rm-weekly-inline">
+              <span class="rm-stat-muted">本周 {{ thisWeekMinutes }} /</span>
+              <input
+                v-model.number="weeklyGoalMin"
+                type="number"
+                min="15"
+                max="2400"
+                step="15"
+                class="rm-goal-input"
+                aria-label="周学习目标分钟数"
+                @blur="saveWeeklyGoal"
+              />
+              <span class="rm-stat-muted">分钟</span>
+              <div class="rm-goal-track" :title="`已完成本周目标的 ${weeklyPct}%`">
+                <div class="rm-goal-fill" :style="{ width: `${weeklyPct}%` }" />
+              </div>
+              <span class="rm-weekly-pct">{{ weeklyPct }}%</span>
+            </div>
+          </div>
+          <button type="button" class="rm-hm-toggle" @click="heatmapOpen = !heatmapOpen">
+            <span>{{ heatmapOpen ? '收起热力图' : '52 周热力图' }}</span>
+            <ChevronDown :size="14" class="rm-hm-caret" :class="{ open: heatmapOpen }" />
+          </button>
+        </div>
+        <div v-if="heatmapOpen" class="rm-hm-drawer">
+          <div class="rm-hm-scroll">
+            <div class="rm-hm-grid">
+              <div
+                v-for="c in heatCells"
+                :key="c.date"
+                class="rm-hm-cell"
+                :class="`lv-${c.level}`"
+                :title="`${c.date}: ${c.minutes} 分钟`"
+              />
+            </div>
+          </div>
+          <div class="rm-hm-legend">
+            <span>少</span>
+            <i class="rm-hm-cell lv-0" />
+            <i class="rm-hm-cell lv-1" />
+            <i class="rm-hm-cell lv-2" />
+            <i class="rm-hm-cell lv-3" />
+            <i class="rm-hm-cell lv-4" />
+            <span>多</span>
+          </div>
+        </div>
+      </section>
+
+      <div v-if="roadmaps.length > 1" class="rm-filter-bar">
+        <div class="rm-search-box">
+          <Search :size="14" />
+          <input v-model="searchQuery" placeholder="搜索路线图标题或简介…" aria-label="搜索路线图" />
+          <button v-if="searchQuery" type="button" class="rm-icon-btn" aria-label="清空搜索" @click="searchQuery = ''">
+            <X :size="12" />
+          </button>
+        </div>
+        <div class="rm-seg" role="tablist" aria-label="按进度筛选">
+          <button
+            v-for="opt in filterOptions"
+            :key="opt.key"
+            type="button"
+            role="tab"
+            :aria-selected="statusFilter === opt.key"
+            :class="{ active: statusFilter === opt.key }"
+            @click="statusFilter = opt.key"
+          >
+            {{ opt.label }}
           </button>
         </div>
       </div>
 
-      <div class="progress-bar"><div class="fill" :style="{ width: `${progressPct}%` }" /></div>
+      <div v-if="listLoading && !roadmaps.length" class="rm-empty-card">
+        <p class="rm-sub">正在加载学习路线图…</p>
+      </div>
 
-      <RoadmapGraph v-if="displayMode === 'graph'" :roadmap-id="detail.id" :nodes="allGraphNodes" />
+      <section v-else-if="!roadmaps.length" class="rm-empty-card">
+        <div class="rm-empty-icon"><MapIcon :size="24" /></div>
+        <h3>还没有学习路线图</h3>
+        <p class="rm-sub">创建第一条技术栈学习路线，或从 Markdown 清单一键导入多阶段节点。</p>
+        <div class="rm-head-actions">
+          <button type="button" class="primary" @click="openCreatePanel">
+            <Plus :size="14" />
+            新建第一条路线图
+          </button>
+          <button type="button" class="ghost" @click="importOpen = true">
+            <Upload :size="14" />
+            导入 Markdown
+          </button>
+        </div>
+      </section>
 
-      <section v-else-if="displayMode === 'timeline'" class="timeline-wrap">
-        <div v-for="(st, idx) in detail.stages" :key="st.id" class="tl-item">
-          <div class="tl-marker">{{ idx + 1 }}</div>
-          <div class="tl-body">
-            <div class="stage-head">
-              <strong>{{ st.title }}</strong>
-              <span class="stage-pct">{{ stageProgress(st).done }}/{{ stageProgress(st).total }} · {{ stageProgress(st).pct }}%</span>
+      <section v-else-if="!filteredRoadmaps.length" class="rm-empty-card rm-empty-compact">
+        <h3>未找到匹配的路线图</h3>
+        <p class="rm-sub">换个关键词或切换进度筛选试试。</p>
+        <button type="button" class="ghost" @click="resetFilters">重置筛选</button>
+      </section>
+
+      <section v-else class="rm-card-grid">
+        <article
+          v-for="rm in filteredRoadmaps"
+          :key="rm.id"
+          class="rm-card"
+          :class="`is-${cardStatus(rm).key}`"
+          role="button"
+          tabindex="0"
+          @click="openRoadmap(rm.id)"
+          @keydown.enter.self="openRoadmap(rm.id)"
+          @keydown.space.prevent.self="openRoadmap(rm.id)"
+        >
+          <div class="rm-card-strip" />
+          <div class="rm-card-body">
+            <div class="rm-card-top">
+              <div class="rm-card-badges">
+                <span class="rm-status-pill" :class="`st-${cardStatus(rm).key}`">
+                  <i class="rm-dot" />
+                  {{ cardStatus(rm).label }}
+                </span>
+                <span v-if="rm.is_team_shared" class="rm-scope-pill">
+                  <Users :size="11" />
+                  团队
+                </span>
+                <span v-else class="rm-scope-pill muted-scope">个人</span>
+              </div>
+              <div class="rm-card-quick" @click.stop>
+                <button
+                  type="button"
+                  class="rm-icon-btn"
+                  title="Fork 到当前空间"
+                  aria-label="Fork 路线图"
+                  @click="forkRoadmap(rm.id)"
+                >
+                  <GitFork :size="13" />
+                </button>
+                <button
+                  type="button"
+                  class="rm-icon-btn danger"
+                  title="删除路线图"
+                  aria-label="删除路线图"
+                  @click="deleteRoadmap(rm.id)"
+                >
+                  <Trash2 :size="13" />
+                </button>
+              </div>
             </div>
-            <div class="tl-nodes">
-              <span v-for="n in st.nodes" :key="n.id" class="tl-chip" :class="`st-${n.progress_status}`">
-                {{ n.title }}
-                <template v-if="n.estimated_hours"> · {{ n.estimated_hours }}h</template>
+
+            <h3 class="rm-card-title">{{ rm.title }}</h3>
+            <p class="rm-card-desc">
+              {{ stripMarkdown(rm.description) || '点击进入路线图，添加学习阶段、节点与打卡记录。' }}
+            </p>
+
+            <div class="rm-card-progress">
+              <div class="rm-card-progress-meta">
+                <span>已掌握 {{ rm.mastered_count }} / {{ rm.node_count }} 节点</span>
+                <strong class="rm-card-pct">{{ cardPct(rm) }}%</strong>
+              </div>
+              <div class="rm-progress-track sm">
+                <div
+                  class="rm-progress-fill"
+                  :class="`is-${cardStatus(rm).key}`"
+                  :style="{ width: `${cardPct(rm)}%` }"
+                />
+              </div>
+            </div>
+
+            <div class="rm-card-foot">
+              <span class="rm-card-time">{{ formatUpdatedAt(rm.updated_at) }}</span>
+              <span class="rm-card-enter">
+                进入学习
+                <ArrowRight :size="13" class="rm-enter-arrow" />
               </span>
             </div>
           </div>
-        </div>
-        <p v-if="!detail.stages.length" class="muted">暂无阶段，先添加阶段以生成时间轴。</p>
+        </article>
+
+        <button
+          v-if="!searchQuery && statusFilter === 'all'"
+          type="button"
+          class="rm-card-new"
+          @click="openCreatePanel"
+        >
+          <span class="rm-new-icon"><Plus :size="18" /></span>
+          <strong>新建学习路线图</strong>
+          <span>或点击右上角「导入 Markdown」</span>
+        </button>
       </section>
+    </template>
 
-      <div class="add-row">
-        <input v-model="newStageTitle" placeholder="添加阶段/周次（如：Week 1 基础底座）" />
-        <button type="button" class="ghost" @click="createStage">加阶段</button>
-      </div>
-
-      <div class="add-row">
-        <select v-model="newNodeStage">
-          <option value="">未分阶段</option>
-          <option v-for="st in detail.stages" :key="st.id" :value="st.id">{{ st.title }}</option>
-        </select>
-        <input v-model="newNodeTitle" placeholder="学习节点标题" />
-        <select v-model="newNodeDiff">
-          <option value="required">必学</option>
-          <option value="advanced">进阶</option>
-          <option value="project">实战</option>
-          <option value="source_code">源码精读</option>
-        </select>
-        <input v-model.number="newNodeHours" type="number" min="0.5" step="0.5" style="width:76px" placeholder="学时" />
-        <input v-model="newNodeURL" placeholder="可选 GitHub / 外链" />
-        <button type="button" class="primary" @click="createNode">加节点</button>
-      </div>
-
-      <div class="rm-split">
-        <div class="rm-split-main">
-          <section v-for="st in detail.stages" :key="st.id" class="stage-card">
-            <div class="stage-head">
-              <h3>{{ st.title }}</h3>
-              <span class="stage-pct">{{ stageProgress(st).done }}/{{ stageProgress(st).total }} · {{ stageProgress(st).pct }}%</span>
-            </div>
-            <div v-for="node in st.nodes" :key="node.id" class="node-row">
-              <select :value="node.progress_status" @change="updateProgress(node.id, ($event.target as HTMLSelectElement).value)">
-                <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
-              </select>
-              <span class="diff-pill">{{ diffLabels[node.difficulty] }}</span>
-              <strong class="node-title">{{ node.title }}</strong>
-              <span v-if="node.estimated_hours" class="muted"><Clock :size="12" /> {{ node.estimated_hours }}h</span>
-              <a v-for="(res, i) in node.external_resources" :key="i" :href="res.url" target="_blank" rel="noopener noreferrer" class="ext-link">外链</a>
-              <button v-for="docId in node.linked_doc_ids" :key="docId" type="button" class="mini-btn" @click="emit('openDoc', docId)">笔记</button>
-              <button type="button" class="mini-btn" title="AI 生成本节点自测题" @click="openNodeQuiz(node)"><Sparkles :size="11" />自测</button>
-              <button type="button" class="mini-btn" @click="openCheckin(node.id)">打卡</button>
-              <button type="button" class="mini-btn danger" @click="deleteNode(node.id)">删</button>
-            </div>
-          </section>
-
-          <section v-if="detail.unstaged_nodes.length" class="stage-card">
-            <h3>未分阶段节点</h3>
-            <div v-for="node in detail.unstaged_nodes" :key="node.id" class="node-row">
-              <select :value="node.progress_status" @change="updateProgress(node.id, ($event.target as HTMLSelectElement).value)">
-                <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
-              </select>
-              <span class="diff-pill">{{ diffLabels[node.difficulty] }}</span>
-              <strong class="node-title">{{ node.title }}</strong>
-              <button type="button" class="mini-btn" @click="openCheckin(node.id)">打卡</button>
-              <button type="button" class="mini-btn danger" @click="deleteNode(node.id)">删</button>
-            </div>
-          </section>
+    <!-- 详情学习视图 -->
+    <template v-else>
+      <header class="rm-detail-top">
+        <button type="button" class="rm-back-btn" @click="backToOverview">
+          <ArrowLeft :size="14" />
+          返回全部路线图
+        </button>
+        <div v-if="detail" class="rm-head-actions">
+          <div class="rm-seg" role="tablist" aria-label="路线图视图模式">
+            <button type="button" role="tab" :aria-selected="displayMode === 'list'" :class="{ active: displayMode === 'list' }" @click="displayMode = 'list'">清单</button>
+            <button type="button" role="tab" :aria-selected="displayMode === 'graph'" :class="{ active: displayMode === 'graph' }" @click="displayMode = 'graph'">流程图</button>
+            <button type="button" role="tab" :aria-selected="displayMode === 'timeline'" :class="{ active: displayMode === 'timeline' }" @click="displayMode = 'timeline'">时间轴</button>
+          </div>
+          <button type="button" class="primary" @click="openCheckin(null)">
+            <CheckCircle2 :size="14" />
+            学习打卡
+          </button>
+          <button type="button" class="ghost" title="Fork 到当前空间" @click="forkRoadmap(detail.id)">
+            <GitFork :size="14" />
+            Fork
+          </button>
+          <button type="button" class="ghost danger icon-only" title="删除路线图" aria-label="删除路线图" @click="deleteRoadmap(detail.id)">
+            <Trash2 :size="14" />
+          </button>
         </div>
+      </header>
 
-        <aside class="rm-split-side">
-          <section v-if="quizOpen" class="stage-card">
-            <div class="stage-head">
-              <h3><Sparkles :size="13" /> 节点自测 · {{ quizTitle }}</h3>
-              <button type="button" class="mini-btn" @click="quizOpen = false">关闭</button>
+      <div v-if="detailLoading && !detail" class="rm-empty-card">
+        <p class="rm-sub">正在加载路线图详情…</p>
+      </div>
+
+      <template v-else-if="detail">
+        <section class="rm-hero">
+          <div class="rm-hero-top">
+            <div class="rm-hero-title-block">
+              <div class="rm-card-badges">
+                <span class="rm-status-pill" :class="`st-${detailStatus.key}`">
+                  <i class="rm-dot" />
+                  {{ detailStatus.label }}
+                </span>
+                <span v-if="detail.is_team_shared" class="rm-scope-pill">
+                  <Users :size="11" />
+                  团队共享
+                </span>
+                <span v-else class="rm-scope-pill muted-scope">个人路线</span>
+                <span v-if="detail.updated_at" class="rm-card-time">{{ formatUpdatedAt(detail.updated_at) }}</span>
+              </div>
+              <h2>{{ detail.title }}</h2>
+              <!-- eslint-disable-next-line vue/no-v-html -->
+              <div v-if="detail.description" class="rm-md rm-hero-desc" v-html="renderMarkdown(detail.description)" />
             </div>
-            <pre class="quiz-out">{{ quizText || (quizBusy ? 'AI 出题中…' : '') }}</pre>
-          </section>
+            <div class="rm-hero-stats">
+              <strong class="rm-hero-pct">{{ progressPct }}%</strong>
+              <span>{{ detail.mastered_nodes }} / {{ detail.total_nodes }} 已掌握</span>
+            </div>
+          </div>
 
-          <section v-if="checkinOpen" class="stage-card">
-            <h3>提交学习打卡</h3>
-            <div class="checkin-form">
-              <label>时长（分钟）<input v-model.number="checkinMinutes" type="number" min="0" max="1440" /></label>
-              <label>实战产出链接（Commit / PR / Demo URL）<input v-model="checkinArtifact" placeholder="https://github.com/..." /></label>
-              <label>学习心得（Markdown）<textarea v-model="checkinReflection" rows="3" placeholder="记录关键收获与踩坑…" /></label>
-              <label class="save-note-chk"><input v-model="checkinSaveNote" type="checkbox" /> 同步沉淀为正式技术笔记</label>
-              <div class="rm-head-actions">
-                <button type="button" class="ghost" @click="checkinOpen = false">取消</button>
-                <button type="button" class="primary" @click="submitCheckin">提交打卡</button>
+          <div class="rm-progress-track">
+            <div
+              class="rm-progress-fill"
+              :class="`is-${detailStatus.key}`"
+              :style="{ width: `${progressPct}%` }"
+            />
+          </div>
+
+          <div class="rm-hero-toolbar">
+            <button type="button" class="ghost" :class="{ active: stageFormOpen }" @click="toggleStageForm">
+              <Layers :size="14" />
+              {{ stageFormOpen ? '收起阶段表单' : '添加阶段' }}
+            </button>
+            <button type="button" class="ghost" :class="{ active: nodeFormOpen }" @click="toggleNodeForm">
+              <Plus :size="14" />
+              {{ nodeFormOpen ? '收起节点表单' : '添加节点' }}
+            </button>
+          </div>
+        </section>
+
+        <section v-if="stageFormOpen" class="rm-inline-form">
+          <div class="rm-inline-form-head">
+            <strong>添加学习阶段</strong>
+            <button type="button" class="rm-icon-btn" aria-label="关闭" @click="stageFormOpen = false"><X :size="14" /></button>
+          </div>
+          <div class="rm-create-row">
+            <input
+              v-model="newStageTitle"
+              placeholder="阶段或周次名称（如：Week 1 基础底座）"
+              @keydown.enter="createStage"
+              @keydown.escape="stageFormOpen = false"
+            />
+            <button type="button" class="ghost" @click="stageFormOpen = false">取消</button>
+            <button type="button" class="primary" :disabled="!newStageTitle.trim()" @click="createStage">添加阶段</button>
+          </div>
+        </section>
+
+        <section v-if="nodeFormOpen" class="rm-inline-form">
+          <div class="rm-inline-form-head">
+            <strong>添加学习节点</strong>
+            <button type="button" class="rm-icon-btn" aria-label="关闭" @click="nodeFormOpen = false"><X :size="14" /></button>
+          </div>
+          <div class="rm-node-form-grid">
+            <label class="rm-field rm-field-wide">
+              <span>学习节点标题</span>
+              <input v-model="newNodeTitle" placeholder="例如：实现 ReAct Agent 循环" @keydown.enter="createNode" />
+            </label>
+            <label class="rm-field">
+              <span>所属阶段</span>
+              <select v-model="newNodeStage">
+                <option value="">未分阶段</option>
+                <option v-for="st in detail.stages" :key="st.id" :value="st.id">{{ st.title }}</option>
+              </select>
+            </label>
+            <label class="rm-field">
+              <span>难度分级</span>
+              <select v-model="newNodeDiff">
+                <option value="required">必学</option>
+                <option value="advanced">进阶</option>
+                <option value="project">实战</option>
+                <option value="source_code">源码精读</option>
+              </select>
+            </label>
+            <label class="rm-field">
+              <span>预计学时（h）</span>
+              <input v-model.number="newNodeHours" type="number" min="0.5" step="0.5" placeholder="2" />
+            </label>
+            <label class="rm-field rm-field-url">
+              <span>参考链接（可选）</span>
+              <input v-model="newNodeURL" placeholder="https://github.com/..." @keydown.enter="createNode" />
+            </label>
+          </div>
+          <div class="rm-form-actions">
+            <button type="button" class="ghost" @click="nodeFormOpen = false">取消</button>
+            <button type="button" class="primary" :disabled="!newNodeTitle.trim()" @click="createNode">添加节点</button>
+          </div>
+        </section>
+
+        <RoadmapGraph v-if="displayMode === 'graph'" :roadmap-id="detail.id" :nodes="allGraphNodes" />
+
+        <section v-else-if="displayMode === 'timeline'" class="rm-timeline">
+          <div v-for="(st, idx) in detail.stages" :key="st.id" class="rm-tl-item">
+            <div class="rm-tl-rail">
+              <span class="rm-tl-marker">{{ idx + 1 }}</span>
+              <span v-if="idx < detail.stages.length - 1" class="rm-tl-line" />
+            </div>
+            <div class="rm-tl-body">
+              <div class="rm-stage-head">
+                <div class="rm-stage-title-wrap">
+                  <h3>{{ st.title }}</h3>
+                  <!-- eslint-disable-next-line vue/no-v-html -->
+                  <div v-if="st.description" class="rm-md rm-stage-desc" v-html="renderMarkdown(st.description)" />
+                </div>
+                <span class="rm-stage-pct" :class="{ done: sectionProgress(st.nodes).pct === 100 }">
+                  {{ sectionProgress(st.nodes).done }}/{{ sectionProgress(st.nodes).total }} · {{ sectionProgress(st.nodes).pct }}%
+                </span>
+              </div>
+              <div class="rm-tl-nodes">
+                <span v-for="n in st.nodes" :key="n.id" class="rm-tl-chip" :class="`st-${n.progress_status}`">
+                  <i class="rm-dot" />
+                  <span>{{ n.title }}</span>
+                  <small v-if="n.estimated_hours">{{ n.estimated_hours }}h</small>
+                </span>
               </div>
             </div>
-          </section>
+          </div>
+          <div v-if="!detail.stages.length" class="rm-empty-card rm-empty-compact">
+            <p class="rm-sub">暂无阶段，先点击上方「添加阶段」以生成时间轴。</p>
+          </div>
+        </section>
 
-          <section v-if="teamProgress.length" class="stage-card">
-            <h3>团队共学进度看板</h3>
-            <div v-for="m in teamProgress" :key="m.user_id" class="team-row">
-              <strong>{{ m.display_name }}</strong>
-              <div class="team-track"><div class="team-fill" :style="{ width: `${m.total_nodes ? Math.round((m.mastered_count / m.total_nodes) * 100) : 0}%` }" /></div>
-              <span class="muted">已掌握 {{ m.mastered_count }}/{{ m.total_nodes }} · 学习中 {{ m.learning_count }}</span>
+        <div v-else class="rm-split">
+          <div class="rm-split-main">
+            <div v-if="!nodeSections.length" class="rm-empty-card rm-empty-compact">
+              <h3>还没有学习阶段与节点</h3>
+              <p class="rm-sub">点击上方「添加阶段」或「添加节点」，开始拆解学习路径。</p>
             </div>
-          </section>
 
-          <section class="stage-card">
-            <h3>近期打卡记录</h3>
-            <p v-if="!checkins.length" class="muted">暂无打卡记录。</p>
-            <div v-for="c in checkins" :key="c.id" class="checkin-row">
-              <strong>{{ c.checkin_date }} · {{ c.duration_minutes }} 分钟</strong>
-              <p v-if="c.reflection_md">{{ c.reflection_md }}</p>
-              <a v-for="(u, i) in c.artifact_urls" :key="i" :href="u" target="_blank" rel="noopener noreferrer" class="ext-link">{{ u }}</a>
-            </div>
-          </section>
-        </aside>
-      </div>
+            <section v-for="sec in nodeSections" :key="sec.id" class="rm-stage-card">
+              <div class="rm-stage-head">
+                <button
+                  type="button"
+                  class="rm-stage-toggle"
+                  :aria-expanded="!collapsedStages[sec.id]"
+                  @click="toggleStageCollapse(sec.id)"
+                >
+                  <component :is="collapsedStages[sec.id] ? ChevronRight : ChevronDown" :size="15" class="rm-stage-caret" />
+                  <div class="rm-stage-title-wrap">
+                    <h3>{{ sec.title }}</h3>
+                    <!-- eslint-disable-next-line vue/no-v-html -->
+                    <div v-if="sec.description" class="rm-md rm-stage-desc" v-html="renderMarkdown(sec.description)" />
+                  </div>
+                </button>
+                <div class="rm-stage-meta">
+                  <div class="rm-stage-bar" :title="`完成 ${sectionProgress(sec.nodes).pct}%`">
+                    <div class="rm-stage-bar-fill" :style="{ width: `${sectionProgress(sec.nodes).pct}%` }" />
+                  </div>
+                  <span class="rm-stage-pct" :class="{ done: sectionProgress(sec.nodes).pct === 100 && sec.nodes.length > 0 }">
+                    {{ sectionProgress(sec.nodes).done }}/{{ sectionProgress(sec.nodes).total }} · {{ sectionProgress(sec.nodes).pct }}%
+                  </span>
+                  <button
+                    type="button"
+                    class="rm-icon-btn"
+                    title="在此阶段添加节点"
+                    aria-label="在此阶段添加节点"
+                    @click="openNodeFormForStage(sec.id)"
+                  >
+                    <Plus :size="14" />
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="!collapsedStages[sec.id]" class="rm-node-list">
+                <p v-if="!sec.nodes.length" class="rm-stage-empty">当前阶段暂无学习节点，点击右上角「+」添加。</p>
+                <div
+                  v-for="node in sec.nodes"
+                  :key="node.id"
+                  class="rm-node-item"
+                  :class="`st-${node.progress_status}`"
+                >
+                  <div class="rm-node-content">
+                    <div class="rm-node-topline">
+                      <select
+                        class="rm-status-select"
+                        :class="`st-${node.progress_status}`"
+                        :value="node.progress_status"
+                        aria-label="学习状态"
+                        @change="updateProgress(node.id, ($event.target as HTMLSelectElement).value)"
+                      >
+                        <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
+                      </select>
+                      <span class="rm-diff-pill" :class="`df-${node.difficulty}`">{{ diffLabels[node.difficulty] || node.difficulty }}</span>
+                      <strong class="rm-node-title">{{ node.title }}</strong>
+                    </div>
+
+                    <!-- eslint-disable-next-line vue/no-v-html -->
+                    <div v-if="node.goal_md" class="rm-md rm-node-goal" v-html="renderMarkdown(node.goal_md)" />
+
+                    <div
+                      v-if="node.estimated_hours || node.external_resources.some((r) => safeExternalUrl(r.url)) || node.linked_doc_ids.length"
+                      class="rm-node-meta"
+                    >
+                      <span v-if="node.estimated_hours" class="rm-meta-chip">
+                        <Clock :size="11" />
+                        {{ node.estimated_hours }}h
+                      </span>
+                      <template v-for="(res, i) in node.external_resources" :key="i">
+                        <a
+                          v-if="safeExternalUrl(res.url)"
+                          :href="safeExternalUrl(res.url)!"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="rm-ext-chip"
+                          :title="res.url"
+                        >
+                          <ExternalLink :size="11" />
+                          <span>{{ res.title || '参考外链' }}</span>
+                        </a>
+                      </template>
+                      <button
+                        v-for="docId in node.linked_doc_ids"
+                        :key="docId"
+                        type="button"
+                        class="rm-note-chip"
+                        @click="emit('openDoc', docId)"
+                      >
+                        <FileText :size="11" />
+                        关联笔记
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="rm-node-actions">
+                    <button type="button" class="rm-mini-btn" title="AI 生成本节点自测题" @click="openNodeQuiz(node)">
+                      <Sparkles :size="12" />
+                      <span>自测</span>
+                    </button>
+                    <button type="button" class="rm-mini-btn" @click="openCheckin(node.id)">打卡</button>
+                    <button
+                      type="button"
+                      class="rm-mini-btn icon danger"
+                      title="删除节点"
+                      aria-label="删除节点"
+                      @click="deleteNode(node.id)"
+                    >
+                      <Trash2 :size="12" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <aside class="rm-split-side">
+            <section v-if="quizOpen" class="rm-side-card rm-quiz-card">
+              <div class="rm-side-head">
+                <h3><Sparkles :size="13" class="rm-spark" /> 节点自测</h3>
+                <button type="button" class="rm-icon-btn" aria-label="关闭自测" @click="quizOpen = false"><X :size="13" /></button>
+              </div>
+              <p class="rm-quiz-target">{{ quizTitle }}</p>
+              <!-- eslint-disable-next-line vue/no-v-html -->
+              <div v-if="quizText" class="rm-md rm-quiz-out" v-html="renderMarkdown(quizText)" />
+              <p v-else-if="quizBusy" class="rm-sub">AI 正在生成自测题…</p>
+            </section>
+
+            <section v-if="checkinOpen" class="rm-side-card">
+              <div class="rm-side-head">
+                <h3>提交学习打卡</h3>
+                <button type="button" class="rm-icon-btn" aria-label="关闭打卡表单" @click="checkinOpen = false"><X :size="13" /></button>
+              </div>
+              <div class="rm-checkin-form">
+                <label class="rm-field">
+                  <span>时长（分钟）</span>
+                  <input v-model.number="checkinMinutes" type="number" min="0" max="1440" />
+                </label>
+                <label class="rm-field">
+                  <span>实战产出链接（Commit / PR / Demo URL）</span>
+                  <input v-model="checkinArtifact" placeholder="https://github.com/..." />
+                </label>
+                <label class="rm-field">
+                  <span>学习心得（Markdown）</span>
+                  <textarea v-model="checkinReflection" rows="3" placeholder="记录关键收获与踩坑…" />
+                </label>
+                <label class="rm-save-chk">
+                  <input v-model="checkinSaveNote" type="checkbox" />
+                  <span>同步沉淀为正式技术笔记</span>
+                </label>
+                <div class="rm-form-actions">
+                  <button type="button" class="ghost" @click="checkinOpen = false">取消</button>
+                  <button type="button" class="primary" @click="submitCheckin">提交打卡</button>
+                </div>
+              </div>
+            </section>
+
+            <section v-if="teamProgress.length" class="rm-side-card">
+              <div class="rm-side-head">
+                <h3>团队共学进度看板</h3>
+                <span class="rm-count-pill sm">{{ teamProgress.length }}</span>
+              </div>
+              <div class="rm-team-list">
+                <div v-for="m in teamProgress" :key="m.user_id" class="rm-team-item">
+                  <div class="rm-team-top">
+                    <span class="rm-team-user">
+                      <span class="rm-avatar">{{ memberInitial(m.display_name) }}</span>
+                      <strong>{{ m.display_name }}</strong>
+                    </span>
+                    <span class="rm-team-nums" :title="`已掌握 ${m.mastered_count}/${m.total_nodes} · 学习中 ${m.learning_count}`">
+                      {{ m.mastered_count }}/{{ m.total_nodes }} · {{ memberPct(m) }}%
+                    </span>
+                  </div>
+                  <div class="rm-team-track">
+                    <div class="rm-team-fill" :style="{ width: `${memberPct(m)}%` }" />
+                  </div>
+                  <span v-if="m.learning_count" class="rm-team-sub">学习中 {{ m.learning_count }} 个节点</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="rm-side-card">
+              <div class="rm-side-head">
+                <h3>近期打卡记录</h3>
+                <span v-if="checkins.length" class="rm-count-pill sm">{{ checkins.length }}</span>
+              </div>
+              <p v-if="!checkins.length" class="rm-sub">暂无打卡记录，点击右上角「学习打卡」开始记录。</p>
+              <div v-else class="rm-checkin-list">
+                <div v-for="c in checkins" :key="c.id" class="rm-checkin-item">
+                  <div class="rm-checkin-top">
+                    <strong>{{ c.checkin_date }}</strong>
+                    <span class="rm-meta-chip">{{ c.duration_minutes }} 分钟</span>
+                  </div>
+                  <!-- eslint-disable-next-line vue/no-v-html -->
+                  <div v-if="c.reflection_md" class="rm-md rm-checkin-md" v-html="renderMarkdown(c.reflection_md)" />
+                  <template v-for="(u, i) in c.artifact_urls" :key="i">
+                    <a
+                      v-if="safeExternalUrl(u)"
+                      :href="safeExternalUrl(u)!"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="rm-ext-chip"
+                    >
+                      <ExternalLink :size="11" />
+                      <span>{{ u }}</span>
+                    </a>
+                  </template>
+                </div>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </template>
     </template>
-    <p v-else class="muted">还没有学习路线图，在上方输入标题创建第一条技术栈学习路径。</p>
+
+    <RoadmapImportModal
+      :open="importOpen"
+      :space-id="props.spaceId"
+      @close="importOpen = false"
+      @imported="onRoadmapImported"
+    />
   </div>
 </template>
 
 <style scoped>
-.rm-wrap { display: grid; gap: 14px; }
-.rm-create-bar, .add-row, .rm-head-actions, .rm-tabs { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.rm-create-bar input { flex: 1; min-width: 220px; }
-.rm-tabs button { border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary); border-radius: 999px; padding: 5px 12px; cursor: pointer; font-size: 13px; }
-.rm-tabs button.active { border-color: var(--accent-primary); color: var(--accent-primary); }
-.rm-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-.rm-head h2 { margin: 0; }
-.progress-bar { height: 8px; border-radius: 999px; background: var(--bg-elevated); overflow: hidden; }
-.progress-bar .fill { height: 100%; background: var(--accent-success); transition: width 0.2s; }
-.rm-split { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
-.rm-split-main, .rm-split-side { display: grid; gap: 14px; min-width: 0; }
-@media (max-width: 1100px) { .rm-split { grid-template-columns: 1fr; } }
-.stage-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px; display: grid; gap: 8px; }
-.stage-card h3 { margin: 0; font-size: 15px; }
-.stage-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.stage-pct { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent-success) 14%, transparent); color: var(--accent-success); }
-.save-note-chk { display: flex !important; align-items: center; gap: 6px; font-size: 12px; color: var(--text-primary) !important; }
-.node-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 8px; background: var(--bg-canvas); border-radius: 8px; font-size: 13px; }
-.node-title { flex: 1; min-width: 140px; }
-.diff-pill { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--bg-elevated); color: var(--accent-primary); }
-.ext-link { color: var(--accent-primary); font-size: 12px; }
-.mini-btn { border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
-.mini-btn.danger, .ghost.danger { color: #f87171; }
-.checkin-form { display: grid; gap: 8px; }
-.checkin-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-muted); }
-.checkin-row { border-top: 1px solid var(--border-subtle); padding-top: 8px; font-size: 13px; }
-.checkin-row p { margin: 4px 0; white-space: pre-wrap; }
-input, select, textarea { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
-.primary, .ghost { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
-.primary { border: 0; background: var(--accent-primary); color: #fff; }
-.ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); }
-.muted { color: var(--text-muted); font-size: 13px; margin: 0; display: inline-flex; align-items: center; gap: 4px; }
-.rm-err { margin: 0; color: #f87171; font-size: 13px; }
-.hm-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-.hm-head strong { display: inline-flex; align-items: center; gap: 5px; color: var(--accent-warning); }
-.hm-scroll { overflow-x: auto; padding-bottom: 2px; }
-.hm-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 10px); grid-auto-columns: 10px; gap: 3px; width: max-content; }
-.hm-cell { width: 10px; height: 10px; border-radius: 2px; background: var(--bg-elevated); }
-.hm-cell.lv-1 { background: color-mix(in srgb, var(--accent-success) 30%, var(--bg-elevated)); }
-.hm-cell.lv-2 { background: color-mix(in srgb, var(--accent-success) 55%, var(--bg-elevated)); }
-.hm-cell.lv-3 { background: color-mix(in srgb, var(--accent-success) 80%, var(--bg-elevated)); }
-.hm-cell.lv-4 { background: var(--accent-success); }
-.team-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 12px; }
-.team-track { height: 7px; border-radius: 999px; background: var(--bg-elevated); overflow: hidden; }
-.team-fill { height: 100%; background: var(--accent-primary); }
-.ghost.active { border-color: var(--accent-primary); color: var(--accent-primary); }
-.weekly-goal { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
-.goal-input { width: 64px; padding: 3px 6px; font-size: 12px; }
-.goal-track { flex: 1; min-width: 120px; height: 6px; border-radius: 999px; background: var(--bg-elevated); overflow: hidden; }
-.goal-fill { height: 100%; background: var(--accent-primary); transition: width 0.2s; }
-.timeline-wrap { display: grid; gap: 10px; }
-.tl-item { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: start; }
-.tl-marker { width: 28px; height: 28px; border-radius: 999px; background: var(--accent-primary); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
-.tl-body { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
-.tl-nodes { display: flex; flex-wrap: wrap; gap: 6px; }
-.tl-chip { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); }
-.tl-chip.st-mastered { border-color: var(--accent-success); color: var(--accent-success); }
-.tl-chip.st-learning { border-color: var(--accent-primary); color: var(--accent-primary); }
-.quiz-out { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.55; max-height: 360px; overflow: auto; font-family: inherit; }
+.rm-wrap {
+  container-type: inline-size;
+  max-width: 1160px;
+  width: 100%;
+  margin: 0 auto;
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+
+.rm-err {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent-danger) 35%, transparent);
+  background: var(--accent-danger-soft);
+  color: var(--accent-danger);
+  font-size: 13px;
+}
+
+.rm-notice {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 35%, transparent);
+  background: var(--accent-warning-soft);
+  color: var(--accent-warning);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* 总览头部 */
+.rm-overview-head,
+.rm-detail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rm-title-group {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.rm-title-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 22%, transparent);
+  color: var(--accent-primary);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.rm-title-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rm-title-text h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.rm-sub {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.rm-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-count-pill.sm {
+  height: 18px;
+  min-width: 18px;
+  padding: 0 6px;
+  font-size: 10.5px;
+}
+
+.rm-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 新建栏 / 展开表单 */
+.rm-create-panel,
+.rm-inline-form {
+  background: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, var(--border-subtle));
+  border-radius: var(--radius-md);
+  padding: 13px 15px;
+  display: grid;
+  gap: 10px;
+  box-shadow: var(--shadow-xs);
+}
+
+.rm-inline-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.rm-create-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rm-create-row input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.rm-node-form-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rm-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.rm-field-wide {
+  grid-column: span 2;
+}
+
+.rm-field-url {
+  grid-column: span 3;
+}
+
+.rm-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 统计与热力图卡片 */
+.rm-stats-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 15px;
+  display: grid;
+  gap: 12px;
+  box-shadow: var(--shadow-xs);
+  min-width: 0;
+}
+
+.rm-stats-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.rm-stats-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.rm-streak-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-warning-soft);
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 28%, transparent);
+  color: var(--accent-warning);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rm-stat-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-subtle);
+}
+
+.rm-stat-muted {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.rm-stat-muted strong {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-weekly-inline {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rm-goal-input {
+  width: 58px;
+  padding: 3px 6px;
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-goal-track {
+  width: 96px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.rm-goal-fill {
+  height: 100%;
+  background: var(--accent-primary);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.rm-weekly-pct {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-hm-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.rm-hm-toggle:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.rm-hm-caret {
+  transition: transform 0.18s ease;
+}
+
+.rm-hm-caret.open {
+  transform: rotate(180deg);
+}
+
+.rm-hm-drawer {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rm-hm-scroll {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.rm-hm-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 11px);
+  grid-auto-columns: 11px;
+  gap: 3px;
+  width: max-content;
+}
+
+.rm-hm-cell {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--border-subtle) 42%, var(--bg-canvas));
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+}
+
+.rm-hm-cell.lv-1 {
+  background: color-mix(in srgb, var(--accent-success) 32%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--accent-success) 38%, transparent);
+}
+
+.rm-hm-cell.lv-2 {
+  background: color-mix(in srgb, var(--accent-success) 56%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--accent-success) 58%, transparent);
+}
+
+.rm-hm-cell.lv-3 {
+  background: color-mix(in srgb, var(--accent-success) 80%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--accent-success) 82%, transparent);
+}
+
+.rm-hm-cell.lv-4 {
+  background: var(--accent-success);
+  border-color: var(--accent-success);
+}
+
+.rm-hm-legend {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* 筛选条与分段控件 */
+.rm-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.rm-search-box {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 8px 0 11px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  flex: 1;
+  min-width: 210px;
+  max-width: 380px;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.rm-search-box:focus-within {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.rm-search-box input {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  box-shadow: none;
+}
+
+.rm-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.rm-seg button {
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.rm-seg button:hover {
+  color: var(--text-primary);
+}
+
+.rm-seg button.active {
+  background: var(--bg-surface);
+  color: var(--accent-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+
+/* 卡片网格 */
+.rm-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.rm-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 208px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  cursor: pointer;
+  outline: none;
+  box-shadow: var(--shadow-xs);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.rm-card:hover,
+.rm-card:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--accent-primary);
+  box-shadow: var(--shadow-sm), 0 0 0 3px var(--accent-soft);
+}
+
+.rm-card-strip {
+  height: 3px;
+  width: 100%;
+  background: var(--border-subtle);
+}
+
+.rm-card.is-learning .rm-card-strip {
+  background: var(--accent-primary);
+}
+
+.rm-card.is-done .rm-card-strip {
+  background: var(--accent-success);
+}
+
+.rm-card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px 16px 13px;
+  min-width: 0;
+}
+
+.rm-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rm-card-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rm-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.rm-status-pill.st-learning {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  border-color: color-mix(in srgb, var(--accent-primary) 26%, transparent);
+}
+
+.rm-status-pill.st-done {
+  background: var(--accent-success-soft);
+  color: var(--accent-success);
+  border-color: color-mix(in srgb, var(--accent-success) 26%, transparent);
+}
+
+.rm-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.rm-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--accent-purple-soft);
+  color: var(--accent-purple);
+}
+
+.rm-scope-pill.muted-scope {
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+}
+
+.rm-card-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.65;
+  transition: opacity 0.14s ease;
+  flex-shrink: 0;
+}
+
+.rm-card:hover .rm-card-quick,
+.rm-card:focus-within .rm-card-quick {
+  opacity: 1;
+}
+
+.rm-card-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.rm-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.rm-card-progress {
+  margin-top: auto;
+  padding-top: 6px;
+  display: grid;
+  gap: 6px;
+}
+
+.rm-card-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-card-pct {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.rm-progress-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.rm-progress-track.sm {
+  height: 6px;
+  border: 0;
+}
+
+.rm-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  transition: width 0.25s ease;
+}
+
+.rm-progress-fill.is-done {
+  background: var(--accent-success);
+}
+
+.rm-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.rm-card-time {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.rm-card-enter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-primary);
+  white-space: nowrap;
+}
+
+.rm-enter-arrow {
+  transition: transform 0.16s ease;
+}
+
+.rm-card:hover .rm-enter-arrow {
+  transform: translateX(3px);
+}
+
+.rm-card-new {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 208px;
+  padding: 20px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-surface) 60%, transparent);
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.rm-card-new:hover {
+  border-color: var(--accent-primary);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+.rm-new-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  display: grid;
+  place-items: center;
+  transition: background-color 0.15s ease;
+}
+
+.rm-card-new:hover .rm-new-icon {
+  background: var(--bg-surface);
+}
+
+.rm-card-new strong {
+  font-size: 13.5px;
+}
+
+.rm-card-new span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* 空态卡片 */
+.rm-empty-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 40px 24px;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  box-shadow: var(--shadow-xs);
+}
+
+.rm-empty-card.rm-empty-compact {
+  padding: 28px 20px;
+}
+
+.rm-empty-card h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.rm-empty-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 22%, transparent);
+  color: var(--accent-primary);
+  display: grid;
+  place-items: center;
+  margin-bottom: 2px;
+}
+
+/* 详情视图 */
+.rm-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.rm-back-btn:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+  background: var(--accent-soft);
+}
+
+.rm-hero {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 20px 22px 16px;
+  display: grid;
+  gap: 14px;
+  box-shadow: var(--shadow-xs);
+  min-width: 0;
+}
+
+.rm-hero-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 16px;
+  min-width: 0;
+}
+
+.rm-hero-title-block {
+  display: grid;
+  gap: 8px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.rm-hero-title-block h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.rm-hero-stats {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-hero-pct {
+  font-size: 24px;
+  line-height: 1.1;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.rm-hero-stats span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.rm-hero-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+/* Markdown 内容安全排版 */
+.rm-md {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.rm-md :deep(p) {
+  margin: 0 0 4px;
+}
+
+.rm-md :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.rm-md :deep(strong) {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.rm-md :deep(code) {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.rm-md :deep(a) {
+  color: var(--accent-primary);
+  text-decoration: none;
+}
+
+.rm-md :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.rm-md :deep(ul),
+.rm-md :deep(ol) {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.rm-hero-desc {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.rm-stage-desc {
+  font-size: 12px;
+}
+
+.rm-node-goal {
+  font-size: 12px;
+}
+
+.rm-checkin-md {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+/* 详情主侧分栏（基于容器宽度自适应，避免右侧 AI 栏展开时挤爆） */
+.rm-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 296px;
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+
+.rm-split-main,
+.rm-split-side {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* 阶段卡片 */
+.rm-stage-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  box-shadow: var(--shadow-xs);
+}
+
+.rm-stage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rm-stage-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.rm-stage-caret {
+  margin-top: 3px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.rm-stage-title-wrap {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.rm-stage-title-wrap h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+
+.rm-stage-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
+.rm-stage-bar {
+  width: 56px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.rm-stage-bar-fill {
+  height: 100%;
+  background: var(--accent-success);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.rm-stage-pct {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.rm-stage-pct.done {
+  background: var(--accent-success-soft);
+  color: var(--accent-success);
+}
+
+.rm-stage-empty {
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* 节点行 */
+.rm-node-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rm-node-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  min-width: 0;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.rm-node-item:hover {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-canvas));
+}
+
+.rm-node-item.st-learning {
+  border-left-color: var(--accent-primary);
+}
+
+.rm-node-item.st-mastered {
+  border-left-color: var(--accent-success);
+  opacity: 0.88;
+}
+
+.rm-node-item.st-review {
+  border-left-color: var(--accent-warning);
+}
+
+.rm-node-content {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.rm-node-topline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rm-status-select {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.rm-status-select.st-learning {
+  border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+.rm-status-select.st-mastered {
+  border-color: color-mix(in srgb, var(--accent-success) 40%, transparent);
+  background: var(--accent-success-soft);
+  color: var(--accent-success);
+}
+
+.rm-status-select.st-review {
+  border-color: color-mix(in srgb, var(--accent-warning) 40%, transparent);
+  background: var(--accent-warning-soft);
+  color: var(--accent-warning);
+}
+
+.rm-diff-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.rm-diff-pill.df-required {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+.rm-diff-pill.df-advanced {
+  background: var(--accent-purple-soft);
+  color: var(--accent-purple);
+}
+
+.rm-diff-pill.df-project {
+  background: var(--accent-warning-soft);
+  color: var(--accent-warning);
+}
+
+.rm-diff-pill.df-source_code {
+  background: var(--accent-success-soft);
+  color: var(--accent-success);
+}
+
+.rm-node-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.rm-node-item.st-mastered .rm-node-title {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.rm-node-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rm-meta-chip,
+.rm-ext-chip,
+.rm-note-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+.rm-meta-chip {
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-ext-chip {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent-primary);
+  text-decoration: none;
+  overflow: hidden;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.rm-ext-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rm-ext-chip:hover {
+  border-color: var(--accent-primary);
+  background: var(--accent-soft);
+}
+
+.rm-note-chip {
+  border: 1px solid color-mix(in srgb, var(--accent-purple) 30%, transparent);
+  background: var(--accent-purple-soft);
+  color: var(--accent-purple);
+  cursor: pointer;
+}
+
+.rm-node-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.rm-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.rm-mini-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.rm-mini-btn.icon {
+  width: 26px;
+  padding: 0;
+}
+
+.rm-mini-btn.danger:hover {
+  border-color: color-mix(in srgb, var(--accent-danger) 40%, transparent);
+  background: var(--accent-danger-soft);
+  color: var(--accent-danger);
+}
+
+/* 右侧辅助卡片 */
+.rm-side-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px 15px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  box-shadow: var(--shadow-xs);
+}
+
+.rm-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rm-side-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rm-spark {
+  color: var(--accent-primary);
+}
+
+.rm-quiz-card {
+  border-color: color-mix(in srgb, var(--accent-primary) 35%, var(--border-subtle));
+}
+
+.rm-quiz-target {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-primary);
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+}
+
+.rm-quiz-out {
+  max-height: 360px;
+  overflow: auto;
+  color: var(--text-primary);
+}
+
+.rm-checkin-form {
+  display: grid;
+  gap: 10px;
+}
+
+.rm-save-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.rm-team-list {
+  display: grid;
+  gap: 11px;
+}
+
+.rm-team-item {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.rm-team-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rm-team-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.rm-team-user strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rm-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.rm-team-nums {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-team-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.rm-team-fill {
+  height: 100%;
+  background: var(--accent-primary);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.rm-team-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.rm-checkin-list {
+  display: grid;
+  gap: 10px;
+}
+
+.rm-checkin-item {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.rm-checkin-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.rm-checkin-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+/* 时间轴视图 */
+.rm-timeline {
+  display: grid;
+  gap: 12px;
+}
+
+.rm-tl-item {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.rm-tl-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.rm-tl-marker {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.rm-tl-line {
+  width: 2px;
+  flex: 1;
+  background: var(--border-subtle);
+  border-radius: 99px;
+}
+
+.rm-tl-body {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  box-shadow: var(--shadow-xs);
+}
+
+.rm-tl-nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rm-tl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.rm-tl-chip .rm-dot {
+  color: var(--text-muted);
+}
+
+.rm-tl-chip small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.rm-tl-chip.st-mastered {
+  border-color: color-mix(in srgb, var(--accent-success) 38%, transparent);
+  background: var(--accent-success-soft);
+  color: var(--accent-success);
+}
+
+.rm-tl-chip.st-mastered .rm-dot {
+  color: var(--accent-success);
+}
+
+.rm-tl-chip.st-learning {
+  border-color: color-mix(in srgb, var(--accent-primary) 38%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+.rm-tl-chip.st-learning .rm-dot {
+  color: var(--accent-primary);
+}
+
+.rm-tl-chip.st-review {
+  border-color: color-mix(in srgb, var(--accent-warning) 38%, transparent);
+  background: var(--accent-warning-soft);
+  color: var(--accent-warning);
+}
+
+.rm-tl-chip.st-review .rm-dot {
+  color: var(--accent-warning);
+}
+
+/* 通用按钮与表单控件 */
+input,
+select,
+textarea {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  min-width: 0;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.primary,
+.ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: filter 0.14s ease, border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.primary {
+  border: 1px solid var(--accent-primary);
+  background: var(--accent-primary);
+  color: #fff;
+}
+
+.primary:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ghost {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.ghost:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.ghost.active {
+  border-color: var(--accent-primary);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+.ghost.danger {
+  color: var(--accent-danger);
+}
+
+.ghost.danger:hover {
+  border-color: color-mix(in srgb, var(--accent-danger) 40%, transparent);
+  background: var(--accent-danger-soft);
+}
+
+.ghost.icon-only {
+  width: 32px;
+  padding: 0;
+}
+
+.rm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.rm-icon-btn:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.rm-icon-btn.danger:hover {
+  background: var(--accent-danger-soft);
+  color: var(--accent-danger);
+}
+
+/* 容器查询：跟随工作区主面板实际宽度自适应 */
+@container (max-width: 860px) {
+  .rm-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rm-node-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rm-field-wide,
+  .rm-field-url {
+    grid-column: span 2;
+  }
+}
+
+@container (max-width: 600px) {
+  .rm-node-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rm-field-wide,
+  .rm-field-url {
+    grid-column: span 1;
+  }
+  .rm-node-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rm-node-actions {
+    justify-content: flex-end;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .rm-stage-bar {
+    display: none;
+  }
+  .rm-hero-stats {
+    justify-items: start;
+    width: 100%;
+    grid-auto-flow: column;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .rm-card-quick {
+    opacity: 1;
+  }
+  .rm-stat-sep {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .rm-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rm-node-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rm-field-wide,
+  .rm-field-url {
+    grid-column: span 1;
+  }
+  .rm-card-quick {
+    opacity: 1;
+  }
+}
 </style>
