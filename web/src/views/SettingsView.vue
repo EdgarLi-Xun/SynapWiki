@@ -9,6 +9,7 @@ import BackupsPanel from '../components/settings/BackupsPanel.vue'
 import SecurityPanel from '../components/settings/SecurityPanel.vue'
 import AppearanceUsagePanel from '../components/settings/AppearanceUsagePanel.vue'
 import GitSyncPanel from '../components/settings/GitSyncPanel.vue'
+import { confirmDialog } from '../components/ui/dialog'
 
 type ModelType = 'chat' | 'embedding' | 'rerank' | 'vlm'
 
@@ -200,7 +201,13 @@ async function setDefault(item: PublicModel) {
 }
 
 async function removeModel(item: PublicModel) {
-  if (!window.confirm(`确认删除模型「${item.name}」？`)) return
+  const confirmed = await confirmDialog({
+    title: '删除模型配置',
+    message: `确认删除模型「${item.name}」？`,
+    confirmText: '确认删除',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   error.value = ''
   try {
     await api(`/api/v1/models/${item.id}`, { method: 'DELETE' })

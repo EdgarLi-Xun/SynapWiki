@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { Copy, KeyRound, Plus, Trash2 } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import { useSpaceStore } from '../../stores/space'
+import { confirmDialog } from '../ui/dialog'
 
 type TokenView = {
   id: string
@@ -101,7 +102,14 @@ async function createToken() {
 }
 
 async function revoke(item: TokenView) {
-  if (!window.confirm(`确认吊销令牌「${item.name}」？吊销后关联 MCP 客户端将立即失效。`)) return
+  const confirmed = await confirmDialog({
+    title: '吊销访问令牌',
+    message: `确认吊销令牌「${item.name}」？`,
+    detail: '吊销后关联 MCP 客户端将立即失效。',
+    confirmText: '确认吊销',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   err.value = ''
   try {
     await api(`/api/v1/tokens/${item.id}`, { method: 'DELETE' })

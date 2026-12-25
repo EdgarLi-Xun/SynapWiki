@@ -21,6 +21,9 @@ html[data-mode='dark'] {
   --text-muted: #94a3b8;
   --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.5);
   --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.32);
+  --dialog-backdrop: rgba(3, 7, 18, 0.62);
+  --btn-warning-bg: #f59e0b;
+  --btn-warning-text: #0f172a;
 }
 
 html[data-mode='light'] {
@@ -45,6 +48,9 @@ html[data-mode='light'] {
   --text-muted: #64748b;
   --shadow-lg: 0 24px 60px rgba(15, 23, 42, 0.14);
   --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --dialog-backdrop: rgba(15, 23, 42, 0.38);
+  --btn-warning-bg: #b45309;
+  --btn-warning-text: #ffffff;
 }
 
 html[data-preset='midnight'] {
@@ -76,6 +82,9 @@ html[data-preset='paper'] {
   --accent-soft: rgba(180, 83, 9, 0.12);
   --shadow-lg: 0 24px 60px rgba(31, 41, 51, 0.14);
   --shadow-md: 0 8px 24px rgba(31, 41, 51, 0.08);
+  --dialog-backdrop: rgba(31, 41, 51, 0.36);
+  --btn-warning-bg: #b45309;
+  --btn-warning-text: #ffffff;
 }
 
 * {

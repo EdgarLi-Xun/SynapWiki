@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { BookOpen, Bot, Download, FileCode2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, ListTree, Map, Menu, Moon, Plus, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
+import { BookOpen, Bot, Download, FileCode2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Plus, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
@@ -20,6 +20,7 @@ import InboxModal from '../components/modals/InboxModal.vue'
 import TemplatesModal from '../components/modals/TemplatesModal.vue'
 import RevisionsModal from '../components/modals/RevisionsModal.vue'
 import DocCollabSection from '../components/doc-collab/DocCollabSection.vue'
+import { confirmDialog, promptDialog, useEscapeLayer } from '../components/ui/dialog'
 
 type DocumentDetail = {
   id: string
@@ -63,12 +64,18 @@ const importOpen = ref(false)
 const shareOpen = ref(false)
 const shareTarget = ref<'space' | 'document'>('space')
 const exportMenuOpen = ref(false)
+const exportBtnRef = ref<HTMLButtonElement | null>(null)
+const exportMenuStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' })
+const mobileMoreOpen = ref(false)
+const mobileMoreBtnRef = ref<HTMLButtonElement | null>(null)
+const mobileMoreStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' })
 const scanModalOpen = ref(false)
 const scanModalResult = ref<SecretScanResult | null>(null)
 const scanModalTitle = ref('')
 const scanBypassAction = ref<(() => Promise<void>) | null>(null)
 const pendingQuestion = ref('')
 const mobileSidebarOpen = ref(false)
+const mobileQaOpen = ref(false)
 const keys = useMagicKeys()
 whenever(() => Boolean(keys.Ctrl_K?.value || keys.Meta_K?.value), () => {
   paletteOpen.value = true
@@ -182,8 +189,84 @@ async function onSearchSelect(hit: SearchHit) {
 
 function askFromPalette(q: string) {
   qaOpen.value = true
+  if (window.innerWidth <= 960) {
+    mobileSidebarOpen.value = false
+    mobileMoreOpen.value = false
+    mobileQaOpen.value = true
+  }
   pendingQuestion.value = q
 }
+
+function toggleMobileSidebar() {
+  const next = !mobileSidebarOpen.value
+  mobileSidebarOpen.value = next
+  if (next) {
+    mobileQaOpen.value = false
+    mobileMoreOpen.value = false
+    exportMenuOpen.value = false
+  }
+}
+
+function toggleMobileQa() {
+  const next = !mobileQaOpen.value
+  mobileQaOpen.value = next
+  if (next) {
+    mobileSidebarOpen.value = false
+    mobileMoreOpen.value = false
+    exportMenuOpen.value = false
+  }
+}
+
+function closeMobileDrawers() {
+  mobileSidebarOpen.value = false
+  mobileQaOpen.value = false
+}
+
+function onQaCollapse() {
+  if (mobileQaOpen.value) {
+    mobileQaOpen.value = false
+    return
+  }
+  qaOpen.value = false
+}
+
+function computePopoverPosition(anchor: HTMLElement | null, menuWidth: number, estHeight: number) {
+  const margin = 8
+  if (!anchor) return { top: '56px', left: `${margin}px` }
+  const rect = anchor.getBoundingClientRect()
+  const maxLeft = Math.max(margin, window.innerWidth - menuWidth - margin)
+  const left = Math.min(Math.max(margin, rect.right - menuWidth), maxLeft)
+  const maxTop = Math.max(margin, window.innerHeight - estHeight - margin)
+  const top = Math.min(Math.max(margin, rect.bottom + 6), maxTop)
+  return { top: `${top}px`, left: `${left}px` }
+}
+
+function toggleExportMenu() {
+  const next = !exportMenuOpen.value
+  mobileMoreOpen.value = false
+  if (next) {
+    exportMenuStyle.value = computePopoverPosition(exportBtnRef.value, 220, hasActiveDoc.value ? 260 : 60)
+  }
+  exportMenuOpen.value = next
+}
+
+function toggleMobileMore() {
+  const next = !mobileMoreOpen.value
+  exportMenuOpen.value = false
+  if (next) {
+    mobileMoreStyle.value = computePopoverPosition(mobileMoreBtnRef.value, 228, 360)
+  }
+  mobileMoreOpen.value = next
+}
+
+function openMobileAction(action: () => void) {
+  mobileMoreOpen.value = false
+  action()
+}
+
+useEscapeLayer(() => exportMenuOpen.value, () => { exportMenuOpen.value = false }, 65)
+useEscapeLayer(() => mobileMoreOpen.value, () => { mobileMoreOpen.value = false }, 65)
+useEscapeLayer(() => mobileSidebarOpen.value || mobileQaOpen.value, closeMobileDrawers, 55)
 
 async function onSavedNote(docId: string) {
   await loadTree()
@@ -279,14 +362,31 @@ function printDoc() {
 
 function onDocClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null
-  if (exportMenuOpen.value && target && !target.closest('.export-wrap')) {
+  if (exportMenuOpen.value && target && !target.closest('.export-wrap') && !target.closest('.export-menu')) {
     exportMenuOpen.value = false
   }
+  if (mobileMoreOpen.value && target && !target.closest('.mobile-more-wrap') && !target.closest('.mobile-more-menu')) {
+    mobileMoreOpen.value = false
+  }
 }
-onMounted(() => window.addEventListener('click', onDocClick))
+
+function onViewportChange() {
+  exportMenuOpen.value = false
+  mobileMoreOpen.value = false
+  if (window.innerWidth > 960) {
+    mobileSidebarOpen.value = false
+    mobileQaOpen.value = false
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('click', onDocClick)
+  window.addEventListener('resize', onViewportChange)
+})
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('click', onDocClick)
+  window.removeEventListener('resize', onViewportChange)
 })
 
 watch(() => spaces.currentId, () => {
@@ -405,8 +505,18 @@ async function createNode(payload: { parent_id?: string; is_folder: boolean }) {
 }
 
 async function renameNode(id: string) {
-  const title = window.prompt('新标题')
-  if (!title) return
+  const target = nodes.value.find((n) => n.id === id)
+  const fallbackTitle = target?.title ?? (current.value?.id === id ? current.value.title : '')
+  const input = await promptDialog({
+    title: target?.is_folder ? '重命名文件夹' : '重命名文档',
+    label: '新名称',
+    defaultValue: fallbackTitle,
+    placeholder: '请输入名称',
+    confirmText: '保存',
+    validate: (value) => (value.trim() ? null : '名称不能为空'),
+  })
+  const title = input?.trim()
+  if (!title || title === fallbackTitle) return
   actionError.value = ''
   try {
     await api(`/api/v1/documents/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) })
@@ -418,7 +528,19 @@ async function renameNode(id: string) {
 }
 
 async function removeNode(id: string) {
-  if (!window.confirm('确认删除该节点及其子节点？')) return
+  const target = nodes.value.find((n) => n.id === id)
+  const confirmed = await confirmDialog({
+    title: target?.is_folder ? '删除文件夹' : '删除文档',
+    message: target?.title
+      ? target.is_folder
+        ? `确认删除文件夹「${target.title}」及其子节点？`
+        : `确认删除文档「${target.title}」及其子节点？`
+      : '确认删除该节点及其子节点？',
+    detail: target?.is_folder ? '该文件夹下的子文档与子文件夹将一并移除。' : '移除后该节点将从当前目录树中删除。',
+    confirmText: '确认删除',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   actionError.value = ''
   try {
     await api(`/api/v1/documents/${id}`, { method: 'DELETE' })
@@ -529,9 +651,26 @@ async function verifyFreshness() {
 
 async function setReviewCycle() {
   if (!current.value) return
-  const raw = window.prompt('输入复审周期天数（0 表示关闭）', String(current.value.review_cycle_days ?? 90))
+  const raw = await promptDialog({
+    title: '设置复审周期',
+    message: `为「${current.value.title}」配置定期复审提醒周期。`,
+    label: '复审周期（天）',
+    defaultValue: String(current.value.review_cycle_days ?? 90),
+    inputType: 'number',
+    min: 0,
+    step: 1,
+    hint: '填写 0 表示关闭复审提醒。',
+    confirmText: '保存',
+    validate: (value) => {
+      const trimmed = value.trim()
+      if (!trimmed) return '请输入复审周期天数'
+      const num = Number(trimmed)
+      if (!Number.isFinite(num) || !Number.isInteger(num) || num < 0) return '请输入大于或等于 0 的整数'
+      return null
+    },
+  })
   if (raw === null) return
-  const days = Number(raw)
+  const days = Number(raw.trim())
   if (!Number.isFinite(days) || days < 0) return
   actionError.value = ''
   try {
@@ -545,7 +684,15 @@ async function setReviewCycle() {
 }
 
 async function deprecateDoc() {
-  if (!current.value || !window.confirm('确认将此文档标记为已废弃（Deprecated）？')) return
+  if (!current.value) return
+  const confirmed = await confirmDialog({
+    title: '标记为已废弃',
+    message: `确认将「${current.value.title}」标记为已废弃（Deprecated）？`,
+    detail: '标记后该文档在阅读与检索中将显示废弃提示。',
+    confirmText: '确认标记',
+    tone: 'warning',
+  })
+  if (!confirmed) return
   actionError.value = ''
   try {
     current.value = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}/deprecate`, { method: 'POST' })
@@ -704,7 +851,7 @@ async function createInvite() {
 <template>
   <div class="shell" @paste="onPaste">
     <header class="topbar">
-      <button type="button" class="icon-ghost mobile-menu" title="切换目录" @click="mobileSidebarOpen = !mobileSidebarOpen">
+      <button type="button" class="icon-ghost mobile-menu" title="切换目录" aria-label="切换目录" @click="toggleMobileSidebar">
         <X v-if="mobileSidebarOpen" :size="16" />
         <Menu v-else :size="16" />
       </button>
@@ -713,26 +860,26 @@ async function createInvite() {
         <strong class="logo">SynapWiki</strong>
       </div>
       <button type="button" class="search" @click="paletteOpen = true">
-        <Search :size="15" />
+        <Search :size="15" class="search-icon" />
         <span class="search-placeholder">全局搜索与混合检索</span>
         <kbd class="kbd">⌘K</kbd>
       </button>
       <div class="top-actions">
-        <button type="button" class="icon-ghost" title="闪念收集箱" @click="inboxOpen = true">
+        <button type="button" class="icon-ghost desktop-nav-item" title="闪念收集箱" @click="inboxOpen = true">
           <Inbox :size="15" />
         </button>
-        <RouterLink to="/app/snippets" class="icon-ghost" title="命令与代码片段库">
+        <RouterLink to="/app/snippets" class="icon-ghost desktop-nav-item" title="命令与代码片段库">
           <Terminal :size="15" />
         </RouterLink>
-        <RouterLink to="/app/database" class="icon-ghost" title="Frontmatter 数据库与看板视图">
+        <RouterLink to="/app/database" class="icon-ghost desktop-nav-item" title="Frontmatter 数据库与看板视图">
           <Table2 :size="15" />
         </RouterLink>
-        <RouterLink to="/app/requests" class="icon-ghost" title="求补档与知识洞察">
+        <RouterLink to="/app/requests" class="icon-ghost desktop-nav-item" title="求补档与知识洞察">
           <FileQuestion :size="15" />
         </RouterLink>
-        <RouterLink to="/app/settings" class="model-pill" :class="modelBadge.cls">
+        <RouterLink to="/app/settings" class="model-pill desktop-nav-item" :class="modelBadge.cls" :title="modelBadge.label">
           <span class="status-dot" />
-          {{ modelBadge.label }}
+          <span class="model-label">{{ modelBadge.label }}</span>
         </RouterLink>
         <div class="preset-dots" title="切换预设主题色">
           <button
@@ -746,79 +893,86 @@ async function createInvite() {
             @click="changePreset(preset)"
           />
         </div>
-        <button type="button" class="icon-ghost" title="切换亮/暗模式" @click="toggleMode">
+        <button type="button" class="icon-ghost mobile-qa-btn" :class="{ active: mobileQaOpen }" title="AI 问答" aria-label="AI 问答" @click="toggleMobileQa">
+          <Bot :size="15" />
+        </button>
+        <button type="button" class="icon-ghost" title="切换亮/暗模式" aria-label="切换亮/暗模式" @click="toggleMode">
           <Sun v-if="theme.resolvedMode === 'dark'" :size="15" />
           <Moon v-else :size="15" />
         </button>
-        <RouterLink to="/app/settings" class="icon-ghost" title="系统设置">
+        <RouterLink to="/app/settings" class="icon-ghost desktop-nav-item" title="系统设置">
           <Settings :size="15" />
         </RouterLink>
-        <span class="user-chip" :title="auth.user?.display_name || ''">
+        <span class="user-chip desktop-nav-item" :title="auth.user?.display_name || ''">
           <span class="app-avatar">{{ userInitial }}</span>
           <span class="user-name">{{ auth.user?.display_name }}</span>
         </span>
-        <button type="button" class="ghost-btn" @click="logout">退出</button>
+        <button type="button" class="ghost-btn desktop-nav-item" @click="logout">退出</button>
+        <div class="mobile-more-wrap">
+          <button ref="mobileMoreBtnRef" type="button" class="icon-ghost" title="更多菜单" aria-label="更多菜单" @click.stop="toggleMobileMore">
+            <MoreVertical :size="16" />
+          </button>
+        </div>
       </div>
     </header>
 
     <div class="crumb">
       <div class="crumb-path">
-        <span class="muted">{{ currentName }}</span>
+        <span class="muted crumb-space">{{ currentName }}</span>
         <span class="muted">›</span>
         <strong class="crumb-current">{{ view === 'roadmap' ? '学习路线图' : current?.title || '工作台' }}</strong>
       </div>
-      <span class="spacer" />
-      <span v-if="hasActiveDoc" class="save-pill">{{ saveState }}</span>
-      <button v-if="spaces.currentId" type="button" class="ghost-btn" @click="templatesOpen = true">
-        <FileCode2 :size="13" />
-        模板
-      </button>
-      <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="revisionsOpen = true">
-        <History :size="13" />
-        版本
-      </button>
-      <button v-if="spaces.currentId" type="button" class="ghost-btn" @click="importOpen = true">
-        <Upload :size="13" />
-        导入
-      </button>
-      <div v-if="spaces.currentId" class="export-wrap">
-        <button type="button" class="ghost-btn" @click.stop="exportMenuOpen = !exportMenuOpen">
-          <Download :size="13" />
-          导出
+      <div class="crumb-actions">
+        <span v-if="hasActiveDoc" class="save-pill">{{ saveState }}</span>
+        <button v-if="spaces.currentId" type="button" class="ghost-btn" @click="templatesOpen = true">
+          <FileCode2 :size="13" />
+          模板
         </button>
-        <div v-if="exportMenuOpen" class="export-menu">
-          <template v-if="hasActiveDoc">
-            <button type="button" @click="exportDoc('md')">Markdown (.md)</button>
-            <button type="button" @click="exportDoc('md', true)">Markdown + 资源包 (.zip)</button>
-            <button type="button" @click="exportDoc('docx')">Word 文档 (.docx)</button>
-            <button type="button" @click="exportDoc('html')">HTML 页面 (.html)</button>
-            <button type="button" @click="exportDoc('pdf')">PDF (.pdf / Typst)</button>
-            <button type="button" @click="printDoc">浏览器打印 / 另存 PDF</button>
-            <div class="export-divider" />
-          </template>
-          <button type="button" @click="exportSpace">导出整个空间 (.zip)</button>
+        <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="revisionsOpen = true">
+          <History :size="13" />
+          版本
+        </button>
+        <button v-if="spaces.currentId" type="button" class="ghost-btn" @click="importOpen = true">
+          <Upload :size="13" />
+          导入
+        </button>
+        <div v-if="spaces.currentId" class="export-wrap">
+          <button ref="exportBtnRef" type="button" class="ghost-btn" @click.stop="toggleExportMenu">
+            <Download :size="13" />
+            导出
+          </button>
         </div>
+        <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="openShare('document')">
+          <Share2 :size="13" />
+          分享
+        </button>
+        <button v-else-if="spaces.currentId" type="button" class="ghost-btn" @click="openShare('space')">
+          <Share2 :size="13" />
+          公开/分享
+        </button>
+        <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="tocOpen = !tocOpen">
+          <ListTree :size="13" />
+          大纲
+        </button>
+        <button v-if="auth.isAdmin" type="button" class="ghost-btn" @click="createInvite">邀请</button>
+        <span v-if="inviteUrl" class="invite" :title="inviteUrl">已生成邀请</span>
+        <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="saveDraft">保存</button>
+        <button v-if="hasActiveDoc" type="button" class="btn-primary-sm" @click="publishDoc()">发布</button>
       </div>
-      <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="openShare('document')">
-        <Share2 :size="13" />
-        分享
-      </button>
-      <button v-else-if="spaces.currentId" type="button" class="ghost-btn" @click="openShare('space')">
-        <Share2 :size="13" />
-        公开/分享
-      </button>
-      <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="tocOpen = !tocOpen">
-        <ListTree :size="13" />
-        大纲
-      </button>
-      <button v-if="auth.isAdmin" type="button" class="ghost-btn" @click="createInvite">邀请</button>
-      <span v-if="inviteUrl" class="invite" :title="inviteUrl">已生成邀请</span>
-      <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="saveDraft">保存</button>
-      <button v-if="hasActiveDoc" type="button" class="btn-primary-sm" @click="publishDoc()">发布</button>
     </div>
 
     <div class="body" :class="{ 'qa-collapsed': !qaOpen }">
+      <div v-if="mobileSidebarOpen || mobileQaOpen" class="mobile-backdrop" @click="closeMobileDrawers" />
       <aside class="sidebar" :class="{ 'mobile-open': mobileSidebarOpen }">
+        <div class="sidebar-mobile-head">
+          <div class="brand">
+            <img class="brand-mark" src="/synapwiki-icon.png" alt="SynapWiki" width="22" height="22" />
+            <strong>知识目录</strong>
+          </div>
+          <button type="button" class="icon-ghost" aria-label="关闭目录" @click="mobileSidebarOpen = false">
+            <X :size="16" />
+          </button>
+        </div>
         <div class="sidebar-scroll">
           <div class="space-picker-wrap">
             <select
@@ -967,7 +1121,7 @@ async function createInvite() {
         </div>
       </main>
 
-      <aside v-if="qaOpen" class="qa">
+      <aside v-if="qaOpen || mobileQaOpen" class="qa" :class="{ 'mobile-open': mobileQaOpen }">
         <QAPanel
           compact
           :current-space-id="spaces.currentId"
@@ -976,8 +1130,8 @@ async function createInvite() {
           @open-doc="openDoc"
           @saved-note="onSavedNote"
           @consumed-question="pendingQuestion = ''"
-          @collapse="qaOpen = false"
-          @export-doc="exportMenuOpen = true"
+          @collapse="onQaCollapse"
+          @export-doc="toggleExportMenu"
         />
       </aside>
       <button v-else type="button" class="qa-toggle" title="展开 AI 问答" @click="qaOpen = true">
@@ -985,6 +1139,74 @@ async function createInvite() {
       </button>
     </div>
 
+    <Teleport to="body">
+      <div v-if="exportMenuOpen" class="export-menu" :style="exportMenuStyle" role="menu" @click.stop>
+        <template v-if="hasActiveDoc">
+          <button type="button" role="menuitem" @click="exportDoc('md')">Markdown (.md)</button>
+          <button type="button" role="menuitem" @click="exportDoc('md', true)">Markdown + 资源包 (.zip)</button>
+          <button type="button" role="menuitem" @click="exportDoc('docx')">Word 文档 (.docx)</button>
+          <button type="button" role="menuitem" @click="exportDoc('html')">HTML 页面 (.html)</button>
+          <button type="button" role="menuitem" @click="exportDoc('pdf')">PDF (.pdf / Typst)</button>
+          <button type="button" role="menuitem" @click="printDoc">浏览器打印 / 另存 PDF</button>
+          <div class="export-divider" />
+        </template>
+        <button type="button" role="menuitem" @click="exportSpace">导出整个空间 (.zip)</button>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div v-if="mobileMoreOpen" class="mobile-more-menu" :style="mobileMoreStyle" role="menu" @click.stop>
+        <div class="mm-user">
+          <span class="app-avatar">{{ userInitial }}</span>
+          <div class="mm-user-meta">
+            <strong>{{ auth.user?.display_name || auth.user?.username }}</strong>
+            <span class="mm-model" :class="modelBadge.cls"><span class="status-dot" />{{ modelBadge.label }}</span>
+          </div>
+        </div>
+        <div class="export-divider" />
+        <button type="button" role="menuitem" @click="openMobileAction(() => { inboxOpen = true })">
+          <Inbox :size="15" />
+          闪念收集箱
+        </button>
+        <RouterLink to="/app/snippets" role="menuitem" @click="mobileMoreOpen = false">
+          <Terminal :size="15" />
+          命令与代码片段库
+        </RouterLink>
+        <RouterLink to="/app/database" role="menuitem" @click="mobileMoreOpen = false">
+          <Table2 :size="15" />
+          数据库与看板视图
+        </RouterLink>
+        <RouterLink to="/app/requests" role="menuitem" @click="mobileMoreOpen = false">
+          <FileQuestion :size="15" />
+          求补档与知识洞察
+        </RouterLink>
+        <RouterLink to="/app/settings" role="menuitem" @click="mobileMoreOpen = false">
+          <Settings :size="15" />
+          系统设置
+        </RouterLink>
+        <div class="export-divider" />
+        <div class="mm-presets">
+          <span>主题色</span>
+          <div class="preset-dots mm-dots">
+            <button
+              v-for="preset in presets"
+              :key="preset"
+              type="button"
+              class="preset-dot"
+              :class="{ active: theme.preset === preset }"
+              :style="{ background: presetColors[preset] }"
+              :title="preset"
+              @click="changePreset(preset)"
+            />
+          </div>
+        </div>
+        <div class="export-divider" />
+        <button type="button" role="menuitem" class="mm-logout" @click="openMobileAction(logout)">
+          <LogOut :size="15" />
+          退出登录
+        </button>
+      </div>
+    </Teleport>
     <CommandPalette
       :open="paletteOpen"
       :current-space-id="spaces.currentId"
@@ -1040,25 +1262,30 @@ async function createInvite() {
 <style scoped>
 .shell { height: 100vh; display: grid; grid-template-rows: 52px 38px minmax(0, 1fr); background: var(--bg-canvas); color: var(--text-primary); }
 .topbar { display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); min-width: 0; }
-.crumb { display: flex; align-items: center; gap: 6px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-surface) 75%, var(--bg-canvas)); font-size: 12px; min-width: 0; overflow-x: auto; }
-.crumb-path { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
-.crumb-current { color: var(--text-primary); font-weight: 600; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumb { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-surface) 75%, var(--bg-canvas)); font-size: 12px; min-width: 0; min-height: 38px; }
+.crumb-path { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; white-space: nowrap; max-width: 42%; overflow: hidden; }
+.crumb-space { flex-shrink: 0; }
+.crumb-current { color: var(--text-primary); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumb-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.crumb-actions::-webkit-scrollbar { display: none; }
+.crumb-actions > * { flex-shrink: 0; }
 .brand { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .brand-mark { width: 26px; height: 26px; display: block; object-fit: contain; flex-shrink: 0; }
 .logo { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
-.search { flex: 1; max-width: 440px; height: 34px; display: flex; align-items: center; gap: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 0 10px 0 12px; min-width: 0; color: var(--text-muted); cursor: pointer; text-align: left; transition: border-color 0.14s ease; }
+.search { flex: 1; max-width: 440px; height: 34px; display: flex; align-items: center; gap: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 0 10px 0 12px; min-width: 0; overflow: hidden; color: var(--text-muted); cursor: pointer; text-align: left; transition: border-color 0.14s ease; }
 .search:hover { border-color: var(--accent-primary); color: var(--text-secondary); }
+.search-icon { flex-shrink: 0; }
 .search-placeholder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
-.kbd { padding: 1px 5px; border-radius: 4px; font-size: 10px; font-family: "JetBrains Mono", monospace; background: var(--bg-code); border: 1px solid var(--border-subtle); color: var(--text-muted); }
-.top-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.kbd { flex-shrink: 0; padding: 1px 5px; border-radius: 4px; font-size: 10px; font-family: "JetBrains Mono", monospace; background: var(--bg-code); border: 1px solid var(--border-subtle); color: var(--text-muted); }
+.top-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .icon-ghost, .ghost-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid transparent;
   background: transparent; color: var(--text-muted); cursor: pointer; font-size: 12px;
-  text-decoration: none; white-space: nowrap; transition: all 0.14s ease;
+  text-decoration: none; white-space: nowrap; flex-shrink: 0; transition: all 0.14s ease;
 }
 .icon-ghost { width: 28px; padding: 0; }
-.icon-ghost:hover, .ghost-btn:hover { background: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary); }
+.icon-ghost:hover, .ghost-btn:hover, .icon-ghost.active { background: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary); }
 .btn-primary-sm {
   height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--accent-primary);
   background: var(--accent-primary); color: #fff; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
@@ -1142,25 +1369,136 @@ async function createInvite() {
 .action-error { color: var(--accent-danger); background: var(--accent-danger-soft); border: 1px solid color-mix(in srgb, var(--accent-danger) 40%, transparent); border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
 .invite { font-size: 11px; color: var(--accent-success); }
 .export-wrap { position: relative; }
-.export-menu { position: absolute; top: calc(100% + 4px); right: 0; min-width: 210px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 6px; display: grid; gap: 2px; z-index: 60; box-shadow: var(--shadow-md); }
-.export-menu button { border: 0; background: transparent; color: var(--text-primary); text-align: left; padding: 7px 10px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
-.export-menu button:hover { background: var(--bg-elevated); }
+.export-menu, .mobile-more-menu {
+  position: fixed;
+  width: 220px;
+  max-width: calc(100vw - 16px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  z-index: 70;
+  box-shadow: var(--shadow-md);
+}
+.mobile-more-menu { width: 228px; }
+.export-menu button,
+.mobile-more-menu button,
+.mobile-more-menu a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.export-menu button:hover,
+.mobile-more-menu button:hover,
+.mobile-more-menu a:hover { background: var(--bg-elevated); }
+.mobile-more-menu .mm-logout { color: var(--accent-danger); }
+.mobile-more-menu .mm-logout:hover { background: var(--accent-danger-soft); color: var(--accent-danger); }
+.mm-user { display: flex; align-items: center; gap: 10px; padding: 6px 8px; }
+.mm-user-meta { min-width: 0; display: grid; gap: 2px; font-size: 12.5px; }
+.mm-user-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-model { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; border: 0; padding: 0; background: transparent; }
+.mm-presets { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; font-size: 12px; color: var(--text-muted); }
+.mm-dots { margin: 0; }
 .export-divider { height: 1px; background: var(--border-subtle); margin: 4px 0; }
-.spacer { flex: 1; }
-.mobile-menu { display: none; }
+.mobile-menu, .mobile-qa-btn, .mobile-more-wrap, .sidebar-mobile-head, .mobile-backdrop { display: none; }
 
 @media (max-width: 1240px) {
   .ws-doc-scroll { grid-template-columns: minmax(0, 1fr); }
   .doc-toc { display: none; }
-  .preset-dots, .user-name { display: none; }
+  .preset-dots:not(.mm-dots), .user-name { display: none; }
   .body { grid-template-columns: 240px minmax(0, 1fr) 320px; }
 }
 @media (max-width: 960px) {
-  .mobile-menu { display: inline-flex; }
+  .mobile-menu, .mobile-qa-btn { display: inline-flex; }
+  .topbar { padding: 0 12px; gap: 8px; }
+  .crumb { padding: 0 12px; gap: 8px; }
+  .kbd { display: none; }
+  .model-pill { width: 28px; height: 28px; padding: 0; justify-content: center; margin: 0; border-radius: 7px; }
+  .model-label { display: none; }
+  .mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: var(--dialog-backdrop);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
   .body, .body.qa-collapsed { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { display: none; position: fixed; top: 90px; left: 0; bottom: 0; width: min(290px, 85vw); z-index: 50; box-shadow: var(--shadow-lg); }
+  .sidebar {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(300px, 86vw);
+    z-index: 55;
+    box-shadow: var(--shadow-lg);
+  }
   .sidebar.mobile-open { display: flex; }
+  .sidebar-mobile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 52px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+    font-size: 13.5px;
+  }
   .qa, .qa-toggle { display: none; }
+  .qa.mobile-open {
+    display: flex;
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(360px, 92vw);
+    z-index: 55;
+    box-shadow: var(--shadow-lg);
+  }
   .main { padding: 16px; }
+}
+@media (max-width: 640px) {
+  .shell { grid-template-rows: 52px auto minmax(0, 1fr); }
+  .topbar { padding: 0 10px; gap: 6px; }
+  .logo { display: none; }
+  .search { max-width: none; padding: 0 10px; }
+  .top-actions { gap: 2px; }
+  .desktop-nav-item { display: none; }
+  .mobile-more-wrap { display: inline-flex; }
+  .icon-ghost { width: 32px; height: 32px; }
+  .crumb {
+    flex-wrap: wrap;
+    padding: 6px 12px 7px;
+    gap: 5px 8px;
+    min-height: 0;
+  }
+  .crumb-path {
+    flex: 1 1 100%;
+    max-width: none;
+    font-size: 12px;
+  }
+  .crumb-actions {
+    margin-left: 0;
+    flex: 1 1 100%;
+    gap: 4px;
+    padding-bottom: 1px;
+  }
+  .crumb-actions .ghost-btn { height: 28px; padding: 0 8px; font-size: 12px; }
+  .main { padding: 14px 12px 36px; }
+  .doc-title-input { font-size: 20px; }
+  .empty-workspace { margin: 40px auto; padding: 0 12px; }
 }
 </style>

@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { ArrowLeft, Copy, Plus, Search, Terminal, Trash2 } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useSpaceStore } from '../stores/space'
+import { confirmDialog } from '../components/ui/dialog'
 
 type Variable = { name: string; default: string }
 
@@ -104,7 +105,14 @@ async function copySnippet(sn: Snippet) {
 }
 
 async function removeSnippet(id: string) {
-  if (!window.confirm('确认删除该代码片段？')) return
+  const target = items.value.find((s) => s.id === id)
+  const confirmed = await confirmDialog({
+    title: '删除代码片段',
+    message: target?.title ? `确认删除代码片段「${target.title}」？` : '确认删除该代码片段？',
+    confirmText: '确认删除',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   try {
     await api(`/api/v1/snippets/${id}`, { method: 'DELETE' })
     await load()

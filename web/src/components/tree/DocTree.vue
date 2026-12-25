@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { FilePlus2, FolderPlus, PencilLine, Trash2 } from 'lucide-vue-next'
 import TreeBranch from './TreeBranch.vue'
+import { useEscapeLayer } from '../ui/dialog'
 
 export type TreeNode = {
   id: string
@@ -76,6 +78,21 @@ function closeMenu() {
   menuState.value = null
 }
 
+const menuStyle = computed(() => {
+  if (!menuState.value) return undefined
+  const margin = 8
+  const estWidth = 160
+  const estHeight = menuState.value.node.is_folder ? 164 : 92
+  const maxX = Math.max(margin, window.innerWidth - estWidth - margin)
+  const maxY = Math.max(margin, window.innerHeight - estHeight - margin)
+  return {
+    left: `${Math.min(Math.max(margin, menuState.value.x), maxX)}px`,
+    top: `${Math.min(Math.max(margin, menuState.value.y), maxY)}px`,
+  }
+})
+
+useEscapeLayer(() => Boolean(menuState.value), closeMenu, 60)
+
 function onRootDrop(event: DragEvent) {
   const id = event.dataTransfer?.getData('text/plain')
   if (!id) return
@@ -103,8 +120,16 @@ function menuAction(action: 'doc' | 'folder' | 'rename' | 'remove') {
   if (action === 'remove') emit('remove', target.id)
 }
 
-onMounted(() => window.addEventListener('click', closeMenu))
-onBeforeUnmount(() => window.removeEventListener('click', closeMenu))
+onMounted(() => {
+  window.addEventListener('click', closeMenu)
+  window.addEventListener('scroll', closeMenu, true)
+  window.addEventListener('resize', closeMenu)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('click', closeMenu)
+  window.removeEventListener('scroll', closeMenu, true)
+  window.removeEventListener('resize', closeMenu)
+})
 </script>
 
 <template>
@@ -133,17 +158,34 @@ onBeforeUnmount(() => window.removeEventListener('click', closeMenu))
       @context="openMenu"
     />
 
-    <div
-      v-if="menuState"
-      class="context-menu"
-      :style="{ left: `${menuState.x}px`, top: `${menuState.y}px` }"
-      @click.stop
-    >
-      <button v-if="menuState.node.is_folder" type="button" @click="menuAction('doc')">新建子文档</button>
-      <button v-if="menuState.node.is_folder" type="button" @click="menuAction('folder')">新建子文件夹</button>
-      <button type="button" @click="menuAction('rename')">重命名</button>
-      <button type="button" class="danger" @click="menuAction('remove')">删除</button>
-    </div>
+    <Teleport to="body">
+      <div
+        v-if="menuState"
+        class="context-menu"
+        role="menu"
+        :style="menuStyle"
+        @click.stop
+        @contextmenu.prevent
+      >
+        <button v-if="menuState.node.is_folder" type="button" role="menuitem" @click="menuAction('doc')">
+          <FilePlus2 :size="14" />
+          新建子文档
+        </button>
+        <button v-if="menuState.node.is_folder" type="button" role="menuitem" @click="menuAction('folder')">
+          <FolderPlus :size="14" />
+          新建子文件夹
+        </button>
+        <button type="button" role="menuitem" @click="menuAction('rename')">
+          <PencilLine :size="14" />
+          重命名
+        </button>
+        <div class="menu-divider" />
+        <button type="button" role="menuitem" class="danger" @click="menuAction('remove')">
+          <Trash2 :size="14" />
+          删除
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -156,25 +198,31 @@ onBeforeUnmount(() => window.removeEventListener('click', closeMenu))
 .context-menu {
   position: fixed;
   z-index: 60;
-  min-width: 140px;
+  min-width: 152px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  padding: 4px;
+  border-radius: 10px;
+  padding: 5px;
   display: grid;
   gap: 2px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-md);
 }
 .context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   border: 0;
   background: transparent;
   color: var(--text-primary);
   text-align: left;
-  padding: 6px 10px;
-  border-radius: 6px;
+  padding: 7px 10px;
+  border-radius: 7px;
   cursor: pointer;
   font-size: 13px;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 .context-menu button:hover { background: var(--bg-elevated); }
-.context-menu button.danger { color: #f87171; }
+.menu-divider { height: 1px; background: var(--border-subtle); margin: 3px 6px; }
+.context-menu button.danger { color: var(--accent-danger); }
+.context-menu button.danger:hover { background: var(--accent-danger-soft); color: var(--accent-danger); }
 </style>

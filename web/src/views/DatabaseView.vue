@@ -6,6 +6,7 @@ import { api, ApiClientError } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import SecretScanModal, { type SecretScanResult } from '../components/modals/SecretScanModal.vue'
+import { confirmDialog } from '../components/ui/dialog'
 
 type DatabaseRow = {
   id: string
@@ -216,7 +217,14 @@ async function createTemplate() {
 }
 
 async function deleteTemplate(tpl: TemplateItem) {
-  if (tpl.built_in || !window.confirm(`确认删除模板「${tpl.name}」？`)) return
+  if (tpl.built_in) return
+  const confirmed = await confirmDialog({
+    title: '删除模板',
+    message: `确认删除模板「${tpl.name}」？`,
+    confirmText: '确认删除',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   err.value = ''
   try {
     await api(`/api/v1/templates/${tpl.id}`, { method: 'DELETE' })

@@ -3,6 +3,7 @@ import { nextTick, ref, watch } from 'vue'
 import { Bot, FilePlus2, FileText, Loader2, Search, Sparkles, Terminal, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import { postSSE } from '../../lib/sse'
+import { useEscapeLayer } from '../ui/dialog'
 
 type SnippetHit = { id: string; title: string; language: string; command_template: string }
 
@@ -153,12 +154,10 @@ watch([query, mode, docTypeFilter, onlyCurrentSpace], () => {
   debounceTimer = window.setTimeout(() => void runSearch(), 220)
 })
 
+useEscapeLayer(() => props.open, () => emit('close'), 100)
+
 function onKeydown(event: KeyboardEvent) {
   const items = result.value?.items ?? []
-  if (event.key === 'Escape') {
-    emit('close')
-    return
-  }
   if (event.key === 'ArrowDown' && items.length) {
     event.preventDefault()
     activeIndex.value = (activeIndex.value + 1) % items.length
@@ -207,20 +206,21 @@ function copySnippetHit(s: SnippetHit) {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="palette-mask" @click.self="emit('close')" @keydown="onKeydown">
-      <div class="palette" role="dialog" aria-label="全局混合搜索">
-        <div class="palette-head">
-          <Search :size="17" class="muted-icon" />
-          <input
-            ref="inputRef"
-            v-model="query"
-            placeholder="搜索文档、错误码（如 ERR_CONN_RESET）、函数名或自然语言…"
-          />
-          <Loader2 v-if="loading" :size="15" class="spin muted-icon" />
-          <button type="button" class="icon-btn" title="关闭 (Esc)" @click="emit('close')">
-            <X :size="15" />
-          </button>
-        </div>
+    <Transition name="sw-modal">
+      <div v-if="open" class="palette-mask" @click.self="emit('close')" @keydown="onKeydown">
+        <div class="palette" role="dialog" aria-modal="true" aria-label="全局混合搜索">
+          <div class="palette-head">
+            <Search :size="17" class="muted-icon" />
+            <input
+              ref="inputRef"
+              v-model="query"
+              placeholder="搜索文档、错误码（如 ERR_CONN_RESET）、函数名或自然语言…"
+            />
+            <Loader2 v-if="loading" :size="15" class="spin muted-icon" />
+            <button type="button" class="icon-btn" title="关闭 (Esc)" aria-label="关闭" @click="emit('close')">
+              <X :size="15" />
+            </button>
+          </div>
 
         <div class="palette-filters">
           <button type="button" :class="{ active: mode === 'hybrid' }" @click="mode = 'hybrid'">混合检索</button>
@@ -315,27 +315,29 @@ function copySnippetHit(s: SnippetHit) {
             用 AI 总结回答
           </button>
         </div>
+        </div>
       </div>
-    </div>
+    </Transition>
   </Teleport>
 </template>
 
 <style scoped>
-.palette-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 100; display: grid; place-items: start center; padding-top: 10vh; }
-.palette { width: min(680px, 92vw); max-height: 76vh; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; overflow: hidden; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45); }
+.palette-mask { position: fixed; inset: 0; background: var(--dialog-backdrop); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); z-index: 100; display: grid; place-items: start center; padding: 10vh 16px 16px; }
+.palette { width: min(680px, 100%); max-height: 76vh; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 16px; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; overflow: hidden; box-shadow: var(--shadow-lg); }
 .palette-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border-subtle); }
 .palette-head input { flex: 1; border: 0; background: transparent; color: var(--text-primary); font-size: 15px; outline: none; }
 .muted-icon { color: var(--text-muted); flex-shrink: 0; }
-.icon-btn { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 4px; border-radius: 6px; }
+.icon-btn { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 4px; border-radius: 7px; transition: background-color 0.14s ease, color 0.14s ease; }
+.icon-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
 .palette-filters { display: flex; gap: 6px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
 .palette-filters button, .palette-filters select { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
-.palette-filters button.active { border-color: var(--accent-primary); color: var(--accent-primary); }
+.palette-filters button.active { border-color: var(--accent-primary); color: var(--accent-primary); background: var(--accent-soft); }
 .ai-overview-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; border-color: color-mix(in srgb, var(--accent-primary) 45%, transparent) !important; color: var(--accent-primary) !important; }
-.ai-overview-card { margin: 4px 4px 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent); background: color-mix(in srgb, var(--accent-primary) 8%, var(--bg-canvas)); display: grid; gap: 4px; font-size: 12px; }
+.ai-overview-card { margin: 4px 4px 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent); background: var(--accent-soft); display: grid; gap: 4px; font-size: 12px; }
 .ai-ov-head { display: flex; align-items: center; gap: 5px; color: var(--accent-primary); }
 .ai-overview-card p { margin: 0; white-space: pre-wrap; line-height: 1.5; color: var(--text-primary); }
-.degrade-tip { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--accent-warning); background: color-mix(in srgb, var(--accent-warning) 10%, transparent); }
-.err-tip { margin: 0; padding: 6px 14px; font-size: 12px; color: #f87171; }
+.degrade-tip { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--accent-warning); background: var(--accent-warning-soft); }
+.err-tip { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--accent-danger); }
 .palette-body { overflow: auto; padding: 8px; display: grid; gap: 4px; align-content: start; }
 .hint-empty { padding: 28px 16px; text-align: center; color: var(--text-muted); font-size: 13px; display: grid; gap: 10px; justify-items: center; }
 .hit-row { width: 100%; border: 1px solid transparent; background: transparent; color: var(--text-primary); text-align: left; padding: 10px 12px; border-radius: 8px; cursor: pointer; display: grid; gap: 3px; }

@@ -4,6 +4,7 @@ import { CheckCircle2, Clock, Flame, GitFork, Plus, Sparkles, Trash2 } from 'luc
 import { api, ApiClientError } from '../../lib/api'
 import { postSSE } from '../../lib/sse'
 import RoadmapGraph from './RoadmapGraph.vue'
+import { confirmDialog } from '../ui/dialog'
 
 type RoadmapSummary = {
   id: string
@@ -240,7 +241,15 @@ async function createRoadmap() {
 }
 
 async function deleteRoadmap(id: string) {
-  if (!window.confirm('确认删除此路线图？')) return
+  const title = detail.value?.id === id ? detail.value.title : roadmaps.value.find((r) => r.id === id)?.title
+  const confirmed = await confirmDialog({
+    title: '删除路线图',
+    message: title ? `确认删除路线图「${title}」？` : '确认删除此路线图？',
+    detail: '路线图下的阶段与节点记录将一并移除。',
+    confirmText: '确认删除',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   try {
     await api(`/api/v1/roadmaps/${id}`, { method: 'DELETE' })
     if (activeId.value === id) {

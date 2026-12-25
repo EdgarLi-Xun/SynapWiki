@@ -13,6 +13,48 @@ html[data-mode='dark'] .shiki span {
   text-decoration: var(--shiki-dark-text-decoration) !important;
 }
 
+.sw-modal-enter-active,
+.sw-modal-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.sw-modal-enter-active .modal,
+.sw-modal-leave-active .modal,
+.sw-modal-enter-active .palette,
+.sw-modal-leave-active .palette,
+.sw-modal-enter-active .dialog-panel,
+.sw-modal-leave-active .dialog-panel {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
+}
+
+.sw-modal-enter-from,
+.sw-modal-leave-to {
+  opacity: 0;
+}
+
+.sw-modal-enter-from .modal,
+.sw-modal-leave-to .modal,
+.sw-modal-enter-from .palette,
+.sw-modal-leave-to .palette,
+.sw-modal-enter-from .dialog-panel,
+.sw-modal-leave-to .dialog-panel {
+  opacity: 0;
+  transform: translateY(8px) scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sw-modal-enter-active,
+  .sw-modal-leave-active,
+  .sw-modal-enter-active .modal,
+  .sw-modal-leave-active .modal,
+  .sw-modal-enter-active .palette,
+  .sw-modal-leave-active .palette,
+  .sw-modal-enter-active .dialog-panel,
+  .sw-modal-leave-active .dialog-panel {
+    transition: none;
+  }
+}
+
 @media print {
   .topbar, .crumb, .sidebar, .qa, .qa-toggle, .doc-toc, .toolbar, .ai-bar, .ai-popover {
     display: none !important;

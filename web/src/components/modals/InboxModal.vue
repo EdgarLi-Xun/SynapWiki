@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { FolderOutput, ImagePlus, Inbox, Plus, Trash2, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
+import { useEscapeLayer } from '../ui/dialog'
 
 type InboxItem = {
   id: string
@@ -141,81 +142,84 @@ async function clusterArchive() {
   }
 }
 
+useEscapeLayer(() => props.open, () => emit('close'), 100)
 watch(() => props.open, (v) => { if (v) void load() })
 watch(tagFilter, () => { if (props.open) void load() })
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="mask" @click.self="emit('close')">
-      <div class="modal">
-        <header>
-          <div class="h-title"><Inbox :size="17" /><strong>闪念收集箱（Quick Inbox）</strong></div>
-          <button type="button" class="icon" @click="emit('close')"><X :size="16" /></button>
-        </header>
+    <Transition name="sw-modal">
+      <div v-if="open" class="mask" @click.self="emit('close')">
+        <div class="modal" role="dialog" aria-modal="true" aria-label="闪念收集箱">
+          <header>
+            <div class="h-title"><Inbox :size="17" /><strong>闪念收集箱（Quick Inbox）</strong></div>
+            <button type="button" class="icon" aria-label="关闭" @click="emit('close')"><X :size="16" /></button>
+          </header>
 
-        <form class="capture" @submit.prevent="addItem">
-          <textarea v-model="content" rows="2" placeholder="极速记录报错碎片、灵感或命令… (Ctrl+Enter 保存)" @keydown.ctrl.enter.prevent="addItem" />
-          <div class="quick-tags">
-            <button
-              v-for="qt in quickTags"
-              :key="qt"
-              type="button"
-              class="qt-chip"
-              :class="{ active: tagsInput.split(/[,，\s]+/).map((x) => x.replace(/^#/, '')).includes(qt) }"
-              @click="toggleQuickTag(qt)"
-            >
-              #{{ qt }}
-            </button>
-          </div>
-          <div class="capture-row">
-            <input v-model="tagsInput" placeholder="标签（空格或逗号分隔，如 redis oom）" />
-            <input ref="ocrInputRef" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="onOCRUpload" />
-            <button type="button" class="ghost-btn" :disabled="!spaceId || ocrBusy" title="上传报错截图并 OCR 提取文字" @click="ocrInputRef?.click()">
-              <ImagePlus :size="14" />
-              {{ ocrBusy ? '识别中…' : '传图 OCR' }}
-            </button>
-            <button type="submit" class="primary"><Plus :size="14" />记录</button>
-          </div>
-        </form>
-
-        <div class="toolbar">
-          <input v-model="tagFilter" placeholder="按标签筛选…" />
-          <template v-if="selectedIds.length && spaceId">
-            <input v-model="clusterTitle" placeholder="归档文档标题（可选）" />
-            <label class="chk"><input v-model="useAI" type="checkbox" />AI 整理</label>
-            <button type="button" class="primary" :disabled="busy" @click="clusterArchive">
-              <FolderOutput :size="14" />
-              归档 {{ selectedIds.length }} 条
-            </button>
-          </template>
-        </div>
-
-        <p v-if="err" class="err">{{ err }}</p>
-        <p v-if="msg" class="ok">{{ msg }}</p>
-
-        <div class="list">
-          <p v-if="!items.length" class="muted">暂无未归档闪念。</p>
-          <article v-for="it in items" :key="it.id" class="item">
-            <input type="checkbox" :checked="selectedIds.includes(it.id)" @change="toggleSelect(it.id)" />
-            <div class="body">
-              <p class="content">{{ it.content_md }}</p>
-              <div class="meta">
-                <span v-for="t in it.tags" :key="t" class="tag">#{{ t }}</span>
-                <span class="time">{{ new Date(it.created_at).toLocaleString() }}</span>
-              </div>
+          <form class="capture" @submit.prevent="addItem">
+            <textarea v-model="content" rows="2" placeholder="极速记录报错碎片、灵感或命令… (Ctrl+Enter 保存)" @keydown.ctrl.enter.prevent="addItem" />
+            <div class="quick-tags">
+              <button
+                v-for="qt in quickTags"
+                :key="qt"
+                type="button"
+                class="qt-chip"
+                :class="{ active: tagsInput.split(/[,，\s]+/).map((x) => x.replace(/^#/, '')).includes(qt) }"
+                @click="toggleQuickTag(qt)"
+              >
+                #{{ qt }}
+              </button>
             </div>
-            <button type="button" class="icon danger" @click="removeItem(it.id)"><Trash2 :size="14" /></button>
-          </article>
+            <div class="capture-row">
+              <input v-model="tagsInput" placeholder="标签（空格或逗号分隔，如 redis oom）" />
+              <input ref="ocrInputRef" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="onOCRUpload" />
+              <button type="button" class="ghost-btn" :disabled="!spaceId || ocrBusy" title="上传报错截图并 OCR 提取文字" @click="ocrInputRef?.click()">
+                <ImagePlus :size="14" />
+                {{ ocrBusy ? '识别中…' : '传图 OCR' }}
+              </button>
+              <button type="submit" class="primary"><Plus :size="14" />记录</button>
+            </div>
+          </form>
+
+          <div class="toolbar">
+            <input v-model="tagFilter" placeholder="按标签筛选…" />
+            <template v-if="selectedIds.length && spaceId">
+              <input v-model="clusterTitle" placeholder="归档文档标题（可选）" />
+              <label class="chk"><input v-model="useAI" type="checkbox" />AI 整理</label>
+              <button type="button" class="primary" :disabled="busy" @click="clusterArchive">
+                <FolderOutput :size="14" />
+                归档 {{ selectedIds.length }} 条
+              </button>
+            </template>
+          </div>
+
+          <p v-if="err" class="err">{{ err }}</p>
+          <p v-if="msg" class="ok">{{ msg }}</p>
+
+          <div class="list">
+            <p v-if="!items.length" class="muted">暂无未归档闪念。</p>
+            <article v-for="it in items" :key="it.id" class="item">
+              <input type="checkbox" :checked="selectedIds.includes(it.id)" @change="toggleSelect(it.id)" />
+              <div class="body">
+                <p class="content">{{ it.content_md }}</p>
+                <div class="meta">
+                  <span v-for="t in it.tags" :key="t" class="tag">#{{ t }}</span>
+                  <span class="time">{{ new Date(it.created_at).toLocaleString() }}</span>
+                </div>
+              </div>
+              <button type="button" class="icon danger" aria-label="删除闪念" @click="removeItem(it.id)"><Trash2 :size="14" /></button>
+            </article>
+          </div>
         </div>
       </div>
-    </div>
+    </Transition>
   </Teleport>
 </template>
 
 <style scoped>
-.mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 100; display: grid; place-items: center; }
-.modal { width: min(640px, 94vw); max-height: 82vh; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 18px; display: grid; grid-template-rows: auto auto auto auto minmax(0, 1fr); gap: 10px; overflow: hidden; }
+.mask { position: fixed; inset: 0; background: var(--dialog-backdrop); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); z-index: 100; display: grid; place-items: center; padding: 16px; }
+.modal { width: min(640px, 100%); max-height: 82vh; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 18px 20px; display: grid; grid-template-rows: auto auto auto auto minmax(0, 1fr); gap: 10px; overflow: hidden; box-shadow: var(--shadow-lg); }
 header, .h-title, .capture-row, .toolbar, .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 header { justify-content: space-between; }
 .capture { display: grid; gap: 8px; }
@@ -228,15 +232,18 @@ textarea, input { border: 1px solid var(--border-subtle); background: var(--bg-c
 .content { margin: 0; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
 .tag { font-size: 11px; color: var(--accent-primary); background: var(--bg-elevated); padding: 1px 6px; border-radius: 6px; }
 .time { font-size: 11px; color: var(--text-muted); margin-left: auto; }
-.icon { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
-.icon.danger { color: #f87171; }
+.icon { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; transition: background-color 0.14s ease, color 0.14s ease; }
+.icon:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.icon.danger { color: var(--accent-danger); }
+.icon.danger:hover { background: var(--accent-danger-soft); color: var(--accent-danger); }
 .primary { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 8px; background: var(--accent-primary); color: #fff; padding: 7px 12px; cursor: pointer; font-size: 13px; }
 .ghost-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-canvas); color: var(--text-primary); padding: 6px 10px; cursor: pointer; font-size: 12px; }
+.ghost-btn:hover { background: var(--bg-elevated); }
 .ghost-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .quick-tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .qt-chip { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-muted); border-radius: 999px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
 .qt-chip.active { border-color: var(--accent-primary); color: var(--accent-primary); background: var(--accent-soft); }
 .muted { color: var(--text-muted); font-size: 13px; margin: 0; }
-.err { color: #f87171; font-size: 12px; margin: 0; }
+.err { color: var(--accent-danger); font-size: 12px; margin: 0; }
 .ok { color: var(--accent-success); font-size: 12px; margin: 0; }
 </style>

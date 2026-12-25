@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { Copy, GitBranch, Plus, Trash2 } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import { useSpaceStore } from '../../stores/space'
+import { confirmDialog } from '../ui/dialog'
 
 type GitSyncRepo = {
   id: string
@@ -91,7 +92,14 @@ async function createRepo() {
 }
 
 async function removeRepo(repo: GitSyncRepo) {
-  if (!window.confirm(`确认删除仓库「${repo.repo_url}」的自动同步配置？`)) return
+  const confirmed = await confirmDialog({
+    title: '删除 Git 同步配置',
+    message: `确认删除仓库「${repo.repo_url}」的自动同步配置？`,
+    detail: '删除后关联 Webhook 将不再触发自动拉取与索引。',
+    confirmText: '确认删除',
+    tone: 'danger',
+  })
+  if (!confirmed) return
   err.value = ''
   try {
     await api(`/api/v1/git-sync/${repo.id}`, { method: 'DELETE' })

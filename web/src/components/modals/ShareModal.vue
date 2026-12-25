@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Copy, ExternalLink, Trash2, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import SecretScanModal, { type SecretScanResult } from './SecretScanModal.vue'
+import { useEscapeLayer } from '../ui/dialog'
 
 type ShareItem = {
   id: string
@@ -152,6 +153,7 @@ function copyText(text: string) {
   })
 }
 
+useEscapeLayer(() => props.open, () => emit('close'), 90)
 watch(
   () => props.open,
   (val) => {
@@ -167,85 +169,87 @@ watch(
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="mask" @click.self="emit('close')">
-      <div class="modal">
-        <header>
-          <strong>可见性与分享（{{ targetType === 'space' ? '空间' : '文档' }}）</strong>
-          <button type="button" class="icon" @click="emit('close')"><X :size="16" /></button>
-        </header>
+    <Transition name="sw-modal">
+      <div v-if="open" class="mask" @click.self="emit('close')">
+        <div class="modal" role="dialog" aria-modal="true" :aria-label="`可见性与分享（${targetType === 'space' ? '空间' : '文档'}）`">
+          <header>
+            <strong>可见性与分享（{{ targetType === 'space' ? '空间' : '文档' }}）</strong>
+            <button type="button" class="icon" aria-label="关闭" @click="emit('close')"><X :size="16" /></button>
+          </header>
 
-        <div class="vis-grid">
-          <button
-            v-for="opt in visOptions"
-            :key="opt.id"
-            type="button"
-            class="vis-card"
-            :class="{ active: vis === opt.id }"
-            @click="vis = opt.id"
-          >
-            <div class="vis-top">
-              <strong>{{ opt.title }}</strong>
-              <span v-if="currentVisibility === opt.id" class="cur-pill">当前</span>
-              <span v-else class="tag-pill">{{ opt.tag }}</span>
+          <div class="vis-grid">
+            <button
+              v-for="opt in visOptions"
+              :key="opt.id"
+              type="button"
+              class="vis-card"
+              :class="{ active: vis === opt.id }"
+              @click="vis = opt.id"
+            >
+              <div class="vis-top">
+                <strong>{{ opt.title }}</strong>
+                <span v-if="currentVisibility === opt.id" class="cur-pill">当前</span>
+                <span v-else class="tag-pill">{{ opt.tag }}</span>
+              </div>
+              <p>{{ opt.desc }}</p>
+            </button>
+          </div>
+          <div class="row" style="justify-content:flex-end">
+            <button type="button" class="primary" @click="saveVisibility()">保存可见性</button>
+          </div>
+
+          <div v-if="vis === 'public' && publicURL" class="pub-box">
+            <p class="muted">公开站与 AI 索引地址：</p>
+            <div class="pub-line">
+              <code>{{ publicURL }}</code>
+              <a :href="publicURL" target="_blank" rel="noopener noreferrer" class="mini" title="新标签打开"><ExternalLink :size="12" /></a>
+              <button type="button" class="mini" @click="copyText(publicURL)"><Copy :size="12" /></button>
             </div>
-            <p>{{ opt.desc }}</p>
-          </button>
-        </div>
-        <div class="row" style="justify-content:flex-end">
-          <button type="button" class="primary" @click="saveVisibility()">保存可见性</button>
-        </div>
-
-        <div v-if="vis === 'public' && publicURL" class="pub-box">
-          <p class="muted">公开站与 AI 索引地址：</p>
-          <div class="pub-line">
-            <code>{{ publicURL }}</code>
-            <a :href="publicURL" target="_blank" rel="noopener noreferrer" class="mini" title="新标签打开"><ExternalLink :size="12" /></a>
-            <button type="button" class="mini" @click="copyText(publicURL)"><Copy :size="12" /></button>
+            <div class="pub-line"><code>{{ publicURL }}/llms.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms.txt`)"><Copy :size="12" /></button></div>
+            <div class="pub-line"><code>{{ publicURL }}/llms-full.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms-full.txt`)"><Copy :size="12" /></button></div>
+            <div class="pub-line"><code>{{ publicURL }}/rss.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/rss.xml`)"><Copy :size="12" /></button></div>
+            <div class="pub-line"><code>{{ publicURL }}/atom.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/atom.xml`)"><Copy :size="12" /></button></div>
           </div>
-          <div class="pub-line"><code>{{ publicURL }}/llms.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms.txt`)"><Copy :size="12" /></button></div>
-          <div class="pub-line"><code>{{ publicURL }}/llms-full.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms-full.txt`)"><Copy :size="12" /></button></div>
-          <div class="pub-line"><code>{{ publicURL }}/rss.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/rss.xml`)"><Copy :size="12" /></button></div>
-          <div class="pub-line"><code>{{ publicURL }}/atom.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/atom.xml`)"><Copy :size="12" /></button></div>
-        </div>
 
-        <div class="divider" />
-        <p class="muted">生成临时/加密分享链接：</p>
-        <label class="qa-chk">
-          <input v-model="allowAIQA" type="checkbox" />
-          允许访客使用匿名 AI 问答（默认关闭；启用后自动应用 IP 限流 10 次/分 与每日 Token 熔断）
-        </label>
-        <div class="row">
-          <input v-model="password" type="password" placeholder="可选访问密码" />
-          <select v-model="expiryPreset" class="exp-sel" aria-label="分享有效期">
-            <option value="never">永久有效</option>
-            <option value="24h">24 小时</option>
-            <option value="7d">7 天</option>
-            <option value="30d">30 天</option>
-            <option value="custom">自定义时间</option>
-          </select>
-          <button type="button" class="ghost" @click="createShare()">生成链接</button>
-        </div>
-        <div v-if="expiryPreset === 'custom'" class="row">
-          <input v-model="customExpiresAt" type="datetime-local" aria-label="自定义过期时间" />
-        </div>
-
-        <div class="links">
-          <div v-for="item in links" :key="item.id" class="link-row">
-            <code>{{ item.share_url }}</code>
-            <span v-if="item.has_password" class="pill">加密</span>
-            <span v-if="item.expires_at" class="pill" :class="{ rev: isExpired(item.expires_at) }">
-              {{ isExpired(item.expires_at) ? '已过期' : `${new Date(item.expires_at).toLocaleDateString()} 止` }}
-            </span>
-            <span v-if="item.revoked_at" class="pill rev">已撤销</span>
-            <button v-if="!item.revoked_at" type="button" class="mini" @click="copyText(`${origin}${item.share_url}`)"><Copy :size="12" /></button>
-            <button v-if="!item.revoked_at" type="button" class="mini danger" @click="revoke(item.id)"><Trash2 :size="12" /></button>
+          <div class="divider" />
+          <p class="muted">生成临时/加密分享链接：</p>
+          <label class="qa-chk">
+            <input v-model="allowAIQA" type="checkbox" />
+            允许访客使用匿名 AI 问答（默认关闭；启用后自动应用 IP 限流 10 次/分 与每日 Token 熔断）
+          </label>
+          <div class="row share-row">
+            <input v-model="password" type="password" placeholder="可选访问密码" />
+            <select v-model="expiryPreset" class="exp-sel" aria-label="分享有效期">
+              <option value="never">永久有效</option>
+              <option value="24h">24 小时</option>
+              <option value="7d">7 天</option>
+              <option value="30d">30 天</option>
+              <option value="custom">自定义时间</option>
+            </select>
+            <button type="button" class="ghost" @click="createShare()">生成链接</button>
           </div>
-        </div>
+          <div v-if="expiryPreset === 'custom'" class="row">
+            <input v-model="customExpiresAt" type="datetime-local" aria-label="自定义过期时间" />
+          </div>
 
-        <p v-if="err" class="err">{{ err }}</p>
-        <p v-if="msg" class="ok">{{ msg }}</p>
+          <div class="links">
+            <div v-for="item in links" :key="item.id" class="link-row">
+              <code>{{ item.share_url }}</code>
+              <span v-if="item.has_password" class="pill">加密</span>
+              <span v-if="item.expires_at" class="pill" :class="{ rev: isExpired(item.expires_at) }">
+                {{ isExpired(item.expires_at) ? '已过期' : `${new Date(item.expires_at).toLocaleDateString()} 止` }}
+              </span>
+              <span v-if="item.revoked_at" class="pill rev">已撤销</span>
+              <button v-if="!item.revoked_at" type="button" class="mini" @click="copyText(`${origin}${item.share_url}`)"><Copy :size="12" /></button>
+              <button v-if="!item.revoked_at" type="button" class="mini danger" @click="revoke(item.id)"><Trash2 :size="12" /></button>
+            </div>
+          </div>
+
+          <p v-if="err" class="err">{{ err }}</p>
+          <p v-if="msg" class="ok">{{ msg }}</p>
+        </div>
       </div>
-    </div>
+    </Transition>
   </Teleport>
   <SecretScanModal
     :open="scanOpen"
@@ -258,20 +262,22 @@ watch(
 </template>
 
 <style scoped>
-.mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 90; display: grid; place-items: center; }
-.modal { width: min(520px, 92vw); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 18px; display: grid; gap: 10px; }
+.mask { position: fixed; inset: 0; background: var(--dialog-backdrop); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); z-index: 90; display: grid; place-items: center; padding: 16px; }
+.modal { width: min(520px, 100%); max-height: 86vh; overflow: auto; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 18px 20px; display: grid; gap: 10px; box-shadow: var(--shadow-lg); }
 header { display: flex; justify-content: space-between; align-items: center; }
-.icon { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
+.icon { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; transition: background-color 0.14s ease, color 0.14s ease; }
+.icon:hover { background: var(--bg-elevated); color: var(--text-primary); }
 .row { display: flex; gap: 8px; }
-.row select, .row input { flex: 1; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
-.row .exp-sel { flex: 0 0 auto; max-width: 120px; }
+.share-row { flex-wrap: wrap; }
+.row select, .row input { flex: 1; min-width: 120px; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
+.row .exp-sel { flex: 0 0 auto; min-width: 104px; max-width: 120px; }
 .qa-chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
 .vis-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .vis-card { text-align: left; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 10px; padding: 10px; cursor: pointer; display: grid; gap: 4px; }
-.vis-card.active { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-canvas)); }
+.vis-card.active { border-color: var(--accent-primary); background: var(--accent-soft); }
 .vis-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 13px; }
 .vis-card p { margin: 0; font-size: 11px; color: var(--text-muted); line-height: 1.4; }
-.cur-pill { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent-success) 20%, transparent); color: var(--accent-success); }
+.cur-pill { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--accent-success-soft); color: var(--accent-success); }
 .tag-pill { font-size: 10px; color: var(--text-muted); }
 .pub-box { background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px; display: grid; gap: 6px; }
 .pub-line, .link-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
@@ -279,13 +285,17 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .divider { height: 1px; background: var(--border-subtle); }
 .links { display: grid; gap: 6px; max-height: 180px; overflow: auto; }
 .pill { font-size: 11px; background: var(--bg-elevated); padding: 1px 6px; border-radius: 999px; }
-.pill.rev { color: #f87171; }
+.pill.rev { color: var(--accent-danger); }
 .mini { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 6px; padding: 3px 6px; cursor: pointer; }
-.mini.danger { color: #f87171; }
+.mini:hover { background: var(--bg-elevated); }
+.mini.danger { color: var(--accent-danger); }
+.mini.danger:hover { background: var(--accent-danger-soft); border-color: color-mix(in srgb, var(--accent-danger) 35%, transparent); }
 .primary, .ghost { border-radius: 8px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
 .primary { border: 0; background: var(--accent-primary); color: #fff; }
 .ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); }
+.ghost:hover { background: var(--bg-elevated); }
 .muted { color: var(--text-muted); font-size: 12px; margin: 0; }
-.err { color: #f87171; font-size: 12px; margin: 0; }
+.err { color: var(--accent-danger); font-size: 12px; margin: 0; }
 .ok { color: var(--accent-success); font-size: 12px; margin: 0; }
+@media (max-width: 520px) { .vis-grid { grid-template-columns: 1fr; } }
 </style>
