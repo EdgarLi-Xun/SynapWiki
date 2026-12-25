@@ -91,6 +91,7 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 		r.With(authLimiter.Limit).Post("/setup/db/test", h.Auth.SetupDBTest)
 		r.With(authLimiter.Limit).Post("/setup/db/save", h.Auth.SetupDBSave)
 		r.With(middleware.RequireRuntimeReady(ready), authLimiter.Limit).Post("/setup/init", h.Auth.SetupInit)
+		r.With(middleware.RequireRuntimeReady(ready), restoreLimiter.Limit).Post("/setup/restore/preview", h.Backup.SetupRestorePreview)
 		r.With(middleware.RequireRuntimeReady(ready), restoreLimiter.Limit).Post("/setup/restore", h.Backup.SetupRestore)
 
 		r.Group(func(r chi.Router) {
@@ -100,6 +101,7 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 			r.Post("/auth/refresh", h.Auth.Refresh)
 			r.With(authLimiter.Limit).Post("/auth/register", h.Auth.Register)
 			r.With(authLimiter.Limit).Post("/public/shares/{token}/verify", h.Share.VerifyPublic)
+			r.With(authLimiter.Limit).Post("/public/shares/{token}/ask", h.PublicSite.AskPublicShare)
 			r.With(authLimiter.Limit).Post("/webhooks/git/{repoId}", h.GitSync.Webhook)
 			r.With(authLimiter.Limit).Post("/bots/{provider}", h.Bot.Webhook)
 
@@ -133,6 +135,8 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Post("/spaces/{id}/import/url", h.Import.ImportURL)
 				r.Post("/spaces/{id}/import/git", h.Import.ImportGit)
 				r.Post("/spaces/{id}/export", h.Export.ExportSpace)
+				r.Post("/spaces/{id}/export/batch", h.Export.ExportBatch)
+				r.Get("/spaces/{id}/storage-usage", h.Asset.StorageUsage)
 				r.Get("/spaces/{id}/roadmaps", h.Roadmap.ListBySpace)
 				r.Post("/spaces/{id}/roadmaps", h.Roadmap.Create)
 				r.Get("/roadmaps/{id}", h.Roadmap.Get)
@@ -208,6 +212,7 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 					r.Post("/backups", h.Backup.Create)
 					r.Get("/backups/policy", h.Backup.GetPolicy)
 					r.Put("/backups/policy", h.Backup.UpdatePolicy)
+					r.Post("/backups/import-space", h.Backup.ImportSpaceBackup)
 					r.Get("/backups/{id}/download", h.Backup.Download)
 				})
 			})

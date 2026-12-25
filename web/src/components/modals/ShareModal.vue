@@ -26,6 +26,7 @@ const origin = window.location.origin
 const vis = ref(props.currentVisibility || 'private')
 const links = ref<ShareItem[]>([])
 const password = ref('')
+const allowAIQA = ref(false)
 const expiryPreset = ref<'never' | '24h' | '7d' | '30d' | 'custom'>('never')
 const customExpiresAt = ref('')
 const err = ref('')
@@ -109,11 +110,12 @@ async function createShare(bypassSecretScan = false) {
         target_id: props.targetId,
         password: password.value.trim(),
         expires_at: expiresAt,
-        allow_ai_qa: false,
+        allow_ai_qa: allowAIQA.value,
         bypass_secret_scan: bypassSecretScan,
       }),
     })
     password.value = ''
+    allowAIQA.value = false
     expiryPreset.value = 'never'
     customExpiresAt.value = ''
     await loadLinks()
@@ -207,7 +209,11 @@ watch(
         </div>
 
         <div class="divider" />
-        <p class="muted">生成临时/加密分享链接（匿名 AI 问答默认关闭，待配置独立限流熔断端点后开放）：</p>
+        <p class="muted">生成临时/加密分享链接：</p>
+        <label class="qa-chk">
+          <input v-model="allowAIQA" type="checkbox" />
+          允许访客使用匿名 AI 问答（默认关闭；启用后自动应用 IP 限流 10 次/分 与每日 Token 熔断）
+        </label>
         <div class="row">
           <input v-model="password" type="password" placeholder="可选访问密码" />
           <select v-model="expiryPreset" class="exp-sel" aria-label="分享有效期">
@@ -259,6 +265,7 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .row { display: flex; gap: 8px; }
 .row select, .row input { flex: 1; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
 .row .exp-sel { flex: 0 0 auto; max-width: 120px; }
+.qa-chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
 .vis-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .vis-card { text-align: left; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 10px; padding: 10px; cursor: pointer; display: grid; gap: 4px; }
 .vis-card.active { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-canvas)); }

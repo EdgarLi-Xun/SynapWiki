@@ -16,6 +16,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/synapwiki/synapwiki/server/internal/config"
+	"github.com/synapwiki/synapwiki/server/internal/middleware"
+	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 	"github.com/synapwiki/synapwiki/server/internal/rag/chunker"
@@ -32,23 +34,33 @@ type cacheEntry struct {
 // Handler 使用 Go html/template + Goldmark 提供公开博客/文档/FAQ SSR、加密分享与 /llms.txt。
 // 注：本机未装 templ CLI，先采用标准库 html/template 零依赖直出，保留共享语义变量与 Zero-FOUC 脚本。
 type Handler struct {
-	rt      *runtime.Runtime
-	cfg     config.Config
-	store   storage.Store
-	md      goldmark.Markdown
-	cacheMu sync.RWMutex
-	cache   map[string]cacheEntry
+	rt         *runtime.Runtime
+	cfg        config.Config
+	store      storage.Store
+	models     *modelcfg.Service
+	askLimiter *middleware.RateLimiter
+	tokenGuard *middleware.DailyTokenGuard
+	md         goldmark.Markdown
+	cacheMu    sync.RWMutex
+	cache      map[string]cacheEntry
 }
 
 // NewHandler 创建公开站处理器。
 func NewHandler(rt *runtime.Runtime, cfg config.Config, store storage.Store) *Handler {
 	return &Handler{
-		rt:    rt,
-		cfg:   cfg,
-		store: store,
-		md:    goldmark.New(goldmark.WithExtensions(extension.Table)),
-		cache: map[string]cacheEntry{},
+		rt:         rt,
+		cfg:        cfg,
+		store:      store,
+		askLimiter: middleware.NewRateLimiter(10, time.Minute),
+		tokenGuard: middleware.NewDailyTokenGuard(parsePublicDailyTokenCap()),
+		md:         goldmark.New(goldmark.WithExtensions(extension.Table)),
+		cache:      map[string]cacheEntry{},
 	}
+}
+
+// SetAskDeps 注入公开分享匿名问答所需模型服务（默认关闭，仅当 share_links.allow_ai_qa = true 时允许）。
+func (h *Handler) SetAskDeps(models *modelcfg.Service) {
+	h.models = models
 }
 
 func (h *Handler) getCached(key string) ([]byte, bool) {
@@ -79,7 +91,10 @@ type publicDoc struct {
 	PublishedAt *time.Time
 }
 
-var reBrandHex = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var (
+	reBrandHex    = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	rePubWikiLink = regexp.MustCompile(`\[\[([^\[\]\n|]{1,120})(?:\|([^\[\]\n]{1,120}))?\]\]`)
+)
 
 // sanitizeBrandAccent 仅放行严格 6 位十六进制颜色，防止 CSS 注入。
 func sanitizeBrandAccent(raw string) string {
@@ -90,6 +105,42 @@ func sanitizeBrandAccent(raw string) string {
 	return ""
 }
 
+// sanitizeLogoURL 仅允许 https:// 或站内 /p/、/api/v1/assets/ 安全路径作为空间 Logo。
+func sanitizeLogoURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "/p/") || strings.HasPrefix(u, "/api/v1/assets/") {
+		return u
+	}
+	return ""
+}
+
+// resolvePublicWikiLinks 仅将 [[Title]] 替换为当前空间已发布的公开文档链接，避免泄露私有文档标题或 slug。
+func resolvePublicWikiLinks(md, spaceSlug string, pubDocs []publicDoc) string {
+	if spaceSlug == "" || len(pubDocs) == 0 {
+		return md
+	}
+	byTitle := map[string]string{}
+	for _, d := range pubDocs {
+		byTitle[strings.ToLower(strings.TrimSpace(d.Title))] = d.Slug
+		byTitle[strings.ToLower(strings.TrimSpace(d.Slug))] = d.Slug
+	}
+	return rePubWikiLink.ReplaceAllStringFunc(md, func(raw string) string {
+		m := rePubWikiLink.FindStringSubmatch(raw)
+		if len(m) < 2 {
+			return raw
+		}
+		target := strings.TrimSpace(m[1])
+		label := target
+		if len(m) >= 3 && strings.TrimSpace(m[2]) != "" {
+			label = strings.TrimSpace(m[2])
+		}
+		if slug, ok := byTitle[strings.ToLower(target)]; ok {
+			return fmt.Sprintf("[%s](/p/%s/%s)", label, spaceSlug, slug)
+		}
+		return label
+	})
+}
+
 type publicSpace struct {
 	ID          uuid.UUID
 	Slug        string
@@ -97,6 +148,7 @@ type publicSpace struct {
 	Description string
 	DefaultView string
 	BrandAccent string
+	BrandLogo   string
 }
 
 // SpaceRoutes 挂载 /p/{slug}/* 路由。
@@ -124,12 +176,14 @@ func (h *Handler) ShareRoutes() http.Handler {
 func (h *Handler) loadPublicSpace(r *http.Request, slug string) (publicSpace, bool) {
 	var sp publicSpace
 	var desc *string
-	var accent string
+	var accent, logo string
 	err := h.rt.Pool().QueryRow(r.Context(), `
-		SELECT id, slug, name, description, default_view, COALESCE(settings->>'brand_accent', '')
+		SELECT id, slug, name, description, default_view,
+		       COALESCE(settings->>'brand_accent', ''),
+		       COALESCE(settings->>'brand_logo', '')
 		FROM spaces
 		WHERE slug = $1 AND space_type = 'team' AND visibility = 'public'
-	`, slug).Scan(&sp.ID, &sp.Slug, &sp.Name, &desc, &sp.DefaultView, &accent)
+	`, slug).Scan(&sp.ID, &sp.Slug, &sp.Name, &desc, &sp.DefaultView, &accent, &logo)
 	if err != nil {
 		return publicSpace{}, false
 	}
@@ -137,6 +191,7 @@ func (h *Handler) loadPublicSpace(r *http.Request, slug string) (publicSpace, bo
 		sp.Description = *desc
 	}
 	sp.BrandAccent = sanitizeBrandAccent(accent)
+	sp.BrandLogo = sanitizeLogoURL(logo)
 	return sp, true
 }
 
@@ -397,6 +452,13 @@ func (h *Handler) ServeSpaceIndex(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ServeDoc(w http.ResponseWriter, r *http.Request) {
 	slug := chi.URLParam(r, "slug")
 	docSlug := chi.URLParam(r, "docSlug")
+	cacheKey := "doc:" + slug + ":" + docSlug
+	if body, ok := h.getCached(cacheKey); ok {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(body)
+		return
+	}
 	sp, ok := h.loadPublicSpace(r, slug)
 	if !ok {
 		http.NotFound(w, r)
@@ -417,12 +479,21 @@ func (h *Handler) ServeDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	docs, _ := h.loadPublicDocs(r, sp.ID)
 	_, _, body := chunker.ParseFrontmatter(d.ContentMd)
+	body = resolvePublicWikiLinks(body, sp.Slug, docs)
 	data := map[string]any{
 		"Space":     sp,
 		"Doc":       d,
 		"Docs":      docs,
 		"Body":      h.renderMD(body, sp.Slug),
 		"AccentCSS": accentStyle(sp.BrandAccent),
+	}
+	var buf bytes.Buffer
+	if err := docTmpl.Execute(&buf, data); err == nil {
+		h.setCached(cacheKey, buf.Bytes(), 30*time.Second)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(buf.Bytes())
+		return
 	}
 	renderTemplate(w, docTmpl, data)
 }
@@ -433,13 +504,14 @@ func (h *Handler) ServeShare(w http.ResponseWriter, r *http.Request) {
 		targetType string
 		targetID   uuid.UUID
 		passHash   *string
+		allowAIQA  bool
 		expiresAt  *time.Time
 		revokedAt  *time.Time
 	)
 	err := h.rt.Pool().QueryRow(r.Context(), `
-		SELECT target_type, target_id, password_hash, expires_at, revoked_at
+		SELECT target_type, target_id, password_hash, allow_ai_qa, expires_at, revoked_at
 		FROM share_links WHERE token = $1
-	`, token).Scan(&targetType, &targetID, &passHash, &expiresAt, &revokedAt)
+	`, token).Scan(&targetType, &targetID, &passHash, &allowAIQA, &expiresAt, &revokedAt)
 	if err != nil || revokedAt != nil || (expiresAt != nil && expiresAt.Before(time.Now())) {
 		http.Error(w, "分享链接不存在或已过期", http.StatusNotFound)
 		return
@@ -471,7 +543,7 @@ func (h *Handler) ServeShare(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_, _, body := chunker.ParseFrontmatter(content)
-	renderTemplate(w, shareTmpl, map[string]any{"Title": title, "Body": h.renderMD(body, "")})
+	renderTemplate(w, shareTmpl, map[string]any{"Title": title, "Body": h.renderMD(body, ""), "Token": token, "AllowAIQA": allowAIQA})
 }
 
 func (h *Handler) renderMD(md, publicSpaceSlug string) template.HTML {
@@ -521,18 +593,25 @@ input{background:var(--bg);color:var(--text);border:1px solid var(--border);bord
 </style>`
 
 var indexTmpl = template.Must(template.New("index").Parse(baseStyleAndHead + `<title>{{.Space.Name}} - SynapWiki</title>{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
-<header><a href="/p/{{.Space.Slug}}">{{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/blog">博客</a><a class="pill-lite" href="/p/{{.Space.Slug}}/llms.txt">/llms.txt</a>` + modeToggleBtn + `</header>
+<header><a href="/p/{{.Space.Slug}}" style="display:inline-flex;align-items:center;gap:8px">{{if .Space.BrandLogo}}<img src="{{.Space.BrandLogo}}" alt="" style="width:24px;height:24px;border-radius:6px;object-fit:contain">{{end}}{{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/blog">博客</a><a class="pill-lite" href="/p/{{.Space.Slug}}/llms.txt">/llms.txt</a>` + modeToggleBtn + `</header>
 <main><h1>{{.Space.Name}}</h1>{{if .Space.Description}}<p class="muted">{{.Space.Description}}</p>{{end}}
 {{if .IsFAQ}}{{range .FAQs}}<details><summary><strong>{{.Title}}</strong></summary>{{.Body}}</details>{{end}}
 {{else}}<div class="list">{{range .Docs}}<a href="/p/{{$.Space.Slug}}/{{.Slug}}"><strong>{{.Title}}</strong> <span class="muted">· {{.DocType}}</span></a>{{else}}<p class="muted">暂无已发布公开文档。</p>{{end}}</div>{{end}}
 </main></body></html>`))
 
 var docTmpl = template.Must(template.New("doc").Parse(baseStyleAndHead + `<title>{{.Doc.Title}} - {{.Space.Name}}</title><meta name="description" content="{{.Doc.Title}}">{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
-<header><a href="/p/{{.Space.Slug}}">← {{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/llms-full.txt">/llms-full.txt</a>` + modeToggleBtn + `</header>
+<header><a href="/p/{{.Space.Slug}}" style="display:inline-flex;align-items:center;gap:8px">{{if .Space.BrandLogo}}<img src="{{.Space.BrandLogo}}" alt="" style="width:24px;height:24px;border-radius:6px;object-fit:contain">{{end}}← {{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/llms-full.txt">/llms-full.txt</a>` + modeToggleBtn + `</header>
 <main><article><h1>{{.Doc.Title}}</h1>{{.Body}}</article></main></body></html>`))
 
 var shareTmpl = template.Must(template.New("share").Parse(baseStyleAndHead + `<title>{{.Title}} - SynapWiki 分享</title></head><body>
-<header><strong>SynapWiki 分享</strong><span style="margin-left:auto"></span>` + modeToggleBtn + `</header><main><article><h1>{{.Title}}</h1>{{.Body}}</article></main></body></html>`))
+<header><strong>SynapWiki 分享</strong><span style="margin-left:auto"></span>` + modeToggleBtn + `</header>
+<main><article><h1>{{.Title}}</h1>{{.Body}}</article>
+{{if .AllowAIQA}}<section style="margin-top:28px;padding:16px;background:var(--surface);border:1px solid var(--border);border-radius:12px">
+<h3 style="margin:0 0 8px">AI 问答（仅基于本分享内容）</h3>
+<form id="sw-ask" style="display:flex;gap:8px"><input id="sw-q" placeholder="输入问题…" required><button type="submit">提问</button></form>
+<div id="sw-a" style="margin-top:10px;white-space:pre-wrap;font-size:14px"></div>
+<script>document.getElementById('sw-ask').addEventListener('submit',async function(ev){ev.preventDefault();var out=document.getElementById('sw-a');out.textContent='检索与生成中…';var r=await fetch('/api/v1/public/shares/{{.Token}}/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:document.getElementById('sw-q').value})});var j=await r.json().catch(function(){return null});if(!r.ok){out.textContent=(j&&j.error&&j.error.message)||'问答失败或已达限额';return}out.textContent=(j&&j.data&&j.data.answer)||''});</script>
+</section>{{end}}</main></body></html>`))
 
 var passwordTmpl = template.Must(template.New("pwd").Parse(baseStyleAndHead + `<title>需要访问密码 - SynapWiki</title></head><body>
 <header><strong>SynapWiki 加密分享</strong></header>

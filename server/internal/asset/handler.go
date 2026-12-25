@@ -3,7 +3,9 @@ package asset
 import (
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -141,4 +143,38 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = io.Copy(w, file)
+}
+
+// StorageUsage 返回指定空间的附件存储占用与配额（默认 500 MiB，可由 SPACE_STORAGE_QUOTA_MB 覆盖）。
+func (h *Handler) StorageUsage(w http.ResponseWriter, r *http.Request) {
+	spaceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "空间标识无效")
+		return
+	}
+	user, _ := middleware.UserFrom(r.Context())
+	actor := space.Actor{ID: user.ID, GlobalRole: user.Role}
+	if _, _, err := h.spaces.ResolveAccess(r.Context(), actor, spaceID); err != nil {
+		httpx.Error(w, r, http.StatusNotFound, "SPACE_NOT_FOUND", "空间不存在或无权访问")
+		return
+	}
+	var usedBytes int64
+	var fileCount int64
+	if err := h.rt.Pool().QueryRow(r.Context(), `
+		SELECT COALESCE(SUM(size_bytes), 0), COUNT(*) FROM attachments WHERE space_id = $1
+	`, spaceID).Scan(&usedBytes, &fileCount); err != nil {
+		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "读取存储统计失败")
+		return
+	}
+	quotaMB := int64(500)
+	if raw := strings.TrimSpace(os.Getenv("SPACE_STORAGE_QUOTA_MB")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			quotaMB = n
+		}
+	}
+	httpx.Data(w, http.StatusOK, map[string]any{
+		"used_bytes":  usedBytes,
+		"file_count":  fileCount,
+		"quota_bytes": quotaMB << 20,
+	})
 }

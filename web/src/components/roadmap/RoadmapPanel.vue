@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { CheckCircle2, Clock, Flame, GitFork, Plus, Trash2 } from 'lucide-vue-next'
+import { CheckCircle2, Clock, Flame, GitFork, Plus, Sparkles, Trash2 } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
+import { postSSE } from '../../lib/sse'
 import RoadmapGraph from './RoadmapGraph.vue'
 
 type RoadmapSummary = {
@@ -59,7 +60,57 @@ const detail = ref<RoadmapDetail | null>(null)
 const checkins = ref<CheckinView[]>([])
 const teamProgress = ref<Array<{ user_id: string; display_name: string; mastered_count: number; learning_count: number; total_nodes: number }>>([])
 const heatmap = ref<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number } | null>(null)
-const displayMode = ref<'list' | 'graph'>('list')
+const displayMode = ref<'list' | 'graph' | 'timeline'>('list')
+const weeklyGoalMin = ref<number>(Number(localStorage.getItem('roadmap_weekly_goal_min') || 180) || 180)
+const quizOpen = ref(false)
+const quizTitle = ref('')
+const quizText = ref('')
+const quizBusy = ref(false)
+
+const thisWeekMinutes = computed(() => {
+  const days = heatmap.value?.days ?? []
+  const cutoff = new Date()
+  cutoff.setDate(cutoff.getDate() - 6)
+  const cutKey = cutoff.toISOString().slice(0, 10)
+  return days.filter((d) => d.date >= cutKey).reduce((acc, d) => acc + d.minutes, 0)
+})
+
+const weeklyPct = computed(() => {
+  if (!weeklyGoalMin.value) return 0
+  return Math.min(100, Math.round((thisWeekMinutes.value / weeklyGoalMin.value) * 100))
+})
+
+function saveWeeklyGoal() {
+  const val = Math.max(15, Math.min(2400, Number(weeklyGoalMin.value) || 180))
+  weeklyGoalMin.value = val
+  localStorage.setItem('roadmap_weekly_goal_min', String(val))
+}
+
+async function openNodeQuiz(node: NodeView) {
+  quizOpen.value = true
+  quizTitle.value = node.title
+  quizText.value = ''
+  quizBusy.value = true
+  try {
+    await postSSE(
+      '/api/v1/ai/assist',
+      {
+        action: 'quiz',
+        selection_md: `学习节点：${node.title}\n难度：${diffLabels[node.difficulty] || node.difficulty}\n预计学时：${node.estimated_hours ?? '未指定'} 小时`,
+      },
+      ({ event, data }) => {
+        if (event === 'delta') {
+          const payload = data as { content?: string }
+          if (payload?.content) quizText.value += payload.content
+        }
+      },
+    )
+  } catch (err) {
+    quizText.value = err instanceof ApiClientError ? err.message : '生成自测题失败（请确认已配置 Chat 模型）'
+  } finally {
+    quizBusy.value = false
+  }
+}
 const allGraphNodes = computed(() => {
   if (!detail.value) return []
   return [...detail.value.stages.flatMap((s) => s.nodes), ...detail.value.unstaged_nodes]
@@ -330,6 +381,12 @@ onMounted(() => void loadList())
         <strong><Flame :size="14" /> 连续打卡 {{ heatmap.streak }} 天</strong>
         <span class="muted">近 52 周热力图 · 累计 {{ heatmap.total_minutes }} 分钟</span>
       </div>
+      <div class="weekly-goal">
+        <span class="muted">本周进度 {{ thisWeekMinutes }} /</span>
+        <input v-model.number="weeklyGoalMin" type="number" min="15" max="2400" step="15" class="goal-input" aria-label="周学习目标分钟数" @blur="saveWeeklyGoal" />
+        <span class="muted">分钟（{{ weeklyPct }}%）</span>
+        <div class="goal-track"><div class="goal-fill" :style="{ width: `${weeklyPct}%` }" /></div>
+      </div>
       <div class="hm-scroll">
         <div class="hm-grid">
           <div
@@ -370,9 +427,9 @@ onMounted(() => void loadList())
           <p class="muted">总进度：{{ detail.mastered_nodes }} / {{ detail.total_nodes }} ({{ progressPct }}%)</p>
         </div>
         <div class="rm-head-actions">
-          <button type="button" class="ghost" @click="displayMode = displayMode === 'list' ? 'graph' : 'list'">
-            {{ displayMode === 'list' ? '节点流程图' : '清单视图' }}
-          </button>
+          <button type="button" class="ghost" :class="{ active: displayMode === 'list' }" @click="displayMode = 'list'">清单</button>
+          <button type="button" class="ghost" :class="{ active: displayMode === 'graph' }" @click="displayMode = 'graph'">流程图</button>
+          <button type="button" class="ghost" :class="{ active: displayMode === 'timeline' }" @click="displayMode = 'timeline'">时间轴</button>
           <button type="button" class="ghost" @click="forkRoadmap(detail.id)">
             <GitFork :size="14" />
             Fork
@@ -390,6 +447,25 @@ onMounted(() => void loadList())
       <div class="progress-bar"><div class="fill" :style="{ width: `${progressPct}%` }" /></div>
 
       <RoadmapGraph v-if="displayMode === 'graph'" :roadmap-id="detail.id" :nodes="allGraphNodes" />
+
+      <section v-else-if="displayMode === 'timeline'" class="timeline-wrap">
+        <div v-for="(st, idx) in detail.stages" :key="st.id" class="tl-item">
+          <div class="tl-marker">{{ idx + 1 }}</div>
+          <div class="tl-body">
+            <div class="stage-head">
+              <strong>{{ st.title }}</strong>
+              <span class="stage-pct">{{ stageProgress(st).done }}/{{ stageProgress(st).total }} · {{ stageProgress(st).pct }}%</span>
+            </div>
+            <div class="tl-nodes">
+              <span v-for="n in st.nodes" :key="n.id" class="tl-chip" :class="`st-${n.progress_status}`">
+                {{ n.title }}
+                <template v-if="n.estimated_hours"> · {{ n.estimated_hours }}h</template>
+              </span>
+            </div>
+          </div>
+        </div>
+        <p v-if="!detail.stages.length" class="muted">暂无阶段，先添加阶段以生成时间轴。</p>
+      </section>
 
       <div class="add-row">
         <input v-model="newStageTitle" placeholder="添加阶段/周次（如：Week 1 基础底座）" />
@@ -429,6 +505,7 @@ onMounted(() => void loadList())
               <span v-if="node.estimated_hours" class="muted"><Clock :size="12" /> {{ node.estimated_hours }}h</span>
               <a v-for="(res, i) in node.external_resources" :key="i" :href="res.url" target="_blank" rel="noopener noreferrer" class="ext-link">外链</a>
               <button v-for="docId in node.linked_doc_ids" :key="docId" type="button" class="mini-btn" @click="emit('openDoc', docId)">笔记</button>
+              <button type="button" class="mini-btn" title="AI 生成本节点自测题" @click="openNodeQuiz(node)"><Sparkles :size="11" />自测</button>
               <button type="button" class="mini-btn" @click="openCheckin(node.id)">打卡</button>
               <button type="button" class="mini-btn danger" @click="deleteNode(node.id)">删</button>
             </div>
@@ -449,6 +526,14 @@ onMounted(() => void loadList())
         </div>
 
         <aside class="rm-split-side">
+          <section v-if="quizOpen" class="stage-card">
+            <div class="stage-head">
+              <h3><Sparkles :size="13" /> 节点自测 · {{ quizTitle }}</h3>
+              <button type="button" class="mini-btn" @click="quizOpen = false">关闭</button>
+            </div>
+            <pre class="quiz-out">{{ quizText || (quizBusy ? 'AI 出题中…' : '') }}</pre>
+          </section>
+
           <section v-if="checkinOpen" class="stage-card">
             <h3>提交学习打卡</h3>
             <div class="checkin-form">
@@ -534,4 +619,18 @@ input, select, textarea { border: 1px solid var(--border-subtle); background: va
 .team-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 12px; }
 .team-track { height: 7px; border-radius: 999px; background: var(--bg-elevated); overflow: hidden; }
 .team-fill { height: 100%; background: var(--accent-primary); }
+.ghost.active { border-color: var(--accent-primary); color: var(--accent-primary); }
+.weekly-goal { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.goal-input { width: 64px; padding: 3px 6px; font-size: 12px; }
+.goal-track { flex: 1; min-width: 120px; height: 6px; border-radius: 999px; background: var(--bg-elevated); overflow: hidden; }
+.goal-fill { height: 100%; background: var(--accent-primary); transition: width 0.2s; }
+.timeline-wrap { display: grid; gap: 10px; }
+.tl-item { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: start; }
+.tl-marker { width: 28px; height: 28px; border-radius: 999px; background: var(--accent-primary); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.tl-body { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+.tl-nodes { display: flex; flex-wrap: wrap; gap: 6px; }
+.tl-chip { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); }
+.tl-chip.st-mastered { border-color: var(--accent-success); color: var(--accent-success); }
+.tl-chip.st-learning { border-color: var(--accent-primary); color: var(--accent-primary); }
+.quiz-out { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.55; max-height: 360px; overflow: auto; font-family: inherit; }
 </style>

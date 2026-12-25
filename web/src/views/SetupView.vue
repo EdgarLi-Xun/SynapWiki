@@ -27,7 +27,25 @@ const tab = ref<'init' | 'restore'>('init')
 const restoreFile = ref<File | null>(null)
 const restoreLocalPath = ref('')
 const restorePassphrase = ref('')
+type ManifestPreview = {
+  format: string
+  backup_type: string
+  scope_space_id?: string
+  schema_version: number
+  server_schema_version: number
+  app_version: string
+  created_at: string
+  include_vectors: boolean
+  is_encrypted: boolean
+  checksums_ok: boolean
+  file_count: number
+  asset_count: number
+  row_counts: Record<string, number>
+}
+
 const restoreBusy = ref(false)
+const previewBusy = ref(false)
+const previewData = ref<ManifestPreview | null>(null)
 const restoreSummary = ref<RestoreSummary | null>(null)
 const copiedSQL = ref(false)
 const step = ref(1)
@@ -186,6 +204,43 @@ function prev() {
 function onRestoreFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   restoreFile.value = input.files?.[0] ?? null
+  previewData.value = null
+}
+
+async function runRestoreRequest<T>(endpoint: string): Promise<T | null> {
+  if (restoreFile.value) {
+    const form = new FormData()
+    form.append('file', restoreFile.value)
+    if (restorePassphrase.value) {
+      form.append('passphrase', restorePassphrase.value)
+    }
+    return api<T>(endpoint, { method: 'POST', body: form })
+  }
+  if (restoreLocalPath.value.trim()) {
+    return api<T>(endpoint, {
+      method: 'POST',
+      body: JSON.stringify({
+        local_path: restoreLocalPath.value.trim(),
+        passphrase: restorePassphrase.value || undefined,
+      }),
+    })
+  }
+  error.value = '请上传 .sw-backup.tar.gz / .enc 文件或输入 DATA_DIR/backups/ 下的文件名'
+  return null
+}
+
+async function previewRestore() {
+  error.value = ''
+  previewData.value = null
+  previewBusy.value = true
+  try {
+    const res = await runRestoreRequest<ManifestPreview>('/api/v1/setup/restore/preview')
+    if (res) previewData.value = res
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : '预校验失败'
+  } finally {
+    previewBusy.value = false
+  }
 }
 
 async function submitRestore() {
@@ -193,26 +248,8 @@ async function submitRestore() {
   restoreSummary.value = null
   restoreBusy.value = true
   try {
-    let summary: RestoreSummary
-    if (restoreFile.value) {
-      const form = new FormData()
-      form.append('file', restoreFile.value)
-      if (restorePassphrase.value) {
-        form.append('passphrase', restorePassphrase.value)
-      }
-      summary = await api<RestoreSummary>('/api/v1/setup/restore', { method: 'POST', body: form })
-    } else if (restoreLocalPath.value.trim()) {
-      summary = await api<RestoreSummary>('/api/v1/setup/restore', {
-        method: 'POST',
-        body: JSON.stringify({
-          local_path: restoreLocalPath.value.trim(),
-          passphrase: restorePassphrase.value || undefined,
-        }),
-      })
-    } else {
-      error.value = '请上传 .sw-backup.tar.gz / .enc 文件或输入 DATA_DIR/backups/ 下的文件名'
-      return
-    }
+    const summary = await runRestoreRequest<RestoreSummary>('/api/v1/setup/restore')
+    if (!summary) return
     restoreSummary.value = summary
     await auth.loadSetupStatus()
   } catch (err) {
@@ -244,6 +281,15 @@ async function submitRestore() {
           <label>上传备份包（.sw-backup.tar.gz 或 .enc）<input type="file" accept=".gz,.tar.gz,.enc" @change="onRestoreFileChange" /></label>
           <label>或指定服务器 DATA_DIR/backups/ 内的文件名<input v-model="restoreLocalPath" placeholder="synapwiki-20261225-xxxxxx.sw-backup.tar.gz" /></label>
           <label>解密口令（恢复加密备份 .enc 时必填）<input v-model="restorePassphrase" type="password" placeholder="明文备份留空" /></label>
+          <div v-if="previewData && !restoreSummary" class="probe">
+            <p><strong>清单预校验通过</strong> · {{ previewData.backup_type === 'space' ? '单空间包' : '全量包' }} · Schema v{{ previewData.schema_version }} / 服务 v{{ previewData.server_schema_version }} · App {{ previewData.app_version }}</p>
+            <p class="muted">打包时间 {{ new Date(previewData.created_at).toLocaleString() }} · 文件 {{ previewData.file_count }} 个（附件 {{ previewData.asset_count }}） · {{ previewData.is_encrypted ? 'SWENC1 加密' : '明文归档' }} · {{ previewData.include_vectors ? '含向量' : '恢复后自动重建向量' }}</p>
+            <div class="stat-grid">
+              <div v-for="[tbl, cnt] in Object.entries(previewData.row_counts || {})" :key="tbl" class="stat-cell">
+                <span>{{ tbl }}</span><strong>{{ cnt }}</strong>
+              </div>
+            </div>
+          </div>
           <div v-if="restoreSummary" class="probe">
             <p><strong>恢复完成</strong> · Schema v{{ restoreSummary.schema_version }} · App v{{ restoreSummary.app_version }}</p>
             <div class="stat-grid">
@@ -256,9 +302,14 @@ async function submitRestore() {
             <button type="button" @click="router.push('/login')">前往登录</button>
           </div>
           <p v-if="error" class="error">{{ error }}</p>
-          <button v-if="!restoreSummary" type="button" :disabled="restoreBusy" @click="submitRestore">
-            {{ restoreBusy ? '校验与恢复中…' : '开始恢复' }}
-          </button>
+          <div v-if="!restoreSummary" class="actions">
+            <button type="button" class="ghost" :disabled="previewBusy || restoreBusy" @click="previewRestore">
+              {{ previewBusy ? '校验中…' : '预校验清单' }}
+            </button>
+            <button type="button" :disabled="restoreBusy || previewBusy" @click="submitRestore">
+              {{ restoreBusy ? '校验与恢复中…' : '开始恢复' }}
+            </button>
+          </div>
         </template>
       </div>
 

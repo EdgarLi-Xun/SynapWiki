@@ -32,12 +32,12 @@ function readPolicy(sp: SpaceItem, key: 'secret_scan_enabled' | 'cloud_redaction
   return settings[key] as boolean
 }
 
-function readStrSetting(sp: SpaceItem, key: 'custom_domain' | 'brand_accent'): string {
+function readStrSetting(sp: SpaceItem, key: 'custom_domain' | 'brand_accent' | 'brand_logo'): string {
   const settings = (sp as SpaceItem & { settings?: Record<string, unknown> }).settings
   return settings && typeof settings[key] === 'string' ? (settings[key] as string) : ''
 }
 
-async function saveStrSetting(sp: SpaceItem, key: 'custom_domain' | 'brand_accent', value: string) {
+async function saveStrSetting(sp: SpaceItem, key: 'custom_domain' | 'brand_accent' | 'brand_logo', value: string) {
   err.value = ''
   notice.value = ''
   const currentSettings = { ...(((sp as SpaceItem & { settings?: Record<string, unknown> }).settings) || {}) }
@@ -47,7 +47,8 @@ async function saveStrSetting(sp: SpaceItem, key: 'custom_domain' | 'brand_accen
       method: 'PATCH',
       body: JSON.stringify({ settings: currentSettings }),
     })
-    notice.value = `已保存空间「${sp.name}」${key === 'custom_domain' ? '自定义域名' : '品牌主色'}`
+    const label = key === 'custom_domain' ? '自定义域名' : key === 'brand_logo' ? '公开站 Logo' : '品牌主色'
+    notice.value = `已保存空间「${sp.name}」${label}`
     await spaces.load()
   } catch (e) {
     err.value = e instanceof ApiClientError ? e.message : '保存失败（需空间管理权限）'
@@ -144,6 +145,12 @@ onMounted(() => void load())
             :value="readStrSetting(sp, 'custom_domain')"
             placeholder="自定义公开域名（如 docs.example.com）"
             @blur="saveStrSetting(sp, 'custom_domain', ($event.target as HTMLInputElement).value)"
+          />
+          <input
+            class="sm-input"
+            :value="readStrSetting(sp, 'brand_logo')"
+            placeholder="公开站 Logo URL（https:// 或 /p/...）"
+            @blur="saveStrSetting(sp, 'brand_logo', ($event.target as HTMLInputElement).value)"
           />
           <input
             class="sm-input color-in"

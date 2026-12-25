@@ -82,6 +82,36 @@ const saveState = ref<'已保存' | '保存中' | '未保存'>('已保存')
 const actionError = ref('')
 const activeHeadingId = ref('')
 const modelList = ref<ModelSummary[]>([])
+const storageUsage = ref<{ used_bytes: number; file_count: number; quota_bytes: number } | null>(null)
+
+async function loadStorageUsage() {
+  if (!spaces.currentId) {
+    storageUsage.value = null
+    return
+  }
+  try {
+    storageUsage.value = await api<{ used_bytes: number; file_count: number; quota_bytes: number }>(`/api/v1/spaces/${spaces.currentId}/storage-usage`)
+  } catch {
+    storageUsage.value = null
+  }
+}
+
+const storagePct = computed(() => {
+  if (!storageUsage.value || !storageUsage.value.quota_bytes) return 0
+  return Math.min(100, Math.round((storageUsage.value.used_bytes / storageUsage.value.quota_bytes) * 100))
+})
+
+function formatStorageBytes(bytes: number) {
+  if (!bytes) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let i = 0
+  let v = bytes
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`
+}
 const mainRef = ref<HTMLElement | null>(null)
 const editorRef = ref<InstanceType<typeof DocEditor> | null>(null)
 const presets: ThemePreset[] = ['midnight', 'emerald', 'slate', 'paper']
@@ -135,7 +165,7 @@ async function loadModelSummary() {
 
 onMounted(async () => {
   await Promise.all([spaces.load(), loadModelSummary(), loadLatestBackup()])
-  await loadTree()
+  await Promise.all([loadTree(), loadStorageUsage()])
   if (typeof route.query.doc === 'string' && route.query.doc) {
     await openDoc(route.query.doc)
   }
@@ -271,6 +301,7 @@ watch(() => spaces.currentId, () => {
     theme.apply()
   }
   void loadTree()
+  void loadStorageUsage()
 })
 watch(view, () => void loadTree())
 watch(draft, (value) => {
@@ -835,6 +866,13 @@ async function createInvite() {
         </div>
         <div class="sidebar-foot">
           <div class="sf-row"><span>当前视图文档</span><strong>{{ spaceDocCount }} 篇</strong></div>
+          <div v-if="storageUsage" class="sf-storage">
+            <div class="sf-row">
+              <span>空间附件存储</span>
+              <strong>{{ formatStorageBytes(storageUsage.used_bytes) }} / {{ formatStorageBytes(storageUsage.quota_bytes) }}</strong>
+            </div>
+            <div class="sf-track"><div class="sf-fill" :style="{ width: `${storagePct}%` }" /></div>
+          </div>
           <div v-if="auth.isAdmin" class="sf-row">
             <span>最近备份</span>
             <RouterLink class="sf-link" to="/app/settings">
@@ -1079,6 +1117,9 @@ async function createInvite() {
 .sf-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .sf-row strong { color: var(--text-secondary); font-weight: 600; }
 .sf-link { color: var(--accent-primary); text-decoration: none; }
+.sf-storage { display: grid; gap: 4px; }
+.sf-track { height: 5px; border-radius: 999px; background: var(--bg-elevated); overflow: hidden; }
+.sf-fill { height: 100%; background: var(--accent-primary); transition: width 0.2s; }
 
 .main { overflow-y: auto; padding: 20px 28px 48px; min-width: 0; background: var(--bg-canvas); }
 .ws-doc-scroll { display: grid; grid-template-columns: minmax(0, 1fr) 172px; gap: 24px; align-items: start; max-width: 1020px; margin: 0 auto; }

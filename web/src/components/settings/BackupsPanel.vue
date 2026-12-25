@@ -49,6 +49,41 @@ const policy = ref({
 })
 const hasRemoteSecret = ref(false)
 const hasEncryptPass = ref(false)
+const mergeFile = ref<File | null>(null)
+const mergePass = ref('')
+const mergeBusy = ref(false)
+
+function onMergeFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  mergeFile.value = input.files?.[0] ?? null
+}
+
+async function importSpaceArchive() {
+  if (!mergeFile.value) {
+    err.value = '请先选择单空间备份包 (.sw-backup.tar.gz 或 .enc)'
+    return
+  }
+  mergeBusy.value = true
+  err.value = ''
+  notice.value = ''
+  try {
+    const form = new FormData()
+    form.append('file', mergeFile.value)
+    if (mergePass.value) form.append('passphrase', mergePass.value)
+    const res = await api<{ space_name: string; documents_imported: number; assets_imported: number; roadmaps_imported: number }>('/api/v1/backups/import-space', {
+      method: 'POST',
+      body: form,
+    })
+    mergeFile.value = null
+    mergePass.value = ''
+    notice.value = `已合并导入「${res.space_name}」：文档 ${res.documents_imported} 篇、附件 ${res.assets_imported} 个、路线图 ${res.roadmaps_imported} 条（默认降级为内部草稿并已入队重建向量）。`
+    await spaces.load()
+  } catch (e) {
+    err.value = e instanceof ApiClientError ? e.message : '合并导入失败'
+  } finally {
+    mergeBusy.value = false
+  }
+}
 
 function formatBytes(n: number) {
   if (!n) return '0 B'
@@ -204,6 +239,20 @@ onMounted(async () => {
           <button type="button" class="primary" :disabled="busy" @click="triggerBackup">
             <Archive :size="14" />
             {{ busy ? '入队中…' : '立即触发备份' }}
+          </button>
+        </div>
+      </section>
+
+      <section class="card">
+        <strong>合并导入单空间迁移包（向当前实例安全追加）</strong>
+        <p class="muted">导入时自动重映射空间、文档、附件与路线图 UUID，文档默认置为团队内部草稿防止误公开，并入队后台重建向量索引。</p>
+        <div class="pol-grid">
+          <label>选择单空间备份包（.sw-backup.tar.gz / .enc）<input type="file" accept=".gz,.tar.gz,.enc" @change="onMergeFileChange" /></label>
+          <label>解密口令（加密包必填）<input v-model="mergePass" type="password" placeholder="明文包留空" /></label>
+        </div>
+        <div>
+          <button type="button" class="ghost" :disabled="mergeBusy" @click="importSpaceArchive">
+            {{ mergeBusy ? '合并导入中…' : '合并导入空间' }}
           </button>
         </div>
       </section>

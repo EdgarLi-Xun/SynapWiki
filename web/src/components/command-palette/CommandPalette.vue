@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
-import { Bot, FilePlus2, FileText, Loader2, Search, Terminal, X } from 'lucide-vue-next'
+import { Bot, FilePlus2, FileText, Loader2, Search, Sparkles, Terminal, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
+import { postSSE } from '../../lib/sse'
 
 type SnippetHit = { id: string; title: string; language: string; command_template: string }
 
@@ -45,7 +46,43 @@ const requestBusy = ref(false)
 const result = ref<SearchResult | null>(null)
 const snippetHits = ref<SnippetHit[]>([])
 const activeIndex = ref(0)
+const aiOverview = ref('')
+const aiOverviewBusy = ref(false)
+let aiOverviewAbort: AbortController | null = null
 let debounceTimer: number | null = null
+
+async function runAIOverview() {
+  const hits = result.value?.items ?? []
+  if (!hits.length || aiOverviewBusy.value) return
+  aiOverviewAbort?.abort()
+  aiOverviewAbort = new AbortController()
+  aiOverview.value = ''
+  aiOverviewBusy.value = true
+  try {
+    const contextText = hits
+      .slice(0, 6)
+      .map((h, i) => `[${i + 1}] ${h.title} (${h.heading_path}): ${h.snippet}`)
+      .join('\n')
+    await postSSE(
+      '/api/v1/ai/assist',
+      { action: 'summarize', selection_md: `用户检索：${query.value.trim()}\n\n命中片段：\n${contextText}` },
+      ({ event, data }) => {
+        if (event === 'delta') {
+          const payload = data as { content?: string }
+          if (payload?.content) aiOverview.value += payload.content
+        }
+      },
+      aiOverviewAbort.signal,
+    )
+  } catch (err) {
+    if ((err as Error)?.name !== 'AbortError') {
+      error.value = err instanceof ApiClientError ? err.message : '生成 AI 速览失败'
+    }
+  } finally {
+    aiOverviewBusy.value = false
+    aiOverviewAbort = null
+  }
+}
 
 function escapeHtml(text: string) {
   return text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch))
@@ -75,6 +112,8 @@ async function runSearch() {
   loading.value = true
   error.value = ''
   requestNotice.value = ''
+  aiOverview.value = ''
+  aiOverviewAbort?.abort()
   try {
     const [res, snips] = await Promise.all([
       api<SearchResult>('/api/v1/search', {
@@ -194,12 +233,26 @@ function copySnippetHit(s: SnippetHit) {
             <option value="faq">排障 FAQ</option>
             <option value="blog">技术博客</option>
           </select>
+          <button
+            v-if="result?.items.length"
+            type="button"
+            class="ai-overview-btn"
+            :disabled="aiOverviewBusy"
+            @click="runAIOverview"
+          >
+            <Sparkles :size="12" />
+            {{ aiOverviewBusy ? '速览生成中…' : 'AI 速览' }}
+          </button>
         </div>
 
         <p v-if="result?.degraded" class="degrade-tip">{{ result.degrade_reason }}</p>
         <p v-if="error" class="err-tip">{{ error }}</p>
 
         <div class="palette-body">
+          <section v-if="aiOverview || aiOverviewBusy" class="ai-overview-card">
+            <div class="ai-ov-head"><Sparkles :size="12" /><strong>AI 搜索速览</strong></div>
+            <p>{{ aiOverview || '正在提炼命中片段要点…' }}</p>
+          </section>
           <div v-if="!query.trim()" class="hint-empty">
             输入关键词、错误码或问题开始检索。支持方向键选择，Enter 直达文档。
           </div>
@@ -277,6 +330,10 @@ function copySnippetHit(s: SnippetHit) {
 .palette-filters { display: flex; gap: 6px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
 .palette-filters button, .palette-filters select { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
 .palette-filters button.active { border-color: var(--accent-primary); color: var(--accent-primary); }
+.ai-overview-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; border-color: color-mix(in srgb, var(--accent-primary) 45%, transparent) !important; color: var(--accent-primary) !important; }
+.ai-overview-card { margin: 4px 4px 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent); background: color-mix(in srgb, var(--accent-primary) 8%, var(--bg-canvas)); display: grid; gap: 4px; font-size: 12px; }
+.ai-ov-head { display: flex; align-items: center; gap: 5px; color: var(--accent-primary); }
+.ai-overview-card p { margin: 0; white-space: pre-wrap; line-height: 1.5; color: var(--text-primary); }
 .degrade-tip { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--accent-warning); background: color-mix(in srgb, var(--accent-warning) 10%, transparent); }
 .err-tip { margin: 0; padding: 6px 14px; font-size: 12px; color: #f87171; }
 .palette-body { overflow: auto; padding: 8px; display: grid; gap: 4px; align-content: start; }

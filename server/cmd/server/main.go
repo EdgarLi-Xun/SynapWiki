@@ -99,6 +99,8 @@ func main() {
 	roadmapSvc := roadmap.NewService(runtime, spaceSvc)
 	mcpHandler := mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc)
 	mcpHandler.SetWriteServices(inboxSvc, roadmapSvc)
+	publicSiteHandler := publicsite.NewHandler(runtime, cfg, store)
+	publicSiteHandler.SetAskDeps(modelSvc)
 	server := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: app.NewRouter(cfg, runtime, app.Handlers{
@@ -113,7 +115,7 @@ func main() {
 			Import:     importer.NewHandler(impSvc),
 			Export:     exporter.NewHandler(exporter.NewService(runtime, spaceSvc, docSvc, store)),
 			Share:      share.NewHandler(share.NewService(runtime, spaceSvc, cfg), cfg.CookieSecure),
-			PublicSite: publicsite.NewHandler(runtime, cfg, store),
+			PublicSite: publicSiteHandler,
 			PAT:        pat.NewHandler(patSvc),
 			MCP:        mcpHandler,
 			Backup:     backup.NewHandler(backupSvc),

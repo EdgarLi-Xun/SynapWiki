@@ -40,3 +40,29 @@ func TestSanitizeBrandAccentAndTemplates(t *testing.T) {
 		t.Fatalf("expected brand accent and theme toggle in blog html: %s", html)
 	}
 }
+
+func TestLogoWikiLinksAndShareAskTemplate(t *testing.T) {
+	if got := sanitizeLogoURL("https://example.com/logo.png"); got == "" {
+		t.Fatal("expected https logo accepted")
+	}
+	for _, bad := range []string{"javascript:alert(1)", "http://insecure.local/x.png", "data:image/svg+xml,<svg/>"} {
+		if got := sanitizeLogoURL(bad); got != "" {
+			t.Fatalf("expected logo %q rejected, got %q", bad, got)
+		}
+	}
+	docs := []publicDoc{{Title: "Redis Pool", Slug: "redis-pool", ContentMd: "pool connection timeout error"}}
+	out := resolvePublicWikiLinks("see [[Redis Pool]] and [[Private Secret]] and [[Redis Pool|连接池]]", "eng", docs)
+	if !strings.Contains(out, "[Redis Pool](/p/eng/redis-pool)") || !strings.Contains(out, "[连接池](/p/eng/redis-pool)") || strings.Contains(out, "(/p/eng/private") {
+		t.Fatalf("unexpected resolved wikilinks: %s", out)
+	}
+	hits := selectRelevantSnippets("redis timeout", docs, 3)
+	if len(hits) != 1 || hits[0].Slug != "redis-pool" {
+		t.Fatalf("unexpected snippet hits: %+v", hits)
+	}
+	var enabledBuf, disabledBuf bytes.Buffer
+	_ = shareTmpl.Execute(&enabledBuf, map[string]any{"Title": "Doc", "Body": "hi", "Token": "tok1", "AllowAIQA": true})
+	_ = shareTmpl.Execute(&disabledBuf, map[string]any{"Title": "Doc", "Body": "hi", "Token": "tok1", "AllowAIQA": false})
+	if !strings.Contains(enabledBuf.String(), "/api/v1/public/shares/tok1/ask") || strings.Contains(disabledBuf.String(), "sw-ask") {
+		t.Fatal("share template allow_ai_qa toggle mismatch")
+	}
+}

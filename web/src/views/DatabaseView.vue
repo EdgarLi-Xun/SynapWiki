@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { ArrowLeft, Columns3, FileText, Plus, Table2, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, Columns3, Download, FileText, Plus, Table2, Trash2 } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
+import SecretScanModal, { type SecretScanResult } from '../components/modals/SecretScanModal.vue'
 
 type DatabaseRow = {
   id: string
@@ -43,6 +44,73 @@ const tplName = ref('')
 const tplDocType = ref('tech_doc')
 const tplContent = ref('')
 const tplScope = ref<'space' | 'global'>('space')
+const selectedIds = ref<string[]>([])
+const batchBusy = ref(false)
+const scanOpen = ref(false)
+const scanResult = ref<SecretScanResult | null>(null)
+const pendingBatchFormat = ref<'md' | 'docx' | 'html'>('md')
+
+const allSelected = computed(() => rows.value.length > 0 && selectedIds.value.length === rows.value.length)
+
+function toggleSelectAll() {
+  if (allSelected.value) selectedIds.value = []
+  else selectedIds.value = rows.value.map((r) => r.id)
+}
+
+function toggleSelect(id: string) {
+  if (selectedIds.value.includes(id)) selectedIds.value = selectedIds.value.filter((x) => x !== id)
+  else selectedIds.value = [...selectedIds.value, id]
+}
+
+async function batchExport(format: 'md' | 'docx' | 'html', bypassSecretScan = false) {
+  if (!spaces.currentId || !selectedIds.value.length) return
+  batchBusy.value = true
+  err.value = ''
+  try {
+    const res = await fetch(`/api/v1/spaces/${spaces.currentId}/export/batch`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        document_ids: selectedIds.value,
+        format,
+        include_frontmatter: true,
+        bypass_secret_scan: bypassSecretScan,
+      }),
+    })
+    if (res.status === 409) {
+      const payload = (await res.json().catch(() => null)) as { error?: { code?: string; details?: SecretScanResult } } | null
+      if (payload?.error?.code === 'SECRET_DETECTED' && payload.error.details) {
+        scanResult.value = payload.error.details
+        pendingBatchFormat.value = format
+        scanOpen.value = true
+        return
+      }
+    }
+    if (!res.ok) {
+      err.value = `批量导出失败 (${res.status})`
+      return
+    }
+    const blob = await res.blob()
+    const href = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = href
+    a.download = `synapwiki-batch-${format}.zip`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(href)
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '批量导出失败'
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function onBatchBypass() {
+  scanOpen.value = false
+  await batchExport(pendingBatchFormat.value, true)
+}
 
 const columns = ['draft', 'in_review', 'approved', 'published', 'deprecated']
 const allSpaces = computed(() => [...spaces.personal, ...spaces.team])
@@ -207,13 +275,25 @@ watch([statusFilter, docTypeFilter], () => void load())
 
       <p v-if="err" class="err">{{ err }}</p>
 
+      <div v-if="mode === 'table' && selectedIds.length" class="batch-bar">
+        <span>已选 <strong>{{ selectedIds.length }}</strong> 篇文档</span>
+        <button type="button" class="tpl-btn-ghost" :disabled="batchBusy" @click="batchExport('md')"><Download :size="13" />MD+附件 ZIP</button>
+        <button type="button" class="tpl-btn-ghost" :disabled="batchBusy" @click="batchExport('docx')"><Download :size="13" />Word ZIP</button>
+        <button type="button" class="tpl-btn-ghost" :disabled="batchBusy" @click="batchExport('html')"><Download :size="13" />HTML ZIP</button>
+        <button type="button" class="tpl-btn-ghost" @click="selectedIds = []">清空</button>
+      </div>
+
       <table v-if="mode === 'table'" class="tbl">
         <thead>
-          <tr><th>标题</th><th>类型</th><th>状态</th><th>标签</th><th>更新时间</th></tr>
+          <tr>
+            <th style="width:36px"><input type="checkbox" :checked="allSelected" aria-label="全选" @change="toggleSelectAll" /></th>
+            <th>标题</th><th>类型</th><th>状态</th><th>标签</th><th>更新时间</th>
+          </tr>
         </thead>
         <tbody>
-          <tr v-if="!rows.length"><td colspan="5" class="muted">暂无匹配文档</td></tr>
+          <tr v-if="!rows.length"><td colspan="6" class="muted">暂无匹配文档</td></tr>
           <tr v-for="r in rows" :key="r.id">
+            <td><input type="checkbox" :checked="selectedIds.includes(r.id)" :aria-label="`选择 ${r.title}`" @change="toggleSelect(r.id)" /></td>
             <td><button type="button" class="link" @click="openDoc(r.id)">{{ r.title }}</button></td>
             <td>{{ r.doc_type }}</td>
             <td><span class="pill">{{ r.status }}</span></td>
@@ -296,6 +376,14 @@ watch([statusFilter, docTypeFilter], () => void load())
         </section>
       </div>
     </main>
+    <SecretScanModal
+      :open="scanOpen"
+      title="批量导出检测到敏感凭证"
+      :result="scanResult"
+      :allow-bypass="true"
+      @close="scanOpen = false"
+      @bypass="onBatchBypass"
+    />
   </div>
 </template>
 
@@ -331,6 +419,7 @@ th, td { padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); text
 .tpl-btn-primary { border: 0; background: var(--accent-primary); color: #fff; }
 .tpl-btn-ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); }
 .tpl-del { border: 0; background: transparent; color: #f87171; cursor: pointer; padding: 2px; }
+.batch-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-surface)); border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent); border-radius: 10px; padding: 8px 12px; font-size: 13px; }
 .tpl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .tpl-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px; display: grid; gap: 8px; align-content: start; }
 .tpl-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
