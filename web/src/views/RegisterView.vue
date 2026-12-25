@@ -54,10 +54,7 @@ async function submit() {
       </template>
       <template v-else>
         <h1>加入 SynapWiki</h1>
-        <p class="iso-tip">
-          <template v-if="auth.isOpenRegistration">自由注册默认赋予<strong>访客（viewer）</strong>角色；若填写有效邀请码则按邀请角色加入。</template>
-          注册后将自动为你创建独立的<strong>个人私有空间</strong>（仅本人可见，Admin 亦不可越权访问或检索）。
-        </p>
+        <p v-if="!auth.isOpenRegistration" class="disabled-tip">当前站点仅允许邀请注册，请填写管理员提供的邀请码。</p>
         <label>
           {{ auth.isOpenRegistration ? '邀请码（选填）' : '邀请码' }}
           <input
@@ -92,7 +89,6 @@ async function submit() {
 .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; border-radius: 10px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); }
 .tab { text-align: center; text-decoration: none; font-size: 13px; color: var(--text-muted); padding: 7px; border-radius: 7px; }
 .tab.active { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16); }
-.iso-tip { margin: 0; font-size: 12px; line-height: 1.5; color: var(--accent-success); background: color-mix(in srgb, var(--accent-success) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent-success) 35%, transparent); border-radius: 8px; padding: 8px 10px; }
 .disabled-tip { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-muted); background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px 12px; }
 .back-btn { display: block; text-align: center; text-decoration: none; border-radius: 8px; padding: 10px 12px; background: var(--accent-primary); color: #fff; font-weight: 600; font-size: 14px; }
 h1 { margin: 2px 0 4px; font-size: 20px; }
