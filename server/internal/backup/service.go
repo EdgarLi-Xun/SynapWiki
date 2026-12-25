@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	AppVersion          = "0.1.1"
+	AppVersion          = "0.1.2"
 	maxRestoreFiles     = 20000
 	maxRestoreTotalSize = int64(2) << 30 // 2 GiB
 	maxNDJSONLineBytes  = 32 << 20       // 32 MiB
