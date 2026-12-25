@@ -3401,6 +3401,15 @@ onMounted(() => void loadList())
   min-width: 0;
 }
 
+.rm-split-side {
+  position: sticky;
+  top: 12px;
+  align-content: start;
+  max-height: calc(100vh - 114px);
+  overflow-y: auto;
+  padding: 0 2px 12px;
+}
+
 /* 阶段卡片 */
 .rm-stage-card {
   background: var(--bg-surface);
@@ -4330,6 +4339,12 @@ textarea {
 @container (max-width: 860px) {
   .rm-split {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .rm-split-side {
+    position: static;
+    max-height: none;
+    overflow-y: visible;
+    padding: 0;
   }
   .rm-node-form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
