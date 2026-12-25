@@ -18,6 +18,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/collab"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
+	"github.com/synapwiki/synapwiki/server/internal/docrequest"
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
 	"github.com/synapwiki/synapwiki/server/internal/gitsync"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
@@ -88,6 +89,10 @@ func main() {
 	retrieverSvc := ragretriever.NewService(runtime, modelSvc)
 	patSvc := pat.NewService(runtime, spaceSvc)
 	impSvc := importer.NewService(runtime, spaceSvc, docSvc)
+	inboxSvc := inbox.NewService(runtime, docSvc, modelSvc)
+	roadmapSvc := roadmap.NewService(runtime, spaceSvc)
+	mcpHandler := mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc)
+	mcpHandler.SetWriteServices(inboxSvc, roadmapSvc)
 	server := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: app.NewRouter(cfg, runtime, app.Handlers{
@@ -98,20 +103,21 @@ func main() {
 			Model:      modelcfg.NewHandler(modelSvc),
 			Search:     ragretriever.NewHandler(retrieverSvc),
 			QA:         ragqa.NewHandler(ragqa.NewService(runtime, modelSvc, retrieverSvc)),
-			Roadmap:    roadmap.NewHandler(roadmap.NewService(runtime, spaceSvc)),
+			Roadmap:    roadmap.NewHandler(roadmapSvc),
 			Import:     importer.NewHandler(impSvc),
 			Export:     exporter.NewHandler(exporter.NewService(runtime, spaceSvc, docSvc, store)),
 			Share:      share.NewHandler(share.NewService(runtime, spaceSvc, cfg), cfg.CookieSecure),
 			PublicSite: publicsite.NewHandler(runtime, cfg, store),
 			PAT:        pat.NewHandler(patSvc),
-			MCP:        mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc),
+			MCP:        mcpHandler,
 			Backup:     backup.NewHandler(backupSvc),
-			Inbox:      inbox.NewHandler(inbox.NewService(runtime, docSvc, modelSvc)),
+			Inbox:      inbox.NewHandler(inboxSvc),
 			Snippet:    snippet.NewHandler(snippet.NewService(runtime, spaceSvc)),
 			Media:      media.NewHandler(media.NewService(runtime, spaceSvc, store, modelSvc)),
 			Template:   template.NewHandler(template.NewService(runtime, spaceSvc)),
 			Collab:     collab.NewHandler(collab.NewService(runtime, spaceSvc, docSvc)),
 			GitSync:    gitsync.NewHandler(gitsync.NewService(runtime, spaceSvc, impSvc, cfg)),
+			DocRequest: docrequest.NewHandler(docrequest.NewService(runtime, spaceSvc)),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

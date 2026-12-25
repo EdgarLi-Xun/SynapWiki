@@ -7,6 +7,7 @@ import SettingsView from '../views/SettingsView.vue'
 import QAView from '../views/QAView.vue'
 import SnippetsView from '../views/SnippetsView.vue'
 import DatabaseView from '../views/DatabaseView.vue'
+import DocRequestsView from '../views/DocRequestsView.vue'
 import { useAuthStore } from '../stores/auth'
 
 const router = createRouter({
@@ -21,6 +22,7 @@ const router = createRouter({
     { path: '/app/qa', name: 'qa', component: QAView },
     { path: '/app/snippets', name: 'snippets', component: SnippetsView },
     { path: '/app/database', name: 'database', component: DatabaseView },
+    { path: '/app/requests', name: 'requests', component: DocRequestsView },
   ],
 })
 

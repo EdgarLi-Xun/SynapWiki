@@ -241,6 +241,39 @@ func (h *Handler) CreateCheckin(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusCreated, item)
 }
 
+// Fork 克隆路线图至目标空间。
+func (h *Handler) Fork(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "路线图标识无效")
+		return
+	}
+	var in struct {
+		SpaceID uuid.UUID `json:"space_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	newID, err := h.svc.Fork(r.Context(), actorFrom(r), id, in.SpaceID)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusCreated, map[string]any{"id": newID})
+}
+
+// Heatmap 返回近 365 天打卡热力图与连续天数。
+func (h *Handler) Heatmap(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.UserFrom(r.Context())
+	summary, err := h.svc.Heatmap(r.Context(), user.ID)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, summary)
+}
+
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):

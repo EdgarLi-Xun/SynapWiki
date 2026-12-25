@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { BookOpen, Bot, Download, FileCode2, FolderTree, HelpCircle, History, Inbox, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
+import { BookOpen, Bot, Download, FileCode2, FileQuestion, FolderTree, HelpCircle, History, Inbox, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
@@ -638,6 +638,9 @@ async function createInvite() {
         </RouterLink>
         <RouterLink to="/app/database" class="icon" title="Frontmatter 数据库与看板视图">
           <Table2 :size="16" />
+        </RouterLink>
+        <RouterLink to="/app/requests" class="icon" title="求补档与知识洞察">
+          <FileQuestion :size="16" />
         </RouterLink>
         <RouterLink to="/app/settings" class="badge badge-link" :class="modelBadge.cls">{{ modelBadge.label }}</RouterLink>
         <RouterLink to="/app/settings" class="icon" title="系统设置与模型管理">

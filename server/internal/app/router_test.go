@@ -13,6 +13,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/collab"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
+	"github.com/synapwiki/synapwiki/server/internal/docrequest"
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
 	"github.com/synapwiki/synapwiki/server/internal/gitsync"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
@@ -57,6 +58,10 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 		t.Fatalf("backup: %v", err)
 	}
 	impSvc := importer.NewService(rt, spaceSvc, docSvc)
+	inboxSvc := inbox.NewService(rt, docSvc, modelSvc)
+	roadmapSvc := roadmap.NewService(rt, spaceSvc)
+	mcpHandler := mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc)
+	mcpHandler.SetWriteServices(inboxSvc, roadmapSvc)
 	return NewRouter(cfg, rt, Handlers{
 		Auth:       handler,
 		Space:      space.NewHandler(spaceSvc),
@@ -65,20 +70,21 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 		Model:      modelcfg.NewHandler(modelSvc),
 		Search:     retriever.NewHandler(retrieverSvc),
 		QA:         qa.NewHandler(qa.NewService(rt, modelSvc, retrieverSvc)),
-		Roadmap:    roadmap.NewHandler(roadmap.NewService(rt, spaceSvc)),
+		Roadmap:    roadmap.NewHandler(roadmapSvc),
 		Import:     importer.NewHandler(impSvc),
 		Export:     exporter.NewHandler(exporter.NewService(rt, spaceSvc, docSvc, store)),
 		Share:      share.NewHandler(share.NewService(rt, spaceSvc, cfg), false),
 		PublicSite: publicsite.NewHandler(rt, cfg, store),
 		PAT:        pat.NewHandler(patSvc),
-		MCP:        mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc),
+		MCP:        mcpHandler,
 		Backup:     backup.NewHandler(backupSvc),
-		Inbox:      inbox.NewHandler(inbox.NewService(rt, docSvc, modelSvc)),
+		Inbox:      inbox.NewHandler(inboxSvc),
 		Snippet:    snippet.NewHandler(snippet.NewService(rt, spaceSvc)),
 		Media:      media.NewHandler(media.NewService(rt, spaceSvc, store, modelSvc)),
 		Template:   template.NewHandler(template.NewService(rt, spaceSvc)),
 		Collab:     collab.NewHandler(collab.NewService(rt, spaceSvc, docSvc)),
 		GitSync:    gitsync.NewHandler(gitsync.NewService(rt, spaceSvc, impSvc, cfg)),
+		DocRequest: docrequest.NewHandler(docrequest.NewService(rt, spaceSvc)),
 	}), rt
 }
 

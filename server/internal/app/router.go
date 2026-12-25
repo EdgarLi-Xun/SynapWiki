@@ -17,6 +17,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/collab"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
+	"github.com/synapwiki/synapwiki/server/internal/docrequest"
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
 	"github.com/synapwiki/synapwiki/server/internal/gitsync"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
@@ -62,6 +63,7 @@ type Handlers struct {
 	Template   *template.Handler
 	Collab     *collab.Handler
 	GitSync    *gitsync.Handler
+	DocRequest *docrequest.Handler
 }
 
 // NewRouter 组装 API、公开站 SSR、MCP Server 与内嵌 SPA。
@@ -110,6 +112,12 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Delete("/spaces/{id}/members/{userId}", h.Space.RemoveMember)
 				r.Get("/spaces/{id}/tree", h.Doc.Tree)
 				r.Get("/spaces/{id}/database", h.Collab.DatabaseQuery)
+				r.Get("/spaces/{id}/doc-requests", h.DocRequest.List)
+				r.Post("/spaces/{id}/doc-requests", h.DocRequest.Create)
+				r.Get("/spaces/{id}/insights", h.DocRequest.Insights)
+				r.Post("/doc-requests/{id}/upvote", h.DocRequest.Upvote)
+				r.Post("/doc-requests/{id}/claim", h.DocRequest.Claim)
+				r.Post("/doc-requests/{id}/resolve", h.DocRequest.Resolve)
 				r.Get("/spaces/{id}/git-sync", h.GitSync.List)
 				r.Post("/spaces/{id}/git-sync", h.GitSync.Create)
 				r.Delete("/git-sync/{repoId}", h.GitSync.Delete)
@@ -126,9 +134,11 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Post("/roadmaps/{id}/stages", h.Roadmap.CreateStage)
 				r.Delete("/roadmaps/{id}/stages/{stageId}", h.Roadmap.DeleteStage)
 				r.Post("/roadmaps/{id}/nodes", h.Roadmap.CreateNode)
+				r.Post("/roadmaps/{id}/fork", h.Roadmap.Fork)
 				r.Delete("/roadmaps/{id}/nodes/{nodeId}", h.Roadmap.DeleteNode)
 				r.Put("/roadmaps/{id}/nodes/{nodeId}/progress", h.Roadmap.SetProgress)
 				r.Get("/checkins", h.Roadmap.ListCheckins)
+				r.Get("/checkins/heatmap", h.Roadmap.Heatmap)
 				r.Post("/checkins", h.Roadmap.CreateCheckin)
 				r.Get("/documents/stale", h.Doc.ListStale)
 				r.Get("/documents/{id}", h.Doc.Get)

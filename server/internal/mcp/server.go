@@ -13,11 +13,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
+	"github.com/synapwiki/synapwiki/server/internal/inbox"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/pat"
 	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
 	"github.com/synapwiki/synapwiki/server/internal/rag/qa"
 	"github.com/synapwiki/synapwiki/server/internal/rag/retriever"
+	"github.com/synapwiki/synapwiki/server/internal/roadmap"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -26,13 +28,21 @@ const (
 	maxRPCBodyBytes = 1 << 20
 )
 
-// Handler 提供 Streamable HTTP / JSON-RPC 2.0 只读 MCP Server。
+// Handler 提供 Streamable HTTP / JSON-RPC 2.0 MCP Server（读+受 scope 控制的写模式）。
 type Handler struct {
 	pats      *pat.Service
 	docs      *doc.Service
 	retriever *retriever.Service
 	models    *modelcfg.Service
+	inbox     *inbox.Service
+	roadmap   *roadmap.Service
 	llmCli    *llm.Client
+}
+
+// SetWriteServices 注入受 PAT write/inbox/checkin scope 管控的写工具服务。
+func (h *Handler) SetWriteServices(in *inbox.Service, rm *roadmap.Service) {
+	h.inbox = in
+	h.roadmap = rm
 }
 
 // NewHandler 创建 MCP 处理器。
@@ -225,6 +235,44 @@ func toolDefinitions() []toolDefinition {
 				"required": []string{"question"},
 			},
 		},
+		{
+			Name:        "kb_create_doc",
+			Description: "Create a Markdown document draft (requires PAT write scope and space permission).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"space_id":   map[string]any{"type": "string"},
+					"title":      map[string]any{"type": "string"},
+					"doc_type":   map[string]any{"type": "string"},
+					"content_md": map[string]any{"type": "string"},
+				},
+				"required": []string{"space_id", "title", "content_md"},
+			},
+		},
+		{
+			Name:        "kb_inbox_add",
+			Description: "Capture a quick note into the user's Quick Inbox (requires PAT inbox scope).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"content_md": map[string]any{"type": "string"},
+					"tags":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				},
+				"required": []string{"content_md"},
+			},
+		},
+		{
+			Name:        "kb_checkin",
+			Description: "Submit a learning check-in entry (requires PAT checkin scope).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"duration_minutes": map[string]any{"type": "integer"},
+					"reflection_md":    map[string]any{"type": "string"},
+				},
+				"required": []string{"duration_minutes"},
+			},
+		},
 	}
 }
 
@@ -236,9 +284,91 @@ func (h *Handler) callTool(ctx context.Context, principal pat.Principal, p toolC
 		return h.toolReadDocument(ctx, principal, p.Arguments)
 	case "kb_ask":
 		return h.toolAsk(ctx, principal, p.Arguments)
+	case "kb_create_doc":
+		return h.toolCreateDoc(ctx, principal, p.Arguments)
+	case "kb_inbox_add":
+		return h.toolInboxAdd(ctx, principal, p.Arguments)
+	case "kb_checkin":
+		return h.toolCheckin(ctx, principal, p.Arguments)
 	default:
 		return errorResult("Unknown tool: " + p.Name)
 	}
+}
+
+func (h *Handler) toolCreateDoc(ctx context.Context, principal pat.Principal, raw json.RawMessage) toolResult {
+	if !principal.HasScope("write") {
+		return errorResult("PAT token lacks write scope")
+	}
+	var in struct {
+		SpaceID   string `json:"space_id"`
+		Title     string `json:"title"`
+		DocType   string `json:"doc_type"`
+		ContentMd string `json:"content_md"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return errorResult("Invalid arguments")
+	}
+	sid, err := uuid.Parse(strings.TrimSpace(in.SpaceID))
+	if err != nil {
+		return errorResult("Invalid space_id")
+	}
+	if !principal.SpaceAllowed(sid) {
+		return errorResult("PAT allowed_spaces forbids writing to this space")
+	}
+	if h.docs == nil {
+		return errorResult("Document service unavailable")
+	}
+	d, err := h.docs.Create(ctx, space.Actor{ID: principal.UserID, GlobalRole: principal.Role}, sid, doc.CreateInput{
+		Title: in.Title, DocType: in.DocType, ContentMd: in.ContentMd,
+	})
+	if err != nil {
+		return errorResult("Failed to create document")
+	}
+	return jsonResult(map[string]any{"doc_id": d.ID, "title": d.Title, "slug": d.Slug})
+}
+
+func (h *Handler) toolInboxAdd(ctx context.Context, principal pat.Principal, raw json.RawMessage) toolResult {
+	if !principal.HasScope("inbox") {
+		return errorResult("PAT token lacks inbox scope")
+	}
+	var in struct {
+		ContentMd string   `json:"content_md"`
+		Tags      []string `json:"tags"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return errorResult("Invalid arguments")
+	}
+	if h.inbox == nil {
+		return errorResult("Inbox service unavailable")
+	}
+	it, err := h.inbox.Create(ctx, principal.UserID, in.ContentMd, in.Tags, "")
+	if err != nil {
+		return errorResult("Failed to create inbox item")
+	}
+	return jsonResult(map[string]any{"id": it.ID, "tags": it.Tags})
+}
+
+func (h *Handler) toolCheckin(ctx context.Context, principal pat.Principal, raw json.RawMessage) toolResult {
+	if !principal.HasScope("checkin") {
+		return errorResult("PAT token lacks checkin scope")
+	}
+	var in struct {
+		DurationMinutes int    `json:"duration_minutes"`
+		ReflectionMd    string `json:"reflection_md"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return errorResult("Invalid arguments")
+	}
+	if h.roadmap == nil {
+		return errorResult("Check-in service unavailable")
+	}
+	c, err := h.roadmap.CreateCheckin(ctx, principal.UserID, roadmap.CheckinInput{
+		DurationMinutes: in.DurationMinutes, ReflectionMd: in.ReflectionMd, SourceChannel: "mcp",
+	})
+	if err != nil {
+		return errorResult("Failed to submit check-in")
+	}
+	return jsonResult(map[string]any{"id": c.ID, "checkin_date": c.CheckinDate})
 }
 
 func (h *Handler) toolSearch(ctx context.Context, principal pat.Principal, raw json.RawMessage) toolResult {

@@ -72,3 +72,22 @@ func TestMCPRespectsAllowedSpacesBeforeQuery(t *testing.T) {
 		t.Fatalf("expected allowed_spaces rejection note, got %s", string(b))
 	}
 }
+
+func TestMCPWriteToolsRequireScopes(t *testing.T) {
+	h := NewHandler(nil, nil, nil, nil)
+	readOnly := pat.Principal{UserID: uuid.New(), Role: "member", Scopes: []string{"read", "mcp"}}
+	for _, call := range []string{
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"kb_create_doc","arguments":{"space_id":"` + uuid.NewString() + `","title":"t","content_md":"x"}}}`,
+		`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"kb_inbox_add","arguments":{"content_md":"idea"}}}`,
+		`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"kb_checkin","arguments":{"duration_minutes":30}}}`,
+	} {
+		resp, err := h.DispatchForTest(context.Background(), readOnly, []byte(call))
+		if err != nil {
+			t.Fatalf("dispatch err: %v", err)
+		}
+		b, _ := json.Marshal(resp.Result)
+		if !strings.Contains(string(b), "lacks ") || !strings.Contains(string(b), "isError") {
+			t.Fatalf("expected scope rejection for %s, got %s", call, string(b))
+		}
+	}
+}

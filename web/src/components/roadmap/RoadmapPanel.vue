@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { CheckCircle2, Clock, Plus, Trash2 } from 'lucide-vue-next'
+import { CheckCircle2, Clock, Flame, GitFork, Plus, Trash2 } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 
 type RoadmapSummary = {
@@ -54,6 +54,7 @@ const roadmaps = ref<RoadmapSummary[]>([])
 const activeId = ref<string | null>(null)
 const detail = ref<RoadmapDetail | null>(null)
 const checkins = ref<CheckinView[]>([])
+const heatmap = ref<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number } | null>(null)
 const error = ref('')
 
 const newRMTitle = ref('')
@@ -93,7 +94,12 @@ async function loadList() {
   if (!props.spaceId) return
   error.value = ''
   try {
-    roadmaps.value = await api<RoadmapSummary[]>(`/api/v1/spaces/${props.spaceId}/roadmaps`)
+    const [rms, hm] = await Promise.all([
+      api<RoadmapSummary[]>(`/api/v1/spaces/${props.spaceId}/roadmaps`),
+      api<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number }>('/api/v1/checkins/heatmap'),
+    ])
+    roadmaps.value = rms
+    heatmap.value = hm
     if (!activeId.value && roadmaps.value.length) {
       await openRoadmap(roadmaps.value[0].id)
     } else if (activeId.value && !roadmaps.value.some((r) => r.id === activeId.value)) {
@@ -104,6 +110,34 @@ async function loadList() {
     error.value = err instanceof ApiClientError ? err.message : '加载路线图失败'
   }
 }
+
+async function forkRoadmap(id: string) {
+  try {
+    const res = await api<{ id: string }>(`/api/v1/roadmaps/${id}/fork`, {
+      method: 'POST',
+      body: JSON.stringify({ space_id: props.spaceId }),
+    })
+    await loadList()
+    await openRoadmap(res.id)
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : 'Fork 路线图失败'
+  }
+}
+
+const heatCells = computed(() => {
+  const map = new Map((heatmap.value?.days ?? []).map((d) => [d.date, d.minutes]))
+  const cells: { date: string; level: number; minutes: number }[] = []
+  const now = new Date()
+  for (let i = 83; i >= 0; i--) {
+    const dt = new Date(now)
+    dt.setDate(now.getDate() - i)
+    const key = dt.toISOString().slice(0, 10)
+    const min = map.get(key) || 0
+    const level = min === 0 ? 0 : min < 30 ? 1 : min < 60 ? 2 : min < 120 ? 3 : 4
+    cells.push({ date: key, level, minutes: min })
+  }
+  return cells
+})
 
 async function openRoadmap(id: string) {
   activeId.value = id
@@ -250,6 +284,22 @@ onMounted(() => void loadList())
   <div class="rm-wrap">
     <p v-if="error" class="rm-err">{{ error }}</p>
 
+    <section v-if="heatmap" class="stage-card">
+      <div class="hm-head">
+        <strong><Flame :size="14" /> 连续打卡 {{ heatmap.streak }} 天</strong>
+        <span class="muted">近 12 周热力图 · 累计 {{ heatmap.total_minutes }} 分钟</span>
+      </div>
+      <div class="hm-grid">
+        <div
+          v-for="c in heatCells"
+          :key="c.date"
+          class="hm-cell"
+          :class="`lv-${c.level}`"
+          :title="`${c.date}: ${c.minutes} 分钟`"
+        />
+      </div>
+    </section>
+
     <div class="rm-create-bar">
       <input v-model="newRMTitle" placeholder="新路线图标题，例如：Go + pgvector 8周实战" @keydown.enter="createRoadmap" />
       <button type="button" class="primary" @click="createRoadmap">
@@ -277,6 +327,10 @@ onMounted(() => void loadList())
           <p class="muted">总进度：{{ detail.mastered_nodes }} / {{ detail.total_nodes }} ({{ progressPct }}%)</p>
         </div>
         <div class="rm-head-actions">
+          <button type="button" class="ghost" @click="forkRoadmap(detail.id)">
+            <GitFork :size="14" />
+            Fork
+          </button>
           <button type="button" class="ghost" @click="openCheckin(null)">
             <CheckCircle2 :size="14" />
             学习打卡
@@ -395,4 +449,12 @@ input, select, textarea { border: 1px solid var(--border-subtle); background: va
 .ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); }
 .muted { color: var(--text-muted); font-size: 13px; margin: 0; display: inline-flex; align-items: center; gap: 4px; }
 .rm-err { margin: 0; color: #f87171; font-size: 13px; }
+.hm-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.hm-head strong { display: inline-flex; align-items: center; gap: 5px; color: var(--accent-warning); }
+.hm-grid { display: grid; grid-template-columns: repeat(28, minmax(0, 1fr)); gap: 3px; }
+.hm-cell { aspect-ratio: 1; border-radius: 3px; background: var(--bg-elevated); }
+.hm-cell.lv-1 { background: color-mix(in srgb, var(--accent-success) 30%, var(--bg-elevated)); }
+.hm-cell.lv-2 { background: color-mix(in srgb, var(--accent-success) 55%, var(--bg-elevated)); }
+.hm-cell.lv-3 { background: color-mix(in srgb, var(--accent-success) 80%, var(--bg-elevated)); }
+.hm-cell.lv-4 { background: var(--accent-success); }
 </style>
