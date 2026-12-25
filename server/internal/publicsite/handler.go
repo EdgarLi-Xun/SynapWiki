@@ -22,6 +22,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 	"github.com/synapwiki/synapwiki/server/internal/rag/chunker"
 	"github.com/synapwiki/synapwiki/server/internal/share"
+	"github.com/synapwiki/synapwiki/server/internal/version"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 )
@@ -340,7 +341,22 @@ func accentStyle(hexColor string) template.CSS {
 	return template.CSS(":root,html[data-mode=dark],html[data-mode=light]{--accent:" + safe + "}")
 }
 
-var blogTmpl = template.Must(template.New("blog").Parse(baseStyleAndHead + `<title>{{.Space.Name}} · 技术博客</title>{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
+var templateFuncs = template.FuncMap{
+	"appVersionLabel": func() string {
+		v := strings.TrimSpace(version.Current)
+		if v == "" {
+			return ""
+		}
+		if strings.HasPrefix(v, "v") {
+			return v
+		}
+		return "v" + v
+	},
+}
+
+const siteFooterHTML = `<footer class="site-footer">SynapWiki{{with appVersionLabel}} {{.}}{{end}}</footer>`
+
+var blogTmpl = template.Must(template.New("blog").Funcs(templateFuncs).Parse(baseStyleAndHead + `<title>{{.Space.Name}} · 技术博客</title>{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
 <header><a href="/p/{{.Space.Slug}}">← {{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/rss.xml">RSS</a><a class="pill-lite" href="/p/{{.Space.Slug}}/atom.xml">Atom</a>` + modeToggleBtn + `</header>
 <main><h1>{{.Space.Name}} · 技术博客专栏</h1>
 {{range .Posts}}
@@ -350,7 +366,7 @@ var blogTmpl = template.Must(template.New("blog").Parse(baseStyleAndHead + `<tit
   <p>{{.Excerpt}}</p>
 </article>
 {{else}}<p class="muted">暂无已发布的公开博客文章。</p>{{end}}
-</main></body></html>`))
+</main>` + siteFooterHTML + `</body></html>`))
 
 func (h *Handler) ServeLLMsFullTxt(w http.ResponseWriter, r *http.Request) {
 	slug := chi.URLParam(r, "slug")
@@ -590,20 +606,21 @@ details{background:var(--surface);border:1px solid var(--border);border-radius:1
 img{max-width:100%;border-radius:8px}
 button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
 input{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;width:100%;box-sizing:border-box}
+.site-footer{max-width:900px;margin:32px auto 24px;padding:12px 20px 0;border-top:1px solid var(--border);color:var(--muted);font-size:12px;text-align:center;font-variant-numeric:tabular-nums}
 </style>`
 
-var indexTmpl = template.Must(template.New("index").Parse(baseStyleAndHead + `<title>{{.Space.Name}} - SynapWiki</title>{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
+var indexTmpl = template.Must(template.New("index").Funcs(templateFuncs).Parse(baseStyleAndHead + `<title>{{.Space.Name}} - SynapWiki</title>{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
 <header><a href="/p/{{.Space.Slug}}" style="display:inline-flex;align-items:center;gap:8px">{{if .Space.BrandLogo}}<img src="{{.Space.BrandLogo}}" alt="" style="width:24px;height:24px;border-radius:6px;object-fit:contain">{{end}}{{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/blog">博客</a><a class="pill-lite" href="/p/{{.Space.Slug}}/llms.txt">/llms.txt</a>` + modeToggleBtn + `</header>
 <main><h1>{{.Space.Name}}</h1>{{if .Space.Description}}<p class="muted">{{.Space.Description}}</p>{{end}}
 {{if .IsFAQ}}{{range .FAQs}}<details><summary><strong>{{.Title}}</strong></summary>{{.Body}}</details>{{end}}
 {{else}}<div class="list">{{range .Docs}}<a href="/p/{{$.Space.Slug}}/{{.Slug}}"><strong>{{.Title}}</strong> <span class="muted">· {{.DocType}}</span></a>{{else}}<p class="muted">暂无已发布公开文档。</p>{{end}}</div>{{end}}
-</main></body></html>`))
+</main>` + siteFooterHTML + `</body></html>`))
 
-var docTmpl = template.Must(template.New("doc").Parse(baseStyleAndHead + `<title>{{.Doc.Title}} - {{.Space.Name}}</title><meta name="description" content="{{.Doc.Title}}">{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
+var docTmpl = template.Must(template.New("doc").Funcs(templateFuncs).Parse(baseStyleAndHead + `<title>{{.Doc.Title}} - {{.Space.Name}}</title><meta name="description" content="{{.Doc.Title}}">{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
 <header><a href="/p/{{.Space.Slug}}" style="display:inline-flex;align-items:center;gap:8px">{{if .Space.BrandLogo}}<img src="{{.Space.BrandLogo}}" alt="" style="width:24px;height:24px;border-radius:6px;object-fit:contain">{{end}}← {{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/llms-full.txt">/llms-full.txt</a>` + modeToggleBtn + `</header>
-<main><article><h1>{{.Doc.Title}}</h1>{{.Body}}</article></main></body></html>`))
+<main><article><h1>{{.Doc.Title}}</h1>{{.Body}}</article></main>` + siteFooterHTML + `</body></html>`))
 
-var shareTmpl = template.Must(template.New("share").Parse(baseStyleAndHead + `<title>{{.Title}} - SynapWiki 分享</title></head><body>
+var shareTmpl = template.Must(template.New("share").Funcs(templateFuncs).Parse(baseStyleAndHead + `<title>{{.Title}} - SynapWiki 分享</title></head><body>
 <header><strong>SynapWiki 分享</strong><span style="margin-left:auto"></span>` + modeToggleBtn + `</header>
 <main><article><h1>{{.Title}}</h1>{{.Body}}</article>
 {{if .AllowAIQA}}<section style="margin-top:28px;padding:16px;background:var(--surface);border:1px solid var(--border);border-radius:12px">
@@ -611,11 +628,11 @@ var shareTmpl = template.Must(template.New("share").Parse(baseStyleAndHead + `<t
 <form id="sw-ask" style="display:flex;gap:8px"><input id="sw-q" placeholder="输入问题…" required><button type="submit">提问</button></form>
 <div id="sw-a" style="margin-top:10px;white-space:pre-wrap;font-size:14px"></div>
 <script>document.getElementById('sw-ask').addEventListener('submit',async function(ev){ev.preventDefault();var out=document.getElementById('sw-a');out.textContent='检索与生成中…';var r=await fetch('/api/v1/public/shares/{{.Token}}/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:document.getElementById('sw-q').value})});var j=await r.json().catch(function(){return null});if(!r.ok){out.textContent=(j&&j.error&&j.error.message)||'问答失败或已达限额';return}out.textContent=(j&&j.data&&j.data.answer)||''});</script>
-</section>{{end}}</main></body></html>`))
+</section>{{end}}</main>` + siteFooterHTML + `</body></html>`))
 
-var passwordTmpl = template.Must(template.New("pwd").Parse(baseStyleAndHead + `<title>需要访问密码 - SynapWiki</title></head><body>
+var passwordTmpl = template.Must(template.New("pwd").Funcs(templateFuncs).Parse(baseStyleAndHead + `<title>需要访问密码 - SynapWiki</title></head><body>
 <header><strong>SynapWiki 加密分享</strong></header>
 <main style="max-width:400px"><h1>输入访问密码</h1>
 <form id="f"><input id="p" type="password" placeholder="访问密码" required><p id="e" style="color:#f87171"></p><button type="submit">验证并查看</button></form>
 <script>document.getElementById('f').addEventListener('submit',async function(ev){ev.preventDefault();var r=await fetch('/api/v1/public/shares/{{.Token}}/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('p').value})});if(r.ok){location.reload()}else{document.getElementById('e').textContent='密码错误或链接已失效'}});</script>
-</main></body></html>`))
+</main>` + siteFooterHTML + `</body></html>`))

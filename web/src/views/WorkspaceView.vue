@@ -1129,6 +1129,10 @@ async function changePreset(preset: ThemePreset) {
               {{ latestBackup ? `${latestBackup.status === 'ready' ? '已就绪' : latestBackup.status} · ${new Date(latestBackup.created_at).toLocaleDateString()}` : '暂无' }}
             </RouterLink>
           </div>
+          <div v-if="auth.appVersionLabel" class="sf-row">
+            <span>版本</span>
+            <span class="sf-version">{{ auth.appVersionLabel }}</span>
+          </div>
         </div>
       </aside>
 
@@ -1422,6 +1426,8 @@ async function changePreset(preset: ThemePreset) {
           <LogOut :size="15" />
           退出登录
         </button>
+        <div v-if="auth.appVersionLabel" class="export-divider" />
+        <div v-if="auth.appVersionLabel" class="um-version">SynapWiki {{ auth.appVersionLabel }}</div>
       </div>
     </Teleport>
 
@@ -1513,6 +1519,8 @@ async function changePreset(preset: ThemePreset) {
           <LogOut :size="15" />
           退出登录
         </button>
+        <div v-if="auth.appVersionLabel" class="export-divider" />
+        <div v-if="auth.appVersionLabel" class="um-version">SynapWiki {{ auth.appVersionLabel }}</div>
       </div>
     </Teleport>
     <CommandPalette
@@ -1714,6 +1722,7 @@ async function changePreset(preset: ThemePreset) {
 .sf-row strong { color: var(--text-secondary); font-weight: 600; }
 .sf-link { color: var(--accent-primary); text-decoration: none; font-weight: 500; }
 .sf-link:hover { text-decoration: underline; }
+.sf-version { color: var(--text-secondary); font-weight: 500; }
 .sf-storage { display: grid; gap: 5px; }
 .sf-track { height: 5px; border-radius: 999px; background: var(--bg-elevated); border: 1px solid var(--border-subtle); overflow: hidden; }
 .sf-fill { height: 100%; background: var(--accent-primary); transition: width 0.2s; border-radius: 999px; }
@@ -1879,6 +1888,7 @@ async function changePreset(preset: ThemePreset) {
 .mobile-more-menu .mm-logout, .user-menu .mm-logout { color: var(--accent-danger); }
 .mobile-more-menu .mm-logout:hover, .user-menu .mm-logout:hover { background: var(--accent-danger-soft); color: var(--accent-danger); }
 .um-sub { font-size: 11px; color: var(--text-muted); }
+.um-version { padding: 4px 10px 6px; font-size: 11px; color: var(--text-muted); text-align: center; font-variant-numeric: tabular-nums; }
 .um-section-title { padding: 4px 10px 2px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .um-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 2px 6px 4px; }
 .um-preset-btn {

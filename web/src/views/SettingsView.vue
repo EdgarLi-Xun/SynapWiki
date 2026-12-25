@@ -340,6 +340,7 @@ onMounted(() => void loadAll())
         返回工作台
       </RouterLink>
       <strong>系统设置</strong>
+      <span v-if="auth.appVersionLabel" class="settings-version">{{ auth.appVersionLabel }}</span>
     </header>
 
     <div class="settings-layout">
@@ -568,6 +569,7 @@ onMounted(() => void loadAll())
 <style scoped>
 .settings-page { min-height: 100vh; background: var(--bg-canvas); color: var(--text-primary); display: grid; grid-template-rows: 52px 1fr; }
 .settings-top { display: flex; align-items: center; gap: 16px; padding: 0 20px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
+.settings-version { margin-left: auto; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 999px; background: var(--bg-elevated); border: 1px solid var(--border-subtle); }
 .back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-primary); text-decoration: none; font-size: 13px; }
 .back:hover { color: var(--accent-primary); }
 .settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); }

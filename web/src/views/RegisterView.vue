@@ -70,6 +70,7 @@ async function submit() {
         <p v-if="error" class="error">{{ error }}</p>
         <button type="submit" :disabled="submitting">{{ submitting ? '注册中…' : '注册并进入工作台' }}</button>
       </template>
+      <p v-if="auth.appVersionLabel" class="app-version">SynapWiki {{ auth.appVersionLabel }}</p>
     </form>
   </main>
 </template>
@@ -97,4 +98,5 @@ input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); co
 button { border: 0; border-radius: 8px; padding: 10px 12px; background: var(--accent-primary); color: #fff; cursor: pointer; font-weight: 600; }
 button:disabled { opacity: 0.6; cursor: not-allowed; }
 .error { color: #f87171; font-size: 13px; margin: 0; }
+.app-version { margin: 4px 0 0; text-align: center; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 </style>

@@ -25,10 +25,13 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	ragworker "github.com/synapwiki/synapwiki/server/internal/rag/worker"
+	"github.com/synapwiki/synapwiki/server/internal/version"
 )
 
+// AppVersion 保留包级导出变量，默认跟随 version.Current。
+var AppVersion = version.Current
+
 const (
-	AppVersion          = "0.1.2"
 	maxRestoreFiles     = 20000
 	maxRestoreTotalSize = int64(2) << 30 // 2 GiB
 	maxNDJSONLineBytes  = 32 << 20       // 32 MiB
@@ -380,7 +383,7 @@ func (s *Service) writeArchive(ctx context.Context, tmpPath string, args BackupA
 	manifest := Manifest{
 		Format:         ManifestFormat,
 		FormatVersion:  ManifestVersion,
-		AppVersion:     AppVersion,
+		AppVersion:     version.Current,
 		BackupType:     bt,
 		ScopeSpaceID:   scopeStr,
 		SchemaVersion:  schemaVer,

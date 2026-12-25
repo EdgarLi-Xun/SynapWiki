@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/synapwiki/synapwiki/server/internal/version"
 )
 
 func TestBuildLLMsOutputs(t *testing.T) {
@@ -39,6 +41,10 @@ func TestSanitizeBrandAccentAndTemplates(t *testing.T) {
 	if !strings.Contains(html, "--accent:#10B981") || !strings.Contains(html, "mode-btn") || !strings.Contains(html, "document.cookie") {
 		t.Fatalf("expected brand accent and theme toggle in blog html: %s", html)
 	}
+	wantFooter := "SynapWiki v" + version.Current
+	if !strings.Contains(html, wantFooter) {
+		t.Fatalf("expected footer %q in blog html: %s", wantFooter, html)
+	}
 }
 
 func TestLogoWikiLinksAndShareAskTemplate(t *testing.T) {
@@ -64,5 +70,9 @@ func TestLogoWikiLinksAndShareAskTemplate(t *testing.T) {
 	_ = shareTmpl.Execute(&disabledBuf, map[string]any{"Title": "Doc", "Body": "hi", "Token": "tok1", "AllowAIQA": false})
 	if !strings.Contains(enabledBuf.String(), "/api/v1/public/shares/tok1/ask") || strings.Contains(disabledBuf.String(), "sw-ask") {
 		t.Fatal("share template allow_ai_qa toggle mismatch")
+	}
+	wantFooter := "SynapWiki v" + version.Current
+	if !strings.Contains(enabledBuf.String(), wantFooter) || !strings.Contains(disabledBuf.String(), wantFooter) {
+		t.Fatalf("expected footer %q in share template", wantFooter)
 	}
 }

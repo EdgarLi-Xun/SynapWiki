@@ -18,6 +18,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/platform/db"
 	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
+	"github.com/synapwiki/synapwiki/server/internal/version"
 )
 
 // Handler 暴露初始化与认证 HTTP 接口。
@@ -77,6 +78,7 @@ func (h *Handler) SetupStatus(w http.ResponseWriter, r *http.Request) {
 		"setup_token_required": tokenRequired,
 		"registration_mode":    registrationMode,
 		"registration_locked":  registrationLocked,
+		"app_version":          version.Current,
 	})
 }
 

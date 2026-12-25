@@ -22,6 +22,7 @@ export type SetupStatus = {
   setup_token_required: boolean
   registration_mode?: RegistrationMode
   registration_locked?: boolean
+  app_version?: string
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -32,6 +33,7 @@ export const useAuthStore = defineStore('auth', () => {
   const setupTokenRequired = ref(false)
   const registrationMode = ref<RegistrationMode>('invite_only')
   const registrationLocked = ref(false)
+  const appVersion = ref('')
   const bootstrapError = ref('')
   const ready = ref(false)
 
@@ -40,6 +42,11 @@ export const useAuthStore = defineStore('auth', () => {
   const isRegistrationDisabled = computed(() => registrationMode.value === 'disabled')
   const isOpenRegistration = computed(() => registrationMode.value === 'open')
   const needsSetup = computed(() => !bootstrapError.value && (dbConfigured.value === false || initialized.value === false))
+  const appVersionLabel = computed(() => {
+    const v = appVersion.value.trim()
+    if (!v) return ''
+    return v.startsWith('v') ? v : `v${v}`
+  })
 
   async function loadSetupStatus() {
     const data = await api<SetupStatus>('/api/v1/setup/status')
@@ -53,6 +60,7 @@ export const useAuthStore = defineStore('auth', () => {
       registrationMode.value = 'invite_only'
     }
     registrationLocked.value = Boolean(data.registration_locked)
+    appVersion.value = data.app_version?.trim() ?? ''
     bootstrapError.value = ''
     return data
   }
@@ -138,6 +146,8 @@ export const useAuthStore = defineStore('auth', () => {
     setupTokenRequired,
     registrationMode,
     registrationLocked,
+    appVersion,
+    appVersionLabel,
     bootstrapError,
     ready,
     isAuthenticated,

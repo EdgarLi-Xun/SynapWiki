@@ -30,6 +30,8 @@ jobs:
         working-directory: server
         run: |
           mkdir -p ../dist
+          APP_VERSION="${GITHUB_REF_NAME#v}"
+          LDFLAGS="-s -w -X github.com/synapwiki/synapwiki/server/internal/version.Current=${APP_VERSION}"
           for target in linux/amd64 linux/arm64 darwin/arm64 windows/amd64; do
             GOOS="${target%/*}"
             GOARCH="${target#*/}"
@@ -37,7 +39,7 @@ jobs:
             if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
             OUT="../dist/synapwiki-${GOOS}-${GOARCH}${EXT}"
             CLI_OUT="../dist/sw-${GOOS}-${GOARCH}${EXT}"
-            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags="-s -w" -o "$OUT" ./cmd/server
+            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags="${LDFLAGS}" -o "$OUT" ./cmd/server
             CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags="-s -w" -o "$CLI_OUT" ./cmd/sw
           done
       - uses: softprops/action-gh-release@v3
@@ -70,5 +72,7 @@ jobs:
           file: deploy/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: |
+            APP_VERSION=${{ github.ref_name }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

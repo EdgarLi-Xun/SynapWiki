@@ -39,6 +39,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/snippet"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 	"github.com/synapwiki/synapwiki/server/internal/template"
+	"github.com/synapwiki/synapwiki/server/internal/version"
 )
 
 func main() {
@@ -133,7 +134,7 @@ func main() {
 	}
 
 	go func() {
-		slog.Info("synapwiki server listening", "addr", cfg.HTTPAddr)
+		slog.Info("synapwiki server listening", "addr", cfg.HTTPAddr, "version", version.Current)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("listen", "err", err)
 			os.Exit(1)

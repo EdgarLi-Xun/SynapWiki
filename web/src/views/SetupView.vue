@@ -373,6 +373,7 @@ async function submitRestore() {
           </button>
         </div>
       </form>
+      <p v-if="auth.appVersionLabel" class="app-version">SynapWiki {{ auth.appVersionLabel }}</p>
     </section>
   </main>
 </template>
@@ -406,4 +407,5 @@ pre { white-space: pre-wrap; color: var(--text-primary); margin: 0; font-size: 1
 .stat-cell { background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 6px 8px; display: grid; gap: 2px; font-size: 11px; }
 .stat-cell span { color: var(--text-muted); }
 .stat-cell strong { font-size: 14px; color: var(--text-primary); }
+.app-version { margin: 16px 0 0; text-align: center; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 </style>

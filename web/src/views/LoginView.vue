@@ -45,6 +45,7 @@ async function submit() {
       </label>
       <p v-if="error || auth.bootstrapError" class="error">{{ error || auth.bootstrapError }}</p>
       <Button type="submit" :disabled="submitting">{{ submitting ? '登录中…' : '登录' }}</Button>
+      <p v-if="auth.appVersionLabel" class="app-version">SynapWiki {{ auth.appVersionLabel }}</p>
     </form>
   </main>
 </template>
@@ -68,4 +69,5 @@ h1 { margin: 2px 0 4px; font-size: 20px; }
 label { display: grid; gap: 6px; color: var(--text-muted); font-size: 13px; }
 input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 10px 12px; }
 .error { color: #f87171; font-size: 13px; margin: 0; }
+.app-version { margin: 4px 0 0; text-align: center; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 </style>

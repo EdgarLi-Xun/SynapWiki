@@ -38,6 +38,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/snippet"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 	"github.com/synapwiki/synapwiki/server/internal/template"
+	"github.com/synapwiki/synapwiki/server/internal/version"
 	"github.com/synapwiki/synapwiki/server/internal/webui"
 )
 
@@ -244,7 +245,7 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 }
 
 func handleHealthz(w http.ResponseWriter, r *http.Request) {
-	httpx.Data(w, http.StatusOK, map[string]any{"status": "ok"})
+	httpx.Data(w, http.StatusOK, map[string]any{"status": "ok", "version": version.Current})
 }
 
 func spaHandler() http.Handler {

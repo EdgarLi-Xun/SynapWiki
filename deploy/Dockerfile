@@ -10,13 +10,19 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS go-builder
 ARG TARGETOS
 ARG TARGETARCH
+ARG APP_VERSION=
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
 COPY --from=web-builder /src/server/internal/webui/dist ./internal/webui/dist
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -trimpath -ldflags="-s -w" -o /out/synapwiki ./cmd/server
+RUN LDFLAGS="-s -w"; \
+    if [ -n "${APP_VERSION}" ]; then \
+      CLEAN_VER="${APP_VERSION#v}"; \
+      LDFLAGS="${LDFLAGS} -X github.com/synapwiki/synapwiki/server/internal/version.Current=${CLEAN_VER}"; \
+    fi; \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="${LDFLAGS}" -o /out/synapwiki ./cmd/server
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates git tzdata \

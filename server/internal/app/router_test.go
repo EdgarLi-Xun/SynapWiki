@@ -33,6 +33,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/space"
 	"github.com/synapwiki/synapwiki/server/internal/inbox"
 	"github.com/synapwiki/synapwiki/server/internal/template"
+	"github.com/synapwiki/synapwiki/server/internal/version"
 )
 
 func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
@@ -106,7 +107,7 @@ func TestHealthz(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	data, _ := body["data"].(map[string]any)
-	if data["status"] != "ok" {
+	if data["status"] != "ok" || data["version"] != version.Current {
 		t.Fatalf("status payload = %#v", body)
 	}
 }
@@ -125,7 +126,8 @@ func TestSetupStatusBootstrap(t *testing.T) {
 	}
 	data, _ := body["data"].(map[string]any)
 	if data["db_configured"] != false || data["db_source"] != "none" || data["initialized"] != false ||
-		data["registration_mode"] != "invite_only" || data["registration_locked"] != false {
+		data["registration_mode"] != "invite_only" || data["registration_locked"] != false ||
+		data["app_version"] != version.Current {
 		t.Fatalf("payload = %#v", data)
 	}
 }
