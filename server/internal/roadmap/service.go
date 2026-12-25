@@ -72,6 +72,7 @@ type NodeView struct {
 	ExternalResources json.RawMessage `json:"external_resources"`
 	ProgressStatus    string          `json:"progress_status"`
 	SpentMinutes      int             `json:"spent_minutes"`
+	GraphPos          json.RawMessage `json:"graph_pos,omitempty"`
 }
 
 // RoadmapDetail 聚合结构。
@@ -224,7 +225,8 @@ func (s *Service) GetDetail(ctx context.Context, actor space.Actor, roadmapID uu
 	nRows, err := s.rt.Pool().Query(ctx, `
 		SELECT n.id, n.roadmap_id, n.stage_id, n.title, n.goal_md, n.difficulty,
 		       n.estimated_hours::float8, n.sort_order, n.prerequisite_ids, n.linked_doc_ids,
-		       n.external_resources, COALESCE(p.status, 'todo'), COALESCE(p.spent_minutes, 0)
+		       n.external_resources, COALESCE(p.status, 'todo'), COALESCE(p.spent_minutes, 0),
+		       n.graph_pos
 		FROM roadmap_nodes n
 		LEFT JOIN user_node_progress p ON p.node_id = n.id AND p.user_id = $2
 		WHERE n.roadmap_id = $1
@@ -241,7 +243,7 @@ func (s *Service) GetDetail(ctx context.Context, actor space.Actor, roadmapID uu
 		if err := nRows.Scan(
 			&nv.ID, &nv.RoadmapID, &nv.StageID, &nv.Title, &nv.GoalMd, &nv.Difficulty,
 			&nv.EstimatedHours, &nv.SortOrder, &nv.PrerequisiteIDs, &nv.LinkedDocIDs,
-			&nv.ExternalResources, &nv.ProgressStatus, &nv.SpentMinutes,
+			&nv.ExternalResources, &nv.ProgressStatus, &nv.SpentMinutes, &nv.GraphPos,
 		); err != nil {
 			return RoadmapDetail{}, err
 		}

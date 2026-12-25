@@ -43,6 +43,8 @@ export const useThemeStore = defineStore('theme', () => {
   const mode = ref<ThemeMode>(readMode())
   const preset = ref<ThemePreset>(readPreset())
   const accentHex = ref(localStorage.getItem('accent_hex') || '')
+  const shikiLight = ref(localStorage.getItem('shiki_light') || 'github-light')
+  const shikiDark = ref(localStorage.getItem('shiki_dark') || 'tokyo-night')
   const resolvedMode = computed(() => resolveMode(mode.value))
 
   function apply() {
@@ -76,6 +78,13 @@ export const useThemeStore = defineStore('theme', () => {
     accentHex.value = hex
   }
 
+  function setShikiThemes(light: string, dark: string) {
+    shikiLight.value = light
+    shikiDark.value = dark
+    localStorage.setItem('shiki_light', light)
+    localStorage.setItem('shiki_dark', dark)
+  }
+
   async function syncToServer() {
     await api('/api/v1/users/me/preferences', {
       method: 'PATCH',
@@ -107,5 +116,5 @@ export const useThemeStore = defineStore('theme', () => {
 
   watch([mode, preset, accentHex], apply, { immediate: true })
 
-  return { mode, preset, accentHex, resolvedMode, apply, setPreset, setAccent, syncToServer, hydrateFromPreferences }
+  return { mode, preset, accentHex, shikiLight, shikiDark, resolvedMode, apply, setPreset, setAccent, setShikiThemes, syncToServer, hydrateFromPreferences }
 })

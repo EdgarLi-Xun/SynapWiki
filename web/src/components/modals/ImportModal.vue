@@ -6,7 +6,7 @@ import { api, ApiClientError } from '../../lib/api'
 const props = defineProps<{ open: boolean; spaceId?: string }>()
 const emit = defineEmits<{ close: []; imported: [] }>()
 
-const tab = ref<'file' | 'url' | 'git'>('file')
+const tab = ref<'file' | 'obsidian' | 'url' | 'git'>('file')
 const files = ref<File[]>([])
 const urlInput = ref('')
 const repoURL = ref('')
@@ -37,6 +37,15 @@ async function submit() {
       files.value.forEach((f) => form.append('files', f))
       const res = await api<{ count: number }>(`/api/v1/spaces/${props.spaceId}/import/files`, { method: 'POST', body: form })
       msg.value = `成功导入 ${res.count} 篇文档并已入队索引`
+    } else if (tab.value === 'obsidian') {
+      if (!files.value.length) {
+        err.value = '请选择 Obsidian Vault .zip 文件'
+        return
+      }
+      const form = new FormData()
+      form.append('file', files.value[0])
+      const res = await api<{ count: number }>(`/api/v1/spaces/${props.spaceId}/import/obsidian`, { method: 'POST', body: form })
+      msg.value = `Obsidian Vault 已导入 ${res.count} 篇文档并完成图片重写与双链同步`
     } else if (tab.value === 'url') {
       await api(`/api/v1/spaces/${props.spaceId}/import/url`, {
         method: 'POST',
@@ -76,6 +85,7 @@ async function submit() {
         </header>
         <div class="tabs">
           <button type="button" :class="{ active: tab === 'file' }" @click="tab = 'file'">本地文件</button>
+          <button type="button" :class="{ active: tab === 'obsidian' }" @click="tab = 'obsidian'">Obsidian Vault</button>
           <button type="button" :class="{ active: tab === 'url' }" @click="tab = 'url'">网页 URL</button>
           <button type="button" :class="{ active: tab === 'git' }" @click="tab = 'git'">Git 仓库</button>
         </div>
@@ -83,6 +93,10 @@ async function submit() {
           <template v-if="tab === 'file'">
             <p class="muted">支持 .md / .txt / .html / .docx / 纯文本 .pdf / .zip</p>
             <input type="file" multiple accept=".md,.markdown,.txt,.html,.htm,.docx,.pdf,.zip" @change="onFileChange" />
+          </template>
+          <template v-else-if="tab === 'obsidian'">
+            <p class="muted">上传 Obsidian Vault .zip，保留目录层级、Frontmatter、相对图片与 [[WikiLink]] 映射。</p>
+            <input type="file" accept=".zip" @change="onFileChange" />
           </template>
           <template v-else-if="tab === 'url'">
             <p class="muted">仅允许抓取公网 http/https 页面，自动保留代码块语言标注。</p>

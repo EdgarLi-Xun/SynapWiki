@@ -103,7 +103,7 @@ async function enhanceCodeBlocks() {
     try {
       const rendered = await codeToHtml(code, {
         lang,
-        themes: { light: 'github-light', dark: 'tokyo-night' },
+        themes: { light: theme.shikiLight || 'github-light', dark: theme.shikiDark || 'tokyo-night' },
         transformers: [
           {
             line(node, lineNo) {
@@ -163,6 +163,7 @@ onMounted(() => {
 })
 watch(() => props.source, () => void render())
 watch(() => theme.resolvedMode, () => void render())
+watch([() => theme.shikiLight, () => theme.shikiDark], () => void render())
 </script>
 
 <template>

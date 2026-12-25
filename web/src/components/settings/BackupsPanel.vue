@@ -27,6 +27,21 @@ const loading = ref(false)
 const busy = ref(false)
 const err = ref('')
 const notice = ref('')
+const policy = ref({
+  enabled: false,
+  interval_hours: 24,
+  retention_count: 7,
+  include_vectors: false,
+  remote_type: 'none' as 'none' | 'webdav' | 's3',
+  remote_endpoint: '',
+  remote_bucket: '',
+  remote_region: 'us-east-1',
+  remote_access_key: '',
+  remote_secret_key: '',
+  encrypt_passphrase: '',
+})
+const hasRemoteSecret = ref(false)
+const hasEncryptPass = ref(false)
 
 function formatBytes(n: number) {
   if (!n) return '0 B'
@@ -45,11 +60,30 @@ async function load() {
   loading.value = true
   err.value = ''
   try {
-    items.value = await api<BackupRecord[]>('/api/v1/backups')
+    const [list, pol] = await Promise.all([
+      api<BackupRecord[]>('/api/v1/backups'),
+      api<{ policy: typeof policy.value; has_remote_secret: boolean; has_encrypt_pass: boolean }>('/api/v1/backups/policy'),
+    ])
+    items.value = list
+    policy.value = { ...policy.value, ...pol.policy, remote_secret_key: '', encrypt_passphrase: '' }
+    hasRemoteSecret.value = pol.has_remote_secret
+    hasEncryptPass.value = pol.has_encrypt_pass
   } catch (e) {
     err.value = e instanceof ApiClientError ? e.message : '加载备份记录失败'
   } finally {
     loading.value = false
+  }
+}
+
+async function savePolicy() {
+  err.value = ''
+  notice.value = ''
+  try {
+    await api('/api/v1/backups/policy', { method: 'PUT', body: JSON.stringify(policy.value) })
+    notice.value = '定时 / 加密 / 异地备份策略已保存'
+    await load()
+  } catch (e) {
+    err.value = e instanceof ApiClientError ? e.message : '保存备份策略失败'
   }
 }
 
@@ -135,6 +169,30 @@ onMounted(() => void load())
         </div>
       </section>
 
+      <section class="card">
+        <strong>定时 / 加密 / 异地推送策略（S3 · MinIO · R2 · WebDAV）</strong>
+        <label class="chk"><input v-model="policy.enabled" type="checkbox" /> 启用保留份数轮转策略</label>
+        <div class="pol-grid">
+          <label>保留份数<input v-model.number="policy.retention_count" type="number" min="1" max="100" /></label>
+          <label>加密口令（AES-256-GCM，{{ hasEncryptPass ? '已设置，留空保留' : '留空不加密' }}）<input v-model="policy.encrypt_passphrase" type="password" placeholder="可选备份加密密码" /></label>
+          <label>异地目标
+            <select v-model="policy.remote_type">
+              <option value="none">仅本地磁盘</option>
+              <option value="webdav">WebDAV</option>
+              <option value="s3">S3 / MinIO / R2 / OSS</option>
+            </select>
+          </label>
+          <template v-if="policy.remote_type !== 'none'">
+            <label>Endpoint URL<input v-model="policy.remote_endpoint" placeholder="https://s3.example.com" /></label>
+            <label v-if="policy.remote_type === 's3'">Bucket<input v-model="policy.remote_bucket" placeholder="synapwiki-backups" /></label>
+            <label v-if="policy.remote_type === 's3'">Region<input v-model="policy.remote_region" placeholder="us-east-1" /></label>
+            <label>Access Key / 用户名<input v-model="policy.remote_access_key" /></label>
+            <label>Secret Key / 密码（{{ hasRemoteSecret ? '已保存，留空保留' : '必填' }}）<input v-model="policy.remote_secret_key" type="password" /></label>
+          </template>
+        </div>
+        <div><button type="button" class="ghost" @click="savePolicy">保存备份策略</button></div>
+      </section>
+
       <div v-if="loading" class="muted">加载中…</div>
       <div v-else-if="!items.length" class="card muted">暂无备份记录。</div>
       <div v-else class="list">
@@ -167,6 +225,9 @@ h1 { margin: 0 0 6px; font-size: 22px; }
 .muted { color: var(--text-muted); font-size: 13px; margin: 0; }
 .card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 16px; display: grid; gap: 10px; }
 .chk { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.pol-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.pol-grid label { display: grid; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.pol-grid input, .pol-grid select { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
 .list { display: grid; gap: 10px; }
 .meta { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); word-break: break-all; }
 .err-inline { margin: 6px 0 0; font-size: 12px; color: #f87171; }

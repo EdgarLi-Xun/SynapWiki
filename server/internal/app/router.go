@@ -14,6 +14,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/backup"
+	"github.com/synapwiki/synapwiki/server/internal/bot"
 	"github.com/synapwiki/synapwiki/server/internal/collab"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
@@ -64,6 +65,7 @@ type Handlers struct {
 	Collab     *collab.Handler
 	GitSync    *gitsync.Handler
 	DocRequest *docrequest.Handler
+	Bot        *bot.Handler
 }
 
 // NewRouter 组装 API、公开站 SSR、MCP Server 与内嵌 SPA。
@@ -73,6 +75,9 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 	r.Use(chimw.RealIP)
 	r.Use(chimw.Recoverer)
 	r.Use(requestLogger)
+	if h.PublicSite != nil {
+		r.Use(h.PublicSite.CustomDomainMiddleware)
+	}
 
 	ready := func() bool { return rt != nil && rt.IsReady() }
 	apiLimiter := middleware.NewRateLimiter(300, time.Minute)
@@ -96,6 +101,7 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 			r.With(authLimiter.Limit).Post("/auth/register", h.Auth.Register)
 			r.With(authLimiter.Limit).Post("/public/shares/{token}/verify", h.Share.VerifyPublic)
 			r.With(authLimiter.Limit).Post("/webhooks/git/{repoId}", h.GitSync.Webhook)
+			r.With(authLimiter.Limit).Post("/bots/{provider}", h.Bot.Webhook)
 
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequireJWT(cfg.JWTSecret))
@@ -123,6 +129,7 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Delete("/git-sync/{repoId}", h.GitSync.Delete)
 				r.Post("/spaces/{id}/documents", h.Doc.Create)
 				r.Post("/spaces/{id}/import/files", h.Import.ImportFiles)
+				r.Post("/spaces/{id}/import/obsidian", h.Import.ImportObsidian)
 				r.Post("/spaces/{id}/import/url", h.Import.ImportURL)
 				r.Post("/spaces/{id}/import/git", h.Import.ImportGit)
 				r.Post("/spaces/{id}/export", h.Export.ExportSpace)
@@ -135,6 +142,7 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Delete("/roadmaps/{id}/stages/{stageId}", h.Roadmap.DeleteStage)
 				r.Post("/roadmaps/{id}/nodes", h.Roadmap.CreateNode)
 				r.Post("/roadmaps/{id}/fork", h.Roadmap.Fork)
+				r.Put("/roadmaps/{id}/nodes/{nodeId}/pos", h.Roadmap.SaveNodePos)
 				r.Delete("/roadmaps/{id}/nodes/{nodeId}", h.Roadmap.DeleteNode)
 				r.Put("/roadmaps/{id}/nodes/{nodeId}/progress", h.Roadmap.SetProgress)
 				r.Get("/checkins", h.Roadmap.ListCheckins)
@@ -197,6 +205,8 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 					r.Post("/models/{id}/test", h.Model.Test)
 					r.Get("/backups", h.Backup.List)
 					r.Post("/backups", h.Backup.Create)
+					r.Get("/backups/policy", h.Backup.GetPolicy)
+					r.Put("/backups/policy", h.Backup.UpdatePolicy)
 					r.Get("/backups/{id}/download", h.Backup.Download)
 				})
 			})

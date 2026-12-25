@@ -243,7 +243,36 @@ func (s *Service) runBackupJob(ctx context.Context, args BackupArgs) error {
 		_, _ = s.rt.Pool().Exec(ctx, `UPDATE backup_records SET status = 'failed', error_message = '保存备份文件失败' WHERE id = $1`, args.BackupID)
 		return err
 	}
-	checksum, size, err := ComputeFileSHA256(destPath)
+	policy := s.LoadPolicy()
+	isEncrypted := false
+	finalName := filename
+	finalPath := destPath
+	if policy.EncryptPass != "" {
+		raw, rErr := os.ReadFile(destPath)
+		if rErr == nil {
+			if enc, eErr := EncryptBackupBytes(raw, policy.EncryptPass); eErr == nil {
+				encPath := destPath + encSuffix
+				if wErr := os.WriteFile(encPath, enc, 0o600); wErr == nil {
+					_ = os.Remove(destPath)
+					finalPath = encPath
+					finalName = filename + encSuffix
+					isEncrypted = true
+				}
+			}
+		}
+	}
+	if policy.RemoteType == "webdav" && policy.RemoteEndpoint != "" {
+		if data, rErr := os.ReadFile(finalPath); rErr == nil {
+			_ = UploadWebDAV(ctx, policy.RemoteEndpoint, policy.RemoteAccessKey, policy.RemoteSecretKey, finalName, data)
+		}
+	} else if policy.RemoteType == "s3" && policy.RemoteEndpoint != "" && policy.RemoteBucket != "" {
+		if data, rErr := os.ReadFile(finalPath); rErr == nil {
+			_ = UploadS3SigV4(ctx, policy.RemoteEndpoint, policy.RemoteBucket, policy.RemoteRegion, policy.RemoteAccessKey, policy.RemoteSecretKey, finalName, data)
+		}
+	}
+	s.RotateLocalBackups(policy.RetentionCount)
+
+	checksum, size, err := ComputeFileSHA256(finalPath)
 	if err != nil {
 		return err
 	}
@@ -251,9 +280,9 @@ func (s *Service) runBackupJob(ctx context.Context, args BackupArgs) error {
 	_, err = s.rt.Pool().Exec(ctx, `
 		UPDATE backup_records
 		SET status = 'ready', storage_key = $2, size_bytes = $3, sha256_checksum = $4,
-		    stats = $5, completed_at = now(), error_message = NULL
+		    stats = $5, is_encrypted = $6, completed_at = now(), error_message = NULL
 		WHERE id = $1
-	`, args.BackupID, filename, size, checksum, statsJSON)
+	`, args.BackupID, finalName, size, checksum, statsJSON, isEncrypted)
 	return err
 }
 

@@ -2,6 +2,7 @@ package roadmap
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -122,4 +123,14 @@ func (s *Service) Heatmap(ctx context.Context, userID uuid.UUID) (HeatmapSummary
 	}
 	out.Streak = ComputeStreak(active, time.Now())
 	return out, rows.Err()
+}
+
+// SaveNodePos 持久化 Vue Flow 节点拖拽坐标 (graph_pos JSONB)。
+func (s *Service) SaveNodePos(ctx context.Context, actor space.Actor, roadmapID, nodeID uuid.UUID, x, y float64) error {
+	if _, err := s.requireWritableRoadmap(ctx, actor, roadmapID); err != nil {
+		return err
+	}
+	raw, _ := json.Marshal(map[string]float64{"x": x, "y": y})
+	_, err := s.rt.Pool().Exec(ctx, `UPDATE roadmap_nodes SET graph_pos = $3 WHERE id = $1 AND roadmap_id = $2`, nodeID, roadmapID, raw)
+	return err
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/backup"
+	"github.com/synapwiki/synapwiki/server/internal/bot"
 	"github.com/synapwiki/synapwiki/server/internal/collab"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
@@ -85,6 +86,7 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 		Collab:     collab.NewHandler(collab.NewService(rt, spaceSvc, docSvc)),
 		GitSync:    gitsync.NewHandler(gitsync.NewService(rt, spaceSvc, impSvc, cfg)),
 		DocRequest: docrequest.NewHandler(docrequest.NewService(rt, spaceSvc)),
+		Bot:        bot.NewHandler(retrieverSvc, roadmapSvc),
 	}), rt
 }
 

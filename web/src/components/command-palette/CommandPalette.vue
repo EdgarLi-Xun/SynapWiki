@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
-import { Bot, FileText, Loader2, Search, X } from 'lucide-vue-next'
+import { Bot, FileText, Loader2, Search, Terminal, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
+
+type SnippetHit = { id: string; title: string; language: string; command_template: string }
 
 export type SearchHit = {
   chunk_id: string
@@ -39,6 +41,7 @@ const onlyCurrentSpace = ref(false)
 const loading = ref(false)
 const error = ref('')
 const result = ref<SearchResult | null>(null)
+const snippetHits = ref<SnippetHit[]>([])
 const activeIndex = ref(0)
 let debounceTimer: number | null = null
 
@@ -62,23 +65,28 @@ async function runSearch() {
   const trimmed = query.value.trim()
   if (!trimmed) {
     result.value = null
+    snippetHits.value = []
     error.value = ''
     return
   }
   loading.value = true
   error.value = ''
   try {
-    const res = await api<SearchResult>('/api/v1/search', {
-      method: 'POST',
-      body: JSON.stringify({
-        query: trimmed,
-        mode: mode.value,
-        space_ids: onlyCurrentSpace.value && props.currentSpaceId ? [props.currentSpaceId] : undefined,
-        doc_types: docTypeFilter.value ? [docTypeFilter.value] : undefined,
-        limit: 15,
+    const [res, snips] = await Promise.all([
+      api<SearchResult>('/api/v1/search', {
+        method: 'POST',
+        body: JSON.stringify({
+          query: trimmed,
+          mode: mode.value,
+          space_ids: onlyCurrentSpace.value && props.currentSpaceId ? [props.currentSpaceId] : undefined,
+          doc_types: docTypeFilter.value ? [docTypeFilter.value] : undefined,
+          limit: 15,
+        }),
       }),
-    })
+      api<SnippetHit[]>(`/api/v1/snippets?q=${encodeURIComponent(trimmed)}`).catch(() => []),
+    ])
     result.value = res
+    snippetHits.value = snips.slice(0, 5)
     activeIndex.value = 0
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : '搜索失败'
@@ -125,6 +133,12 @@ function askWithAI() {
   const q = query.value.trim()
   if (!q) return
   emit('ask', q)
+  emit('close')
+}
+
+function copySnippetHit(s: SnippetHit) {
+  void navigator.clipboard?.writeText(s.command_template)
+  void api(`/api/v1/snippets/${s.id}/use`, { method: 'POST' }).catch(() => {})
   emit('close')
 }
 </script>
@@ -192,6 +206,23 @@ function askWithAI() {
             <p class="hit-path">{{ item.heading_path }}</p>
             <p class="hit-snippet" v-html="highlightSnippet(item.snippet, query)" />
           </button>
+          <template v-if="snippetHits.length">
+            <div class="hit-path" style="padding:6px 12px 2px">命令 / 代码片段（点击复制）</div>
+            <button
+              v-for="sn in snippetHits"
+              :key="sn.id"
+              type="button"
+              class="hit-row"
+              @click="copySnippetHit(sn)"
+            >
+              <div class="hit-head">
+                <Terminal :size="13" />
+                <strong>{{ sn.title }}</strong>
+                <span class="hit-space">{{ sn.language }}</span>
+              </div>
+              <p class="hit-path">{{ sn.command_template }}</p>
+            </button>
+          </template>
         </div>
 
         <div v-if="query.trim()" class="palette-foot">

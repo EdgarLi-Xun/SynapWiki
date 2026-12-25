@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { CheckCircle2, Clock, Flame, GitFork, Plus, Trash2 } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
+import RoadmapGraph from './RoadmapGraph.vue'
 
 type RoadmapSummary = {
   id: string
@@ -18,6 +19,8 @@ type NodeView = {
   difficulty: 'required' | 'advanced' | 'project' | 'source_code'
   estimated_hours: number | null
   linked_doc_ids: string[]
+  prerequisite_ids?: string[]
+  graph_pos?: { x: number; y: number } | null
   external_resources: { title?: string; url?: string }[]
   progress_status: 'todo' | 'learning' | 'mastered' | 'review'
 }
@@ -55,6 +58,11 @@ const activeId = ref<string | null>(null)
 const detail = ref<RoadmapDetail | null>(null)
 const checkins = ref<CheckinView[]>([])
 const heatmap = ref<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number } | null>(null)
+const displayMode = ref<'list' | 'graph'>('list')
+const allGraphNodes = computed(() => {
+  if (!detail.value) return []
+  return [...detail.value.stages.flatMap((s) => s.nodes), ...detail.value.unstaged_nodes]
+})
 const error = ref('')
 
 const newRMTitle = ref('')
@@ -327,6 +335,9 @@ onMounted(() => void loadList())
           <p class="muted">总进度：{{ detail.mastered_nodes }} / {{ detail.total_nodes }} ({{ progressPct }}%)</p>
         </div>
         <div class="rm-head-actions">
+          <button type="button" class="ghost" @click="displayMode = displayMode === 'list' ? 'graph' : 'list'">
+            {{ displayMode === 'list' ? '节点流程图' : '清单视图' }}
+          </button>
           <button type="button" class="ghost" @click="forkRoadmap(detail.id)">
             <GitFork :size="14" />
             Fork
@@ -342,6 +353,8 @@ onMounted(() => void loadList())
       </div>
 
       <div class="progress-bar"><div class="fill" :style="{ width: `${progressPct}%` }" /></div>
+
+      <RoadmapGraph v-if="displayMode === 'graph'" :roadmap-id="detail.id" :nodes="allGraphNodes" />
 
       <div class="add-row">
         <input v-model="newStageTitle" placeholder="添加阶段/周次（如：Week 1 基础底座）" />

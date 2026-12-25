@@ -63,6 +63,8 @@ func (h *Handler) SpaceRoutes() http.Handler {
 	r := chi.NewRouter()
 	r.Get("/{slug}/llms.txt", h.ServeLLMsTxt)
 	r.Get("/{slug}/llms-full.txt", h.ServeLLMsFullTxt)
+	r.Get("/{slug}/rss.xml", h.ServeRSS)
+	r.Get("/{slug}/atom.xml", h.ServeAtom)
 	r.Get("/{slug}/assets/{id}", h.ServePublicAsset)
 	r.Get("/{slug}", h.ServeSpaceIndex)
 	r.Get("/{slug}/", h.ServeSpaceIndex)

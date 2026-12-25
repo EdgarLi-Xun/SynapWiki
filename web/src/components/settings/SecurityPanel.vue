@@ -32,6 +32,28 @@ function readPolicy(sp: SpaceItem, key: 'secret_scan_enabled' | 'cloud_redaction
   return settings[key] as boolean
 }
 
+function readStrSetting(sp: SpaceItem, key: 'custom_domain' | 'brand_accent'): string {
+  const settings = (sp as SpaceItem & { settings?: Record<string, unknown> }).settings
+  return settings && typeof settings[key] === 'string' ? (settings[key] as string) : ''
+}
+
+async function saveStrSetting(sp: SpaceItem, key: 'custom_domain' | 'brand_accent', value: string) {
+  err.value = ''
+  notice.value = ''
+  const currentSettings = { ...(((sp as SpaceItem & { settings?: Record<string, unknown> }).settings) || {}) }
+  currentSettings[key] = value.trim()
+  try {
+    await api(`/api/v1/spaces/${sp.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ settings: currentSettings }),
+    })
+    notice.value = `已保存空间「${sp.name}」${key === 'custom_domain' ? '自定义域名' : '品牌主色'}`
+    await spaces.load()
+  } catch (e) {
+    err.value = e instanceof ApiClientError ? e.message : '保存失败（需空间管理权限）'
+  }
+}
+
 async function load() {
   loading.value = true
   err.value = ''
@@ -117,6 +139,19 @@ onMounted(() => void load())
             <input type="checkbox" :checked="readPolicy(sp, 'cloud_redaction_enabled')" @change="togglePolicy(sp, 'cloud_redaction_enabled')" />
             云端 LLM 脱敏代理
           </label>
+          <input
+            class="sm-input"
+            :value="readStrSetting(sp, 'custom_domain')"
+            placeholder="自定义公开域名（如 docs.example.com）"
+            @blur="saveStrSetting(sp, 'custom_domain', ($event.target as HTMLInputElement).value)"
+          />
+          <input
+            class="sm-input color-in"
+            type="color"
+            :value="readStrSetting(sp, 'brand_accent') || '#3B82F6'"
+            title="空间品牌主色"
+            @change="saveStrSetting(sp, 'brand_accent', ($event.target as HTMLInputElement).value)"
+          />
         </div>
       </div>
     </section>
@@ -154,6 +189,8 @@ h1 { margin: 0 0 6px; font-size: 22px; }
 .space-row, .stale-row { border-top: 1px solid var(--border-subtle); padding-top: 10px; }
 .toggles { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
 .chk { display: inline-flex; align-items: center; gap: 6px; }
+.sm-input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 6px; padding: 4px 8px; font-size: 12px; width: 220px; }
+.sm-input.color-in { width: 34px; height: 26px; padding: 2px; cursor: pointer; }
 .pill { margin-left: 6px; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg-elevated); color: var(--text-muted); }
 .stale-list { display: grid; gap: 6px; }
 .stale-info { display: grid; gap: 2px; }

@@ -256,6 +256,13 @@ watch(() => spaces.currentId, () => {
   current.value = null
   draft.value = ''
   activeHeadingId.value = ''
+  const sp = spaces.current as (typeof spaces.current & { settings?: Record<string, unknown> }) | null
+  const brand = typeof sp?.settings?.brand_accent === 'string' ? sp.settings.brand_accent : ''
+  if (brand) {
+    document.documentElement.style.setProperty('--accent-primary', brand)
+  } else {
+    theme.apply()
+  }
   void loadTree()
 })
 watch(view, () => void loadTree())

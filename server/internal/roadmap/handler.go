@@ -274,6 +274,29 @@ func (h *Handler) Heatmap(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusOK, summary)
 }
 
+// SaveNodePos 持久化 Vue Flow 节点位置。
+func (h *Handler) SaveNodePos(w http.ResponseWriter, r *http.Request) {
+	id, err1 := uuid.Parse(chi.URLParam(r, "id"))
+	nodeID, err2 := uuid.Parse(chi.URLParam(r, "nodeId"))
+	if err1 != nil || err2 != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "标识无效")
+		return
+	}
+	var in struct {
+		X float64 `json:"x"`
+		Y float64 `json:"y"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	if err := h.svc.SaveNodePos(r.Context(), actorFrom(r), id, nodeID, in.X, in.Y); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):

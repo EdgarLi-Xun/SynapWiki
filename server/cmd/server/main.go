@@ -15,6 +15,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/backup"
+	"github.com/synapwiki/synapwiki/server/internal/bot"
 	"github.com/synapwiki/synapwiki/server/internal/collab"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
@@ -89,6 +90,8 @@ func main() {
 	retrieverSvc := ragretriever.NewService(runtime, modelSvc)
 	patSvc := pat.NewService(runtime, spaceSvc)
 	impSvc := importer.NewService(runtime, spaceSvc, docSvc)
+	collabSvc := collab.NewService(runtime, spaceSvc, docSvc)
+	impSvc.SetVaultDeps(store, collabSvc.SyncDocLinks)
 	inboxSvc := inbox.NewService(runtime, docSvc, modelSvc)
 	roadmapSvc := roadmap.NewService(runtime, spaceSvc)
 	mcpHandler := mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc)
@@ -115,9 +118,10 @@ func main() {
 			Snippet:    snippet.NewHandler(snippet.NewService(runtime, spaceSvc)),
 			Media:      media.NewHandler(media.NewService(runtime, spaceSvc, store, modelSvc)),
 			Template:   template.NewHandler(template.NewService(runtime, spaceSvc)),
-			Collab:     collab.NewHandler(collab.NewService(runtime, spaceSvc, docSvc)),
+			Collab:     collab.NewHandler(collabSvc),
 			GitSync:    gitsync.NewHandler(gitsync.NewService(runtime, spaceSvc, impSvc, cfg)),
 			DocRequest: docrequest.NewHandler(docrequest.NewService(runtime, spaceSvc)),
+			Bot:        bot.NewHandler(retrieverSvc, roadmapSvc),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

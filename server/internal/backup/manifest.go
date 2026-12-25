@@ -84,7 +84,7 @@ func ValidateLocalBackupName(name string) (string, error) {
 	if trimmed == "" || strings.Contains(trimmed, "..") || strings.ContainsAny(trimmed, `/\`) {
 		return "", fmt.Errorf("invalid local backup filename")
 	}
-	if !strings.HasSuffix(trimmed, BackupFileSuffix) {
+	if !strings.HasSuffix(trimmed, BackupFileSuffix) && !strings.HasSuffix(trimmed, BackupFileSuffix+".enc") {
 		return "", fmt.Errorf("backup file must end with %s", BackupFileSuffix)
 	}
 	return trimmed, nil

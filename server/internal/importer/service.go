@@ -18,14 +18,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
+	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
-// Service 执行本地文件、URL 抓取与 Git 仓库浅克隆导入。
+// Service 执行本地文件、URL 抓取、Obsidian Vault 与 Git 仓库浅克隆导入。
 type Service struct {
-	rt     *runtime.Runtime
-	spaces *space.Service
-	docs   *doc.Service
+	rt       *runtime.Runtime
+	spaces   *space.Service
+	docs     *doc.Service
+	store    storage.Store
+	linkSync LinkSyncFunc
 }
 
 // NewService 创建导入服务。

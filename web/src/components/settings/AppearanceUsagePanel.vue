@@ -28,6 +28,8 @@ const notice = ref('')
 const accentInput = ref(theme.accentHex || '#3B82F6')
 const density = ref(localStorage.getItem('ui_density') || 'comfortable')
 const monoFont = ref(localStorage.getItem('mono_font') || 'JetBrains Mono')
+const shikiLight = ref(theme.shikiLight)
+const shikiDark = ref(theme.shikiDark)
 
 const maxDailyTokens = computed(() => {
   const days = stats.value?.daily ?? []
@@ -65,6 +67,11 @@ function applyTypography() {
   document.documentElement.setAttribute('data-density', density.value)
   document.documentElement.style.setProperty('--font-mono', `'${monoFont.value}', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`)
   notice.value = '界面密度与等宽字体已应用'
+}
+
+function applyShiki() {
+  theme.setShikiThemes(shikiLight.value, shikiDark.value)
+  notice.value = '代码块高亮主题已更新'
 }
 
 onMounted(() => void loadUsage())
@@ -126,6 +133,21 @@ onMounted(() => void loadUsage())
             <option value="Fira Code">Fira Code</option>
             <option value="Cascadia Code">Cascadia Code</option>
             <option value="Source Code Pro">Source Code Pro</option>
+          </select>
+        </label>
+        <label>亮色 Shiki 代码主题
+          <select v-model="shikiLight" @change="applyShiki">
+            <option value="github-light">github-light</option>
+            <option value="vitesse-light">vitesse-light</option>
+            <option value="catppuccin-latte">catppuccin-latte</option>
+          </select>
+        </label>
+        <label>暗色 Shiki 代码主题
+          <select v-model="shikiDark" @change="applyShiki">
+            <option value="tokyo-night">tokyo-night</option>
+            <option value="github-dark">github-dark</option>
+            <option value="one-dark-pro">one-dark-pro</option>
+            <option value="vitesse-dark">vitesse-dark</option>
           </select>
         </label>
       </div>

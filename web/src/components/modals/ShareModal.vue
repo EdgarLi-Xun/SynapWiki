@@ -155,6 +155,8 @@ watch(
           <div class="pub-line"><code>{{ publicURL }}</code><button type="button" class="mini" @click="copyText(publicURL)"><Copy :size="12" /></button></div>
           <div class="pub-line"><code>{{ publicURL }}/llms.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms.txt`)"><Copy :size="12" /></button></div>
           <div class="pub-line"><code>{{ publicURL }}/llms-full.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms-full.txt`)"><Copy :size="12" /></button></div>
+          <div class="pub-line"><code>{{ publicURL }}/rss.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/rss.xml`)"><Copy :size="12" /></button></div>
+          <div class="pub-line"><code>{{ publicURL }}/atom.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/atom.xml`)"><Copy :size="12" /></button></div>
         </div>
 
         <div class="divider" />

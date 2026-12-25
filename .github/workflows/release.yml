@@ -26,7 +26,7 @@ jobs:
       - name: Build web assets
         working-directory: web
         run: npm ci && npm run build
-      - name: Cross-compile server binaries
+      - name: Cross-compile server and sw CLI binaries
         working-directory: server
         run: |
           mkdir -p ../dist
@@ -36,11 +36,15 @@ jobs:
             EXT=""
             if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
             OUT="../dist/synapwiki-${GOOS}-${GOARCH}${EXT}"
+            CLI_OUT="../dist/sw-${GOOS}-${GOARCH}${EXT}"
             CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags="-s -w" -o "$OUT" ./cmd/server
+            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags="-s -w" -o "$CLI_OUT" ./cmd/sw
           done
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/synapwiki-*
+          files: |
+            dist/synapwiki-*
+            dist/sw-*
 
   docker:
     runs-on: ubuntu-latest
