@@ -174,7 +174,7 @@ func (h *Handler) dispatch(ctx context.Context, principal pat.Principal, req rpc
 			Result: map[string]any{
 				"protocolVersion": ver,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
-				"serverInfo":      map[string]any{"name": "synapwiki-mcp", "version": "0.1.0"},
+				"serverInfo":      map[string]any{"name": "synapwiki-mcp", "version": "0.1.1"},
 			},
 		}
 	case "ping":
