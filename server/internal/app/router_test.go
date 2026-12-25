@@ -9,11 +9,14 @@ import (
 
 	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
+	"github.com/synapwiki/synapwiki/server/internal/backup"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
+	"github.com/synapwiki/synapwiki/server/internal/mcp"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
+	"github.com/synapwiki/synapwiki/server/internal/pat"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 	"github.com/synapwiki/synapwiki/server/internal/publicsite"
@@ -42,6 +45,11 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 	docSvc := doc.NewService(rt, spaceSvc)
 	modelSvc := modelcfg.NewService(rt, cfg)
 	retrieverSvc := retriever.NewService(rt, modelSvc)
+	patSvc := pat.NewService(rt, spaceSvc)
+	backupSvc, err := backup.NewService(rt, cfg)
+	if err != nil {
+		t.Fatalf("backup: %v", err)
+	}
 	return NewRouter(cfg, rt, Handlers{
 		Auth:       handler,
 		Space:      space.NewHandler(spaceSvc),
@@ -55,6 +63,9 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 		Export:     exporter.NewHandler(exporter.NewService(rt, spaceSvc, docSvc, store)),
 		Share:      share.NewHandler(share.NewService(rt, spaceSvc, cfg), false),
 		PublicSite: publicsite.NewHandler(rt, cfg, store),
+		PAT:        pat.NewHandler(patSvc),
+		MCP:        mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc),
+		Backup:     backup.NewHandler(backupSvc),
 	}), rt
 }
 
@@ -118,14 +129,30 @@ func TestLoginRequiresRuntimeReady(t *testing.T) {
 	}
 }
 
-func TestMCPPlaceholder(t *testing.T) {
+func TestMCPRequiresPAT(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()
-	req := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotImplemented)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestBackupsRequireAdmin(t *testing.T) {
+	router, rt := testRouter(t)
+	rt.MarkReadyForTest()
+	token, err := auth.IssueToken("0123456789abcdef0123456789abcdef", "11111111-1111-1111-1111-111111111111", "member", auth.TokenTypeAccess, 10*60*1e9)
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/backups", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("member GET /backups status = %d, want 403", rec.Code)
 	}
 }
 

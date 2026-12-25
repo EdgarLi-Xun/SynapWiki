@@ -14,11 +14,14 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/app"
 	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
+	"github.com/synapwiki/synapwiki/server/internal/backup"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
+	"github.com/synapwiki/synapwiki/server/internal/mcp"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
+	"github.com/synapwiki/synapwiki/server/internal/pat"
 	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 	"github.com/synapwiki/synapwiki/server/internal/publicsite"
@@ -46,8 +49,14 @@ func main() {
 	defer runtime.Close()
 
 	modelSvc := modelcfg.NewService(runtime, cfg)
+	backupSvc, err := backup.NewService(runtime, cfg)
+	if err != nil {
+		slog.Error("init backup service", "err", err)
+		os.Exit(1)
+	}
 	indexWorker := ragworker.NewIndexDocWorker(runtime, modelSvc)
 	runtime.RegisterWorkers(indexWorker.Register)
+	runtime.RegisterWorkers(backupSvc.RegisterWorker)
 
 	if cfg.HasDatabaseConfig() {
 		if err := runtime.Activate(ctx, cfg.DatabaseURL); err != nil {
@@ -71,6 +80,7 @@ func main() {
 	}
 	assetHandler := asset.NewHandler(runtime, spaceSvc, store)
 	retrieverSvc := ragretriever.NewService(runtime, modelSvc)
+	patSvc := pat.NewService(runtime, spaceSvc)
 	server := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: app.NewRouter(cfg, runtime, app.Handlers{
@@ -86,6 +96,9 @@ func main() {
 			Export:     exporter.NewHandler(exporter.NewService(runtime, spaceSvc, docSvc, store)),
 			Share:      share.NewHandler(share.NewService(runtime, spaceSvc, cfg), cfg.CookieSecure),
 			PublicSite: publicsite.NewHandler(runtime, cfg, store),
+			PAT:        pat.NewHandler(patSvc),
+			MCP:        mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc),
+			Backup:     backup.NewHandler(backupSvc),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

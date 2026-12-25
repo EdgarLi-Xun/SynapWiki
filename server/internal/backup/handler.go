@@ -1,0 +1,151 @@
+package backup
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/httpx"
+	"github.com/synapwiki/synapwiki/server/internal/middleware"
+)
+
+// Handler 暴露管理员备份接口与未初始化恢复接口。
+type Handler struct {
+	svc *Service
+}
+
+// NewHandler 创建备份处理器。
+func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: svc}
+}
+
+// List 返回备份历史列表（仅管理员）。
+func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	items, err := h.svc.List(r.Context())
+	if err != nil {
+		slog.Error("list backups error", "request_id", httpx.RequestIDFrom(r), "err", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "读取备份记录失败")
+		return
+	}
+	httpx.Data(w, http.StatusOK, items)
+}
+
+// Create 触发异步全量流式备份（仅管理员）。
+func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+	var opts CreateOptions
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&opts)
+	}
+	user, _ := middleware.UserFrom(r.Context())
+	rec, err := h.svc.Enqueue(r.Context(), user.ID, opts)
+	if err != nil {
+		slog.Error("enqueue backup error", "request_id", httpx.RequestIDFrom(r), "err", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "BACKUP_FAILED", "创建备份任务失败")
+		return
+	}
+	httpx.Data(w, http.StatusAccepted, rec)
+}
+
+// Download 下载指定已完成备份包（仅管理员）。
+func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "备份标识无效")
+		return
+	}
+	fullPath, name, err := h.svc.ResolveDownload(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			httpx.Error(w, r, http.StatusNotFound, "BACKUP_NOT_FOUND", "备份文件不存在或尚未完成")
+			return
+		}
+		slog.Error("download backup error", "request_id", httpx.RequestIDFrom(r), "err", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "读取备份文件失败")
+		return
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+	http.ServeFile(w, r, fullPath)
+}
+
+// SetupRestore 仅在未初始化状态（users 表为空）开放的备份包恢复接口。
+// 支持 multipart 上传文件（字段名 file）或 JSON 指定 DATA_DIR/backups/ 内的文件名（local_path）。
+func (h *Handler) SetupRestore(w http.ResponseWriter, r *http.Request) {
+	var (
+		archivePath string
+		cleanup     bool
+	)
+	ct := r.Header.Get("Content-Type")
+	if strings.HasPrefix(ct, "multipart/") {
+		r.Body = http.MaxBytesReader(w, r.Body, maxRestoreTotalSize)
+		if err := r.ParseMultipartForm(32 << 20); err != nil {
+			httpx.Error(w, r, http.StatusBadRequest, "INVALID_UPLOAD", "备份包上传解析失败或超过上限")
+			return
+		}
+		file, _, err := r.FormFile("file")
+		if err != nil {
+			httpx.Error(w, r, http.StatusBadRequest, "MISSING_FILE", "请上传 .sw-backup.tar.gz 备份文件")
+			return
+		}
+		defer file.Close()
+		tmp, err := os.CreateTemp("", "sw-upload-*"+BackupFileSuffix)
+		if err != nil {
+			httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "无法创建临时文件")
+			return
+		}
+		archivePath = tmp.Name()
+		cleanup = true
+		if _, err := io.Copy(tmp, file); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(archivePath)
+			httpx.Error(w, r, http.StatusBadRequest, "UPLOAD_FAILED", "读取上传文件失败")
+			return
+		}
+		_ = tmp.Close()
+	} else {
+		var in struct {
+			LocalPath string `json:"local_path"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+			return
+		}
+		name, err := ValidateLocalBackupName(in.LocalPath)
+		if err != nil {
+			httpx.Error(w, r, http.StatusBadRequest, "INVALID_PATH", "仅支持指定 DATA_DIR/backups/ 目录下的 .sw-backup.tar.gz 文件名")
+			return
+		}
+		archivePath = filepath.Join(h.svc.BackupDir(), name)
+		if _, err := os.Stat(archivePath); err != nil {
+			httpx.Error(w, r, http.StatusNotFound, "BACKUP_NOT_FOUND", "服务器备份目录下未找到该文件")
+			return
+		}
+	}
+	if cleanup {
+		defer os.Remove(archivePath)
+	}
+
+	summary, err := h.svc.RestoreFromArchive(r.Context(), archivePath)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrAlreadyInitialized):
+			httpx.Error(w, r, http.StatusConflict, "ALREADY_INITIALIZED", "系统已初始化，恢复入口已锁定")
+		case errors.Is(err, ErrInvalidArchive):
+			slog.Warn("invalid backup restore attempt", "request_id", httpx.RequestIDFrom(r), "err", err)
+			httpx.Error(w, r, http.StatusBadRequest, "INVALID_ARCHIVE", "备份包校验失败（清单、版本或 SHA-256 不匹配）")
+		default:
+			slog.Error("restore backup error", "request_id", httpx.RequestIDFrom(r), "err", err)
+			httpx.Error(w, r, http.StatusInternalServerError, "RESTORE_FAILED", "恢复备份失败")
+		}
+		return
+	}
+	httpx.Data(w, http.StatusOK, summary)
+}

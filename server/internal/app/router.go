@@ -13,13 +13,16 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
+	"github.com/synapwiki/synapwiki/server/internal/backup"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
+	"github.com/synapwiki/synapwiki/server/internal/mcp"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
+	"github.com/synapwiki/synapwiki/server/internal/pat"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/publicsite"
 	"github.com/synapwiki/synapwiki/server/internal/rag/qa"
@@ -44,9 +47,12 @@ type Handlers struct {
 	Export     *exporter.Handler
 	Share      *share.Handler
 	PublicSite *publicsite.Handler
+	PAT        *pat.Handler
+	MCP        *mcp.Handler
+	Backup     *backup.Handler
 }
 
-// NewRouter 组装 API、公开站 SSR、MCP 占位与内嵌 SPA。
+// NewRouter 组装 API、公开站 SSR、MCP Server 与内嵌 SPA。
 func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -55,93 +61,102 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 	r.Use(requestLogger)
 
 	ready := func() bool { return rt != nil && rt.IsReady() }
+	apiLimiter := middleware.NewRateLimiter(300, time.Minute)
+	authLimiter := middleware.NewRateLimiter(30, time.Minute)
+	restoreLimiter := middleware.NewRateLimiter(10, time.Minute)
 
 	r.Get("/healthz", handleHealthz)
-	r.Get("/api/v1/setup/status", h.Auth.SetupStatus)
-	r.Post("/api/v1/setup/db/test", h.Auth.SetupDBTest)
-	r.Post("/api/v1/setup/db/save", h.Auth.SetupDBSave)
-	r.With(middleware.RequireRuntimeReady(ready)).Post("/api/v1/setup/init", h.Auth.SetupInit)
-
-	r.Group(func(r chi.Router) {
-		r.Use(middleware.RequireRuntimeReady(ready))
-		r.Post("/api/v1/auth/login", h.Auth.Login)
-		r.Post("/api/v1/auth/logout", h.Auth.Logout)
-		r.Post("/api/v1/auth/refresh", h.Auth.Refresh)
-		r.Post("/api/v1/auth/register", h.Auth.Register)
-		r.Post("/api/v1/public/shares/{token}/verify", h.Share.VerifyPublic)
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(apiLimiter.Limit)
+		r.Get("/setup/status", h.Auth.SetupStatus)
+		r.With(authLimiter.Limit).Post("/setup/db/test", h.Auth.SetupDBTest)
+		r.With(authLimiter.Limit).Post("/setup/db/save", h.Auth.SetupDBSave)
+		r.With(middleware.RequireRuntimeReady(ready), authLimiter.Limit).Post("/setup/init", h.Auth.SetupInit)
+		r.With(middleware.RequireRuntimeReady(ready), restoreLimiter.Limit).Post("/setup/restore", h.Backup.SetupRestore)
 
 		r.Group(func(r chi.Router) {
-			r.Use(middleware.RequireJWT(cfg.JWTSecret))
-			r.With(middleware.RequireAdmin).Post("/api/v1/auth/invites", h.Auth.CreateInvite)
-			r.Get("/api/v1/users/me", h.Auth.Me)
-			r.Patch("/api/v1/users/me/preferences", h.Auth.UpdatePreferences)
-			r.Get("/api/v1/spaces", h.Space.List)
-			r.Post("/api/v1/spaces", h.Space.Create)
-			r.Patch("/api/v1/spaces/{id}", h.Space.Update)
-			r.Post("/api/v1/spaces/{id}/members", h.Space.AddMember)
-			r.Delete("/api/v1/spaces/{id}/members/{userId}", h.Space.RemoveMember)
-			r.Get("/api/v1/spaces/{id}/tree", h.Doc.Tree)
-			r.Post("/api/v1/spaces/{id}/documents", h.Doc.Create)
-			r.Post("/api/v1/spaces/{id}/import/files", h.Import.ImportFiles)
-			r.Post("/api/v1/spaces/{id}/import/url", h.Import.ImportURL)
-			r.Post("/api/v1/spaces/{id}/import/git", h.Import.ImportGit)
-			r.Post("/api/v1/spaces/{id}/export", h.Export.ExportSpace)
-			r.Get("/api/v1/spaces/{id}/roadmaps", h.Roadmap.ListBySpace)
-			r.Post("/api/v1/spaces/{id}/roadmaps", h.Roadmap.Create)
-			r.Get("/api/v1/roadmaps/{id}", h.Roadmap.Get)
-			r.Patch("/api/v1/roadmaps/{id}", h.Roadmap.Update)
-			r.Delete("/api/v1/roadmaps/{id}", h.Roadmap.Delete)
-			r.Post("/api/v1/roadmaps/{id}/stages", h.Roadmap.CreateStage)
-			r.Delete("/api/v1/roadmaps/{id}/stages/{stageId}", h.Roadmap.DeleteStage)
-			r.Post("/api/v1/roadmaps/{id}/nodes", h.Roadmap.CreateNode)
-			r.Delete("/api/v1/roadmaps/{id}/nodes/{nodeId}", h.Roadmap.DeleteNode)
-			r.Put("/api/v1/roadmaps/{id}/nodes/{nodeId}/progress", h.Roadmap.SetProgress)
-			r.Get("/api/v1/checkins", h.Roadmap.ListCheckins)
-			r.Post("/api/v1/checkins", h.Roadmap.CreateCheckin)
-			r.Get("/api/v1/documents/{id}", h.Doc.Get)
-			r.Patch("/api/v1/documents/{id}", h.Doc.Update)
-			r.Delete("/api/v1/documents/{id}", h.Doc.Delete)
-			r.Post("/api/v1/documents/{id}/publish", h.Doc.Publish)
-			r.Post("/api/v1/documents/{id}/reindex", h.Doc.Reindex)
-			r.Get("/api/v1/documents/{id}/export", h.Export.ExportDocument)
-			r.Get("/api/v1/share-links", h.Share.List)
-			r.Post("/api/v1/share-links", h.Share.Create)
-			r.Delete("/api/v1/share-links/{id}", h.Share.Delete)
-			r.Post("/api/v1/assets", h.Asset.Upload)
-			r.Get("/api/v1/assets/{id}", h.Asset.Get)
-			r.Get("/api/v1/models", h.Model.List)
-			r.Get("/api/v1/models/presets", h.Model.Presets)
-			r.Post("/api/v1/search", h.Search.Search)
-			r.Get("/api/v1/qa/conversations", h.QA.ListConversations)
-			r.Post("/api/v1/qa/conversations", h.QA.CreateConversation)
-			r.Delete("/api/v1/qa/conversations/{id}", h.QA.DeleteConversation)
-			r.Get("/api/v1/qa/conversations/{id}/messages", h.QA.ListMessages)
-			r.Post("/api/v1/qa/conversations/{id}/messages", h.QA.Ask)
-			r.Post("/api/v1/qa/messages/{id}/feedback", h.QA.Feedback)
-			r.Post("/api/v1/ai/assist", h.QA.Assist)
+			r.Use(middleware.RequireRuntimeReady(ready))
+			r.With(authLimiter.Limit).Post("/auth/login", h.Auth.Login)
+			r.Post("/auth/logout", h.Auth.Logout)
+			r.Post("/auth/refresh", h.Auth.Refresh)
+			r.With(authLimiter.Limit).Post("/auth/register", h.Auth.Register)
+			r.With(authLimiter.Limit).Post("/public/shares/{token}/verify", h.Share.VerifyPublic)
+
 			r.Group(func(r chi.Router) {
-				r.Use(middleware.RequireAdmin)
-				r.Post("/api/v1/models", h.Model.Create)
-				r.Patch("/api/v1/models/{id}", h.Model.Update)
-				r.Delete("/api/v1/models/{id}", h.Model.Delete)
-				r.Post("/api/v1/models/{id}/test", h.Model.Test)
+				r.Use(middleware.RequireJWT(cfg.JWTSecret))
+				r.With(middleware.RequireAdmin).Post("/auth/invites", h.Auth.CreateInvite)
+				r.Get("/users/me", h.Auth.Me)
+				r.Patch("/users/me/preferences", h.Auth.UpdatePreferences)
+				r.Get("/tokens", h.PAT.List)
+				r.Post("/tokens", h.PAT.Create)
+				r.Delete("/tokens/{id}", h.PAT.Delete)
+				r.Get("/spaces", h.Space.List)
+				r.Post("/spaces", h.Space.Create)
+				r.Patch("/spaces/{id}", h.Space.Update)
+				r.Post("/spaces/{id}/members", h.Space.AddMember)
+				r.Delete("/spaces/{id}/members/{userId}", h.Space.RemoveMember)
+				r.Get("/spaces/{id}/tree", h.Doc.Tree)
+				r.Post("/spaces/{id}/documents", h.Doc.Create)
+				r.Post("/spaces/{id}/import/files", h.Import.ImportFiles)
+				r.Post("/spaces/{id}/import/url", h.Import.ImportURL)
+				r.Post("/spaces/{id}/import/git", h.Import.ImportGit)
+				r.Post("/spaces/{id}/export", h.Export.ExportSpace)
+				r.Get("/spaces/{id}/roadmaps", h.Roadmap.ListBySpace)
+				r.Post("/spaces/{id}/roadmaps", h.Roadmap.Create)
+				r.Get("/roadmaps/{id}", h.Roadmap.Get)
+				r.Patch("/roadmaps/{id}", h.Roadmap.Update)
+				r.Delete("/roadmaps/{id}", h.Roadmap.Delete)
+				r.Post("/roadmaps/{id}/stages", h.Roadmap.CreateStage)
+				r.Delete("/roadmaps/{id}/stages/{stageId}", h.Roadmap.DeleteStage)
+				r.Post("/roadmaps/{id}/nodes", h.Roadmap.CreateNode)
+				r.Delete("/roadmaps/{id}/nodes/{nodeId}", h.Roadmap.DeleteNode)
+				r.Put("/roadmaps/{id}/nodes/{nodeId}/progress", h.Roadmap.SetProgress)
+				r.Get("/checkins", h.Roadmap.ListCheckins)
+				r.Post("/checkins", h.Roadmap.CreateCheckin)
+				r.Get("/documents/{id}", h.Doc.Get)
+				r.Patch("/documents/{id}", h.Doc.Update)
+				r.Delete("/documents/{id}", h.Doc.Delete)
+				r.Post("/documents/{id}/publish", h.Doc.Publish)
+				r.Post("/documents/{id}/reindex", h.Doc.Reindex)
+				r.Get("/documents/{id}/export", h.Export.ExportDocument)
+				r.Get("/share-links", h.Share.List)
+				r.Post("/share-links", h.Share.Create)
+				r.Delete("/share-links/{id}", h.Share.Delete)
+				r.Post("/assets", h.Asset.Upload)
+				r.Get("/assets/{id}", h.Asset.Get)
+				r.Get("/models", h.Model.List)
+				r.Get("/models/presets", h.Model.Presets)
+				r.Post("/search", h.Search.Search)
+				r.Get("/qa/conversations", h.QA.ListConversations)
+				r.Post("/qa/conversations", h.QA.CreateConversation)
+				r.Delete("/qa/conversations/{id}", h.QA.DeleteConversation)
+				r.Get("/qa/conversations/{id}/messages", h.QA.ListMessages)
+				r.Post("/qa/conversations/{id}/messages", h.QA.Ask)
+				r.Post("/qa/messages/{id}/feedback", h.QA.Feedback)
+				r.Post("/ai/assist", h.QA.Assist)
+				r.Group(func(r chi.Router) {
+					r.Use(middleware.RequireAdmin)
+					r.Post("/models", h.Model.Create)
+					r.Patch("/models/{id}", h.Model.Update)
+					r.Delete("/models/{id}", h.Model.Delete)
+					r.Post("/models/{id}/test", h.Model.Test)
+					r.Get("/backups", h.Backup.List)
+					r.Post("/backups", h.Backup.Create)
+					r.Get("/backups/{id}/download", h.Backup.Download)
+				})
 			})
 		})
 	})
 
 	r.With(middleware.RequireRuntimeReady(ready)).Mount("/p", h.PublicSite.SpaceRoutes())
 	r.With(middleware.RequireRuntimeReady(ready)).Mount("/s", h.PublicSite.ShareRoutes())
-	r.With(middleware.RequireRuntimeReady(ready)).HandleFunc("/mcp", handleMCPPlaceholder)
+	r.With(middleware.RequireRuntimeReady(ready), apiLimiter.Limit).Handle("/mcp", h.MCP)
 	r.Handle("/*", spaHandler())
 	return r
 }
 
 func handleHealthz(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusOK, map[string]any{"status": "ok"})
-}
-
-func handleMCPPlaceholder(w http.ResponseWriter, r *http.Request) {
-	httpx.Error(w, r, http.StatusNotImplemented, "MCP_NOT_IMPLEMENTED", "MCP server is not implemented yet")
 }
 
 func spaHandler() http.Handler {

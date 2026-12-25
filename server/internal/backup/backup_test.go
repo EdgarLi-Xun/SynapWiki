@@ -1,0 +1,64 @@
+package backup
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestValidateArchivePathAndLocalName(t *testing.T) {
+	for _, bad := range []string{"", "../etc/passwd", "/etc/passwd", `data\..\secret`, "C:/windows/win.ini"} {
+		if _, err := ValidateArchivePath(bad); err == nil {
+			t.Fatalf("expected error for archive path %q", bad)
+		}
+	}
+	if p, err := ValidateArchivePath("data/users.ndjson"); err != nil || p != "data/users.ndjson" {
+		t.Fatalf("got %q, %v", p, err)
+	}
+
+	for _, bad := range []string{"", "../x.sw-backup.tar.gz", "a/b.sw-backup.tar.gz", "x.tar.gz"} {
+		if _, err := ValidateLocalBackupName(bad); err == nil {
+			t.Fatalf("expected error for local backup name %q", bad)
+		}
+	}
+	if n, err := ValidateLocalBackupName("synapwiki-20261225.sw-backup.tar.gz"); err != nil || n == "" {
+		t.Fatalf("got %q, %v", n, err)
+	}
+}
+
+func TestSHA256AndExtractRejectsTraversal(t *testing.T) {
+	dir := t.TempDir()
+	sample := filepath.Join(dir, "sample.txt")
+	if err := os.WriteFile(sample, []byte("synapwiki"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum, size, err := ComputeFileSHA256(sample)
+	if err != nil || size != 9 {
+		t.Fatalf("ComputeFileSHA256 size=%d err=%v", size, err)
+	}
+	if err := VerifyFileSHA256(sample, sum); err != nil {
+		t.Fatalf("VerifyFileSHA256 failed: %v", err)
+	}
+	if err := VerifyFileSHA256(sample, "0000"); err == nil {
+		t.Fatal("expected mismatch error")
+	}
+
+	badTar := filepath.Join(dir, "bad.sw-backup.tar.gz")
+	f, err := os.Create(badTar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	_ = tw.WriteHeader(&tar.Header{Name: "../escape.txt", Mode: 0o600, Size: 3})
+	_, _ = tw.Write([]byte("bad"))
+	_ = tw.Close()
+	_ = gz.Close()
+	_ = f.Close()
+
+	if err := extractArchiveSafely(badTar, filepath.Join(dir, "out")); err == nil {
+		t.Fatal("expected zip-slip style tar traversal rejection")
+	}
+}

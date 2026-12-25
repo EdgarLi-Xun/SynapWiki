@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ArrowLeft, CheckCircle2, Cpu, Loader2, Plus, Star, Trash2, XCircle, Zap } from 'lucide-vue-next'
+import { Archive, ArrowLeft, CheckCircle2, Cpu, KeyRound, Loader2, Plus, Star, Trash2, XCircle, Zap } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
+import TokensPanel from '../components/settings/TokensPanel.vue'
+import BackupsPanel from '../components/settings/BackupsPanel.vue'
 
 type ModelType = 'chat' | 'embedding' | 'rerank'
 
@@ -42,6 +44,7 @@ type TestResult = {
 }
 
 const auth = useAuthStore()
+const section = ref<'models' | 'tokens' | 'backups'>('models')
 const activeType = ref<ModelType>('chat')
 const models = ref<PublicModel[]>([])
 const presets = ref<ModelPreset[]>([])
@@ -237,14 +240,24 @@ onMounted(() => void loadAll())
 
     <div class="settings-layout">
       <aside class="settings-nav">
-        <button type="button" class="nav-item active">
+        <button type="button" class="nav-item" :class="{ active: section === 'models' }" @click="section = 'models'">
           <Cpu :size="15" />
           模型管理
         </button>
-        <p class="nav-hint">PAT 访问令牌、备份与恢复、安全策略将在后续阶段开放。</p>
+        <button type="button" class="nav-item" :class="{ active: section === 'tokens' }" @click="section = 'tokens'">
+          <KeyRound :size="15" />
+          PAT 访问令牌
+        </button>
+        <button type="button" class="nav-item" :class="{ active: section === 'backups' }" @click="section = 'backups'">
+          <Archive :size="15" />
+          系统备份与恢复
+        </button>
       </aside>
 
       <main class="settings-main">
+        <TokensPanel v-if="section === 'tokens'" />
+        <BackupsPanel v-else-if="section === 'backups'" />
+        <template v-else>
         <div class="head-row">
           <div>
             <h1>模型管理</h1>
@@ -347,6 +360,7 @@ onMounted(() => void loadAll())
             </div>
           </article>
         </div>
+        </template>
       </main>
     </div>
   </div>

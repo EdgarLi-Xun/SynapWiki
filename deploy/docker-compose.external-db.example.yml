@@ -1,0 +1,24 @@
+# Example: connect SynapWiki to an existing PostgreSQL 17 + pgvector instance.
+# Leave DATABASE_URL unset to configure the database via the /setup web wizard instead.
+services:
+  app:
+    image: ghcr.io/edgarli-xun/synapwiki:latest
+    container_name: synapwiki-app
+    restart: unless-stopped
+    mem_limit: 256m
+    ports:
+      - "8080:8080"
+    environment:
+      HTTP_ADDR: ":8080"
+      DATA_DIR: "/data"
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (min 32 chars)}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY (64 hex chars)}
+      # Optional: encrypt DATA_DIR/config.json written by /setup
+      # SW_MASTER_KEY: ${SW_MASTER_KEY}
+      # Optional: fixed Setup Token instead of random token logged at startup
+      # SETUP_TOKEN: ${SETUP_TOKEN}
+    volumes:
+      - synapwiki_data:/data
+
+volumes:
+  synapwiki_data:

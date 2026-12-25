@@ -13,9 +13,21 @@ type ProbeResult = {
   schema_state: string
 }
 
+type RestoreSummary = {
+  schema_version: number
+  app_version: string
+  row_counts: Record<string, number>
+  assets_restored: number
+  reindex_queued: number
+}
+
 const auth = useAuthStore()
 const router = useRouter()
 const tab = ref<'init' | 'restore'>('init')
+const restoreFile = ref<File | null>(null)
+const restoreLocalPath = ref('')
+const restoreBusy = ref(false)
+const restoreSummary = ref<RestoreSummary | null>(null)
 const step = ref(1)
 const error = ref('')
 const submitting = ref(false)
@@ -160,6 +172,39 @@ function prev() {
     step.value -= 1
   }
 }
+
+function onRestoreFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  restoreFile.value = input.files?.[0] ?? null
+}
+
+async function submitRestore() {
+  error.value = ''
+  restoreSummary.value = null
+  restoreBusy.value = true
+  try {
+    let summary: RestoreSummary
+    if (restoreFile.value) {
+      const form = new FormData()
+      form.append('file', restoreFile.value)
+      summary = await api<RestoreSummary>('/api/v1/setup/restore', { method: 'POST', body: form })
+    } else if (restoreLocalPath.value.trim()) {
+      summary = await api<RestoreSummary>('/api/v1/setup/restore', {
+        method: 'POST',
+        body: JSON.stringify({ local_path: restoreLocalPath.value.trim() }),
+      })
+    } else {
+      error.value = '请上传 .sw-backup.tar.gz 文件或输入 DATA_DIR/backups/ 下的文件名'
+      return
+    }
+    restoreSummary.value = summary
+    await auth.loadSetupStatus()
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : '恢复失败'
+  } finally {
+    restoreBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -172,8 +217,23 @@ function prev() {
         <button type="button" :class="{ active: tab === 'restore' }" @click="tab = 'restore'">从备份恢复</button>
       </div>
 
-      <div v-if="tab === 'restore'" class="muted">
-        备份包一键恢复将在后续阶段接入。当前请先完成从零初始化。
+      <div v-if="tab === 'restore'" class="form">
+        <p v-if="!auth.dbConfigured" class="muted">请先在「从零开始」第 1 步完成数据库连接配置并保存，再切换至此处执行恢复。</p>
+        <p v-else-if="auth.initialized && !restoreSummary" class="muted">当前数据库已初始化，恢复入口已锁定，请直接前往登录。</p>
+        <template v-else>
+          <p class="muted">仅未初始化数据库开放。校验 manifest 与逐文件 SHA-256 后批量灌库并自动入队重建向量索引。</p>
+          <label>上传备份包（.sw-backup.tar.gz）<input type="file" accept=".gz,.tar.gz" @change="onRestoreFileChange" /></label>
+          <label>或指定服务器 DATA_DIR/backups/ 内的文件名<input v-model="restoreLocalPath" placeholder="synapwiki-20261225-xxxxxx.sw-backup.tar.gz" /></label>
+          <div v-if="restoreSummary" class="probe">
+            <p>恢复完成（Schema v{{ restoreSummary.schema_version }}，恢复附件 {{ restoreSummary.assets_restored }} 个，入队重建向量 {{ restoreSummary.reindex_queued }} 篇）。</p>
+            <p>表行数：{{ Object.entries(restoreSummary.row_counts).map(([k, v]) => `${k}=${v}`).join(', ') }}</p>
+            <button type="button" @click="router.push('/login')">前往登录</button>
+          </div>
+          <p v-if="error" class="error">{{ error }}</p>
+          <button v-if="!restoreSummary" type="button" :disabled="restoreBusy" @click="submitRestore">
+            {{ restoreBusy ? '校验与恢复中…' : '开始恢复' }}
+          </button>
+        </template>
       </div>
 
       <form v-else class="form" @submit.prevent="next">
