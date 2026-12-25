@@ -14,6 +14,8 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
+	"github.com/synapwiki/synapwiki/server/internal/rag/qa"
+	"github.com/synapwiki/synapwiki/server/internal/rag/retriever"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -32,8 +34,12 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 	if err != nil {
 		t.Fatalf("storage: %v", err)
 	}
-	modelHandler := modelcfg.NewHandler(modelcfg.NewService(rt, cfg))
-	return NewRouter(cfg, rt, handler, space.NewHandler(spaceSvc), doc.NewHandler(doc.NewService(rt, spaceSvc)), asset.NewHandler(rt, spaceSvc, store), modelHandler), rt
+	modelSvc := modelcfg.NewService(rt, cfg)
+	modelHandler := modelcfg.NewHandler(modelSvc)
+	retrieverSvc := retriever.NewService(rt, modelSvc)
+	searchHandler := retriever.NewHandler(retrieverSvc)
+	qaHandler := qa.NewHandler(qa.NewService(rt, modelSvc, retrieverSvc))
+	return NewRouter(cfg, rt, handler, space.NewHandler(spaceSvc), doc.NewHandler(doc.NewService(rt, spaceSvc)), asset.NewHandler(rt, spaceSvc, store), modelHandler, searchHandler, qaHandler), rt
 }
 
 func TestHealthz(t *testing.T) {

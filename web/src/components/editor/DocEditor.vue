@@ -15,7 +15,8 @@ import { markdown } from '@codemirror/lang-markdown'
 import { defaultKeymap } from '@codemirror/commands'
 import { oneDark } from '@codemirror/theme-one-dark'
 import MarkdownPreview from './MarkdownPreview.vue'
-import { api } from '../../lib/api'
+import { api, ApiClientError } from '../../lib/api'
+import { postSSE } from '../../lib/sse'
 import { joinFrontmatter, splitFrontmatter, type Frontmatter } from '../../lib/markdown'
 import { useThemeStore } from '../../stores/theme'
 
@@ -28,6 +29,13 @@ const fmOpen = ref(false)
 const sourceHost = ref<HTMLDivElement | null>(null)
 const slashOpen = ref(false)
 const slashQuery = ref('')
+const aiOpen = ref(false)
+const aiStreaming = ref(false)
+const aiResult = ref('')
+const aiError = ref('')
+const aiSelection = ref('')
+let aiRange: { from: number; to: number } | null = null
+let aiAbort: AbortController | null = null
 let sourceView: EditorView | null = null
 let syncing = false
 const themeCompartment = new Compartment()
@@ -227,6 +235,93 @@ function insertImage(url: string) {
   setBody(`${body.value}\n\n![image](${url})\n`)
 }
 
+function captureSelection(): string {
+  if (mode.value === 'visual' && editor.value) {
+    const { from, to } = editor.value.state.selection
+    if (to <= from) return ''
+    aiRange = { from, to }
+    return editor.value.state.doc.textBetween(from, to, '\n')
+  }
+  if (sourceView) {
+    const { from, to } = sourceView.state.selection.main
+    if (to <= from) return ''
+    aiRange = { from, to }
+    return sourceView.state.sliceDoc(from, to)
+  }
+  return ''
+}
+
+async function runAssist(action: 'polish' | 'explain_code' | 'summarize') {
+  const selected = captureSelection()
+  if (!selected.trim()) {
+    aiError.value = '请先在编辑器中选中需要处理的文字或代码块'
+    aiOpen.value = true
+    return
+  }
+  aiAbort?.abort()
+  aiAbort = new AbortController()
+  aiSelection.value = selected
+  aiResult.value = ''
+  aiError.value = ''
+  aiOpen.value = true
+  aiStreaming.value = true
+  try {
+    await postSSE(
+      '/api/v1/ai/assist',
+      { action, selection_md: selected, context_md: body.value.slice(0, 1500) },
+      ({ event, data }) => {
+        if (event === 'delta') {
+          const payload = data as { content?: string }
+          if (payload?.content) aiResult.value += payload.content
+        } else if (event === 'error') {
+          const payload = data as { message?: string }
+          aiError.value = payload?.message || 'AI 辅助失败'
+        }
+      },
+      aiAbort.signal,
+    )
+  } catch (err) {
+    if ((err as Error)?.name !== 'AbortError') {
+      aiError.value = err instanceof ApiClientError ? err.message : 'AI 辅助请求失败'
+    }
+  } finally {
+    aiStreaming.value = false
+    aiAbort = null
+  }
+}
+
+function applyAIReplace() {
+  if (!aiResult.value) return
+  if (mode.value === 'visual' && editor.value && aiRange) {
+    editor.value.chain().focus().insertContentAt(aiRange, aiResult.value).run()
+  } else if (sourceView && aiRange) {
+    sourceView.dispatch({ changes: { from: aiRange.from, to: aiRange.to, insert: aiResult.value } })
+    sourceView.focus()
+  }
+  closeAI()
+}
+
+function applyAIInsertBelow() {
+  if (!aiResult.value) return
+  if (mode.value === 'visual' && editor.value && aiRange) {
+    editor.value.chain().focus().insertContentAt(aiRange.to, `\n\n${aiResult.value}\n`).run()
+  } else if (sourceView && aiRange) {
+    sourceView.dispatch({ changes: { from: aiRange.to, to: aiRange.to, insert: `\n\n${aiResult.value}\n` } })
+    sourceView.focus()
+  }
+  closeAI()
+}
+
+function closeAI() {
+  aiAbort?.abort()
+  aiAbort = null
+  aiStreaming.value = false
+  aiOpen.value = false
+  aiResult.value = ''
+  aiError.value = ''
+  aiRange = null
+}
+
 defineExpose({ toggleMode, switchMode, wrap, uploadImage, insertImage })
 
 watch(
@@ -282,7 +377,27 @@ onBeforeUnmount(() => {
       <button type="button" class="ghost" @click="fmOpen = !fmOpen">
         {{ fmOpen ? '收起属性' : 'YAML 属性' }}
       </button>
+      <div class="ai-bar">
+        <button type="button" class="ghost" title="选中内容后润色" @click="runAssist('polish')">AI 润色</button>
+        <button type="button" class="ghost" title="选中代码或报错后解释" @click="runAssist('explain_code')">解释代码</button>
+        <button type="button" class="ghost" title="选中内容后提炼摘要" @click="runAssist('summarize')">摘要</button>
+      </div>
       <span class="hint">Ctrl/Cmd+S 保存 · Ctrl/Cmd+Shift+M 切模式</span>
+    </div>
+
+    <div v-if="aiOpen" class="ai-popover">
+      <div class="ai-popover-head">
+        <strong>AI 辅助结果{{ aiStreaming ? '（生成中…）' : '' }}</strong>
+        <button type="button" class="ghost" @click="closeAI">关闭</button>
+      </div>
+      <p v-if="aiError" class="ai-err">{{ aiError }}</p>
+      <div v-if="aiResult" class="ai-body">
+        <MarkdownPreview :source="aiResult" />
+      </div>
+      <div v-if="aiResult && !aiStreaming" class="ai-actions">
+        <button type="button" class="ghost" @click="applyAIReplace">替换选区</button>
+        <button type="button" class="ghost" @click="applyAIInsertBelow">插入下方</button>
+      </div>
     </div>
 
     <div v-if="fmOpen" class="frontmatter">
@@ -364,6 +479,12 @@ onBeforeUnmount(() => {
 .slash { position: absolute; left: 16px; bottom: 16px; z-index: 5; display: grid; gap: 4px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 6px; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3); }
 .slash button { border: 0; background: transparent; color: var(--text-primary); text-align: left; padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
 .slash button:hover { background: var(--bg-elevated); }
+.ai-bar { display: inline-flex; gap: 4px; }
+.ai-popover { border: 1px solid color-mix(in srgb, var(--accent-primary) 45%, transparent); background: var(--bg-surface); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+.ai-popover-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+.ai-body { max-height: 260px; overflow: auto; }
+.ai-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.ai-err { margin: 0; color: #f87171; font-size: 12px; }
 @media (max-width: 960px) {
   .split { grid-template-columns: 1fr; }
   .hint { display: none; }

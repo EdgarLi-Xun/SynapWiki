@@ -370,15 +370,29 @@ func (s *Service) Test(ctx context.Context, id uuid.UUID) (TestResult, error) {
 	}
 }
 
-// DefaultEmbedding 返回当前默认 Embedding 模型及其解密凭据，供后台 Worker 使用。
+// DefaultEmbedding 返回当前默认 Embedding 模型及其解密凭据，供后台 Worker 与检索使用。
 func (s *Service) DefaultEmbedding(ctx context.Context) (ResolvedModel, bool, error) {
+	return s.defaultByType(ctx, "embedding")
+}
+
+// DefaultChat 返回当前默认 Chat 模型及其解密凭据。
+func (s *Service) DefaultChat(ctx context.Context) (ResolvedModel, bool, error) {
+	return s.defaultByType(ctx, "chat")
+}
+
+// DefaultRerank 返回当前默认 Rerank 模型及其解密凭据。
+func (s *Service) DefaultRerank(ctx context.Context) (ResolvedModel, bool, error) {
+	return s.defaultByType(ctx, "rerank")
+}
+
+func (s *Service) defaultByType(ctx context.Context, modelType string) (ResolvedModel, bool, error) {
 	var id uuid.UUID
 	err := s.rt.Pool().QueryRow(ctx, `
 		SELECT id FROM ai_models
-		WHERE model_type = 'embedding'
+		WHERE model_type = $1
 		ORDER BY is_default DESC, created_at DESC
 		LIMIT 1
-	`).Scan(&id)
+	`, modelType).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ResolvedModel{}, false, nil
 	}

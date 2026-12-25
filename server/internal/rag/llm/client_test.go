@@ -84,3 +84,50 @@ func TestEmbedOllamaNativeAndErrorSanitized(t *testing.T) {
 		t.Fatalf("expected redacted error, got %v", err)
 	}
 }
+
+func TestChatStreamAndRerank(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"SynapWiki\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":5}}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		case "/v1/rerank":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]any{
+					{"index": 1, "relevance_score": 0.91},
+					{"index": 0, "relevance_score": 0.22},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(5 * time.Second)
+	var out strings.Builder
+	usage, err := client.ChatStream(context.Background(), Endpoint{
+		Provider:        "openai",
+		BaseURL:         srv.URL + "/v1",
+		ModelIdentifier: "gpt-4o-mini",
+	}, []Message{{Role: "user", Content: "hi"}}, 64, func(delta string) error {
+		out.WriteString(delta)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+	if out.String() != "Hello SynapWiki" || usage.PromptTokens != 12 || usage.CompletionTokens != 5 {
+		t.Fatalf("out=%q usage=%+v", out.String(), usage)
+	}
+
+	items, err := client.Rerank(context.Background(), Endpoint{
+		Provider:        "siliconflow",
+		BaseURL:         srv.URL + "/v1",
+		ModelIdentifier: "bge-reranker-v2-m3",
+	}, "err", []string{"a", "b"}, 2)
+	if err != nil || len(items) != 2 || items[0].Index != 1 || items[0].Score < 0.9 {
+		t.Fatalf("rerank: %+v err=%v", items, err)
+	}
+}

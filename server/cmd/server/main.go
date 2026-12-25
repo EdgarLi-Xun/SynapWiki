@@ -19,6 +19,8 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
+	ragqa "github.com/synapwiki/synapwiki/server/internal/rag/qa"
+	ragretriever "github.com/synapwiki/synapwiki/server/internal/rag/retriever"
 	ragworker "github.com/synapwiki/synapwiki/server/internal/rag/worker"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
@@ -64,10 +66,13 @@ func main() {
 	}
 	assetHandler := asset.NewHandler(runtime, spaceSvc, store)
 	modelHandler := modelcfg.NewHandler(modelSvc)
+	retrieverSvc := ragretriever.NewService(runtime, modelSvc)
+	searchHandler := ragretriever.NewHandler(retrieverSvc)
+	qaHandler := ragqa.NewHandler(ragqa.NewService(runtime, modelSvc, retrieverSvc))
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           app.NewRouter(cfg, runtime, authHandler, spaceHandler, docHandler, assetHandler, modelHandler),
+		Handler:           app.NewRouter(cfg, runtime, authHandler, spaceHandler, docHandler, assetHandler, modelHandler, searchHandler, qaHandler),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,6 +12,24 @@ import (
 	"strings"
 	"time"
 )
+
+// Message 描述一条对话消息。
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// ChatUsage 记录单次流式生成的 Token 消耗。
+type ChatUsage struct {
+	PromptTokens     int
+	CompletionTokens int
+}
+
+// RerankItem 表示重排返回的单条得分。
+type RerankItem struct {
+	Index int
+	Score float64
+}
 
 const (
 	defaultEmbedBatchSize = 24
@@ -240,14 +259,179 @@ func (c *Client) TestChat(ctx context.Context, ep Endpoint) (int64, error) {
 // TestRerank 探测兼容 /rerank 协议的重排模型。
 func (c *Client) TestRerank(ctx context.Context, ep Endpoint) (int64, error) {
 	start := time.Now()
-	base := NormalizeBaseURL(ep.BaseURL)
-	url := base + "/rerank"
-	var resp map[string]any
-	err := c.postJSONWithRetry(ctx, url, ep.APIKey, map[string]any{
-		"model":     ep.ModelIdentifier,
-		"query":     "ping",
-		"documents": []string{"ping document"},
-		"top_n":     1,
-	}, &resp)
+	_, err := c.Rerank(ctx, ep, "ping", []string{"ping document"}, 1)
 	return time.Since(start).Milliseconds(), err
+}
+
+// Rerank 调用兼容 /rerank 协议的模型对候选片段精排。
+func (c *Client) Rerank(ctx context.Context, ep Endpoint, query string, docs []string, topN int) ([]RerankItem, error) {
+	if len(docs) == 0 {
+		return []RerankItem{}, nil
+	}
+	if topN <= 0 || topN > len(docs) {
+		topN = len(docs)
+	}
+	base := NormalizeBaseURL(ep.BaseURL)
+	var resp struct {
+		Results []struct {
+			Index          int     `json:"index"`
+			RelevanceScore float64 `json:"relevance_score"`
+			Score          float64 `json:"score"`
+		} `json:"results"`
+	}
+	if err := c.postJSONWithRetry(ctx, base+"/rerank", ep.APIKey, map[string]any{
+		"model":     ep.ModelIdentifier,
+		"query":     query,
+		"documents": docs,
+		"top_n":     topN,
+	}, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]RerankItem, 0, len(resp.Results))
+	for _, r := range resp.Results {
+		score := r.RelevanceScore
+		if score == 0 && r.Score != 0 {
+			score = r.Score
+		}
+		out = append(out, RerankItem{Index: r.Index, Score: score})
+	}
+	return out, nil
+}
+
+// ChatStream 流式调用 OpenAI /chat/completions 或 Ollama /api/chat，绑定 ctx 支持即时取消。
+func (c *Client) ChatStream(ctx context.Context, ep Endpoint, messages []Message, maxTokens int, onDelta func(string) error) (ChatUsage, error) {
+	base := NormalizeBaseURL(ep.BaseURL)
+	var (
+		url     string
+		payload map[string]any
+		native  = isOllamaNative(ep)
+	)
+	if native {
+		url = base + "/api/chat"
+		payload = map[string]any{
+			"model":    ep.ModelIdentifier,
+			"stream":   true,
+			"messages": messages,
+		}
+	} else {
+		url = base + "/chat/completions"
+		if !strings.HasSuffix(base, "/v1") && strings.EqualFold(ep.Provider, "openai") {
+			url = base + "/v1/chat/completions"
+		}
+		payload = map[string]any{
+			"model":          ep.ModelIdentifier,
+			"stream":         true,
+			"stream_options": map[string]any{"include_usage": true},
+			"messages":       messages,
+		}
+		if maxTokens > 0 {
+			payload["max_tokens"] = maxTokens
+		}
+	}
+
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return ChatUsage{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	if err != nil {
+		return ChatUsage{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if strings.TrimSpace(ep.APIKey) != "" {
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(ep.APIKey))
+	}
+
+	// 流式响应使用无总超时的 Transport 客户端，由 request ctx 控制生命周期与断连取消。
+	streamClient := &http.Client{Transport: c.httpClient.Transport}
+	resp, err := streamClient.Do(req)
+	if err != nil {
+		return ChatUsage{}, sanitizeErr(err, ep.APIKey)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return ChatUsage{}, fmt.Errorf("upstream status %d: %s", resp.StatusCode, sanitizeSnippet(string(data), ep.APIKey))
+	}
+
+	var usage ChatUsage
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+
+	if native {
+		for scanner.Scan() {
+			if err := ctx.Err(); err != nil {
+				return usage, err
+			}
+			line := bytes.TrimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			var chunk struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+				PromptEvalCount int  `json:"prompt_eval_count"`
+				EvalCount       int  `json:"eval_count"`
+				Done            bool `json:"done"`
+			}
+			if err := json.Unmarshal(line, &chunk); err != nil {
+				continue
+			}
+			if chunk.Message.Content != "" && onDelta != nil {
+				if err := onDelta(chunk.Message.Content); err != nil {
+					return usage, err
+				}
+			}
+			if chunk.Done {
+				usage.PromptTokens = chunk.PromptEvalCount
+				usage.CompletionTokens = chunk.EvalCount
+				break
+			}
+		}
+		return usage, sanitizeErr(scanner.Err(), ep.APIKey)
+	}
+
+	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return usage, err
+		}
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "" {
+			continue
+		}
+		if data == "[DONE]" {
+			break
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			} `json:"choices"`
+			Usage *struct {
+				PromptTokens     int `json:"prompt_tokens"`
+				CompletionTokens int `json:"completion_tokens"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue
+		}
+		if chunk.Usage != nil {
+			usage.PromptTokens = chunk.Usage.PromptTokens
+			usage.CompletionTokens = chunk.Usage.CompletionTokens
+		}
+		for _, ch := range chunk.Choices {
+			if ch.Delta.Content != "" && onDelta != nil {
+				if err := onDelta(ch.Delta.Content); err != nil {
+					return usage, err
+				}
+			}
+		}
+	}
+	return usage, sanitizeErr(scanner.Err(), ep.APIKey)
 }

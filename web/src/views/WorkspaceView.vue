@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
-import { BookOpen, Bot, FolderTree, HelpCircle, ListTree, Map, Menu, Moon, RefreshCw, Search, Settings, Sun, X } from 'lucide-vue-next'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useMagicKeys, whenever } from '@vueuse/core'
+import { BookOpen, Bot, FolderTree, HelpCircle, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Sun, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
@@ -9,6 +10,8 @@ import { api, ApiClientError } from '../lib/api'
 import { extractToc, splitFrontmatter } from '../lib/markdown'
 import DocTree, { type MovePayload, type TreeNode } from '../components/tree/DocTree.vue'
 import DocEditor from '../components/editor/DocEditor.vue'
+import CommandPalette, { type SearchHit } from '../components/command-palette/CommandPalette.vue'
+import QAPanel from '../components/qa-drawer/QAPanel.vue'
 
 type DocumentDetail = {
   id: string
@@ -33,11 +36,18 @@ type ModelSummary = {
 const auth = useAuthStore()
 const spaces = useSpaceStore()
 const theme = useThemeStore()
+const route = useRoute()
 const router = useRouter()
 
 const qaOpen = ref(true)
 const tocOpen = ref(true)
+const paletteOpen = ref(false)
+const pendingQuestion = ref('')
 const mobileSidebarOpen = ref(false)
+const keys = useMagicKeys()
+whenever(() => Boolean(keys.Ctrl_K?.value || keys.Meta_K?.value), () => {
+  paletteOpen.value = true
+})
 const inviteUrl = ref('')
 const view = ref('tech_doc')
 const nodes = ref<TreeNode[]>([])
@@ -89,8 +99,29 @@ async function loadModelSummary() {
 onMounted(async () => {
   await Promise.all([spaces.load(), loadModelSummary()])
   await loadTree()
+  if (typeof route.query.doc === 'string' && route.query.doc) {
+    await openDoc(route.query.doc)
+  }
   window.addEventListener('keydown', onKey)
 })
+
+async function onSearchSelect(hit: SearchHit) {
+  if (hit.space_id && hit.space_id !== spaces.currentId) {
+    spaces.select(hit.space_id)
+    await loadTree()
+  }
+  await openDoc(hit.doc_id)
+}
+
+function askFromPalette(q: string) {
+  qaOpen.value = true
+  pendingQuestion.value = q
+}
+
+async function onSavedNote(docId: string) {
+  await loadTree()
+  await openDoc(docId)
+}
 onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 watch(() => spaces.currentId, () => {
@@ -286,6 +317,11 @@ function isPlainInputTarget(target: EventTarget | null) {
 
 function onKey(event: KeyboardEvent) {
   const meta = event.ctrlKey || event.metaKey
+  if (meta && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    paletteOpen.value = !paletteOpen.value
+    return
+  }
   if (meta && event.key.toLowerCase() === 's') {
     event.preventDefault()
     void saveDraft()
@@ -380,10 +416,10 @@ async function createInvite() {
         <Menu v-else :size="16" />
       </button>
       <strong class="logo">SynapWiki</strong>
-      <label class="search">
+      <button type="button" class="search" @click="paletteOpen = true">
         <Search :size="16" />
-        <input placeholder="全局搜索与混合检索 (Ctrl + K)" disabled />
-      </label>
+        <span class="search-placeholder">全局搜索与混合检索 (Ctrl + K)</span>
+      </button>
       <div class="top-actions">
         <RouterLink to="/app/settings" class="badge badge-link" :class="modelBadge.cls">{{ modelBadge.label }}</RouterLink>
         <RouterLink to="/app/settings" class="icon" title="系统设置与模型管理">
@@ -532,12 +568,31 @@ async function createInvite() {
         <div class="qa-head">
           <Bot :size="16" />
           <strong>AI 问答</strong>
+          <RouterLink to="/app/qa" class="qa-expand" title="打开独立问答页">
+            <Maximize2 :size="14" />
+          </RouterLink>
           <button type="button" class="ghost" @click="qaOpen = false">收起</button>
         </div>
-        <p class="muted">问答抽屉与 RAG Inspector 将在 Phase 1.4 / 2.2 接入。</p>
+        <QAPanel
+          compact
+          :current-space-id="spaces.currentId"
+          :current-doc-id="current && !current.is_folder ? current.id : undefined"
+          :initial-question="pendingQuestion"
+          @open-doc="openDoc"
+          @saved-note="onSavedNote"
+          @consumed-question="pendingQuestion = ''"
+        />
       </aside>
       <button v-else type="button" class="qa-toggle" @click="qaOpen = true">AI</button>
     </div>
+
+    <CommandPalette
+      :open="paletteOpen"
+      :current-space-id="spaces.currentId"
+      @close="paletteOpen = false"
+      @select="onSearchSelect"
+      @ask="askFromPalette"
+    />
   </div>
 </template>
 
@@ -545,8 +600,8 @@ async function createInvite() {
 .shell { height: 100vh; display: grid; grid-template-rows: 56px 40px minmax(0, 1fr); background: var(--bg-canvas); color: var(--text-primary); }
 .topbar, .crumb { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); min-width: 0; }
 .logo { min-width: 104px; flex-shrink: 0; }
-.search { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 999px; padding: 6px 12px; min-width: 0; }
-.search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text-primary); outline: none; font-size: 13px; }
+.search { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 999px; padding: 6px 12px; min-width: 0; color: var(--text-muted); cursor: pointer; text-align: left; }
+.search-placeholder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .top-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .preset-group { display: flex; gap: 4px; }
 .tree-actions, .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -570,7 +625,9 @@ async function createInvite() {
 .toc-panel { border-left: 1px solid var(--border-subtle); display: grid; align-content: start; gap: 4px; }
 .toc-panel a { color: var(--text-muted); text-decoration: none; font-size: 13px; padding: 4px 8px; border-radius: 6px; border-left: 2px solid transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toc-panel a.active { color: var(--text-primary); border-left-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 12%, transparent); }
-.qa { border-left: 1px solid var(--border-subtle); }
+.qa { border-left: 1px solid var(--border-subtle); display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.qa-expand { margin-left: auto; color: var(--text-muted); display: inline-flex; align-items: center; }
+.qa-head button { margin-left: 0; }
 .section-label { color: var(--text-muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; margin: 8px 0 2px; }
 .space, .view, .ghost, .icon, .preset-group button, .qa-toggle {
   border: 1px solid var(--border-subtle);

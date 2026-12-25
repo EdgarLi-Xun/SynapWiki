@@ -1,0 +1,236 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from 'vue'
+import { Bot, FileText, Loader2, Search, X } from 'lucide-vue-next'
+import { api, ApiClientError } from '../../lib/api'
+
+export type SearchHit = {
+  chunk_id: string
+  doc_id: string
+  space_id: string
+  space_slug: string
+  space_name: string
+  title: string
+  doc_type: string
+  heading_path: string
+  snippet: string
+  score: number
+  stale_warning: boolean
+}
+
+type SearchResult = {
+  items: SearchHit[]
+  mode: 'hybrid' | 'lexical'
+  degraded: boolean
+  degrade_reason?: string
+}
+
+const props = defineProps<{ open: boolean; currentSpaceId?: string }>()
+const emit = defineEmits<{
+  close: []
+  select: [hit: SearchHit]
+  ask: [query: string]
+}>()
+
+const inputRef = ref<HTMLInputElement | null>(null)
+const query = ref('')
+const mode = ref<'hybrid' | 'lexical'>('hybrid')
+const docTypeFilter = ref('')
+const onlyCurrentSpace = ref(false)
+const loading = ref(false)
+const error = ref('')
+const result = ref<SearchResult | null>(null)
+const activeIndex = ref(0)
+let debounceTimer: number | null = null
+
+function escapeHtml(text: string) {
+  return text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch))
+}
+
+function highlightSnippet(snippet: string, q: string) {
+  const safe = escapeHtml(snippet)
+  const terms = q
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length >= 2)
+    .slice(0, 6)
+  if (!terms.length) return safe
+  const pattern = terms.map((t) => escapeHtml(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  return safe.replace(new RegExp(`(${pattern})`, 'gi'), '<mark>$1</mark>')
+}
+
+async function runSearch() {
+  const trimmed = query.value.trim()
+  if (!trimmed) {
+    result.value = null
+    error.value = ''
+    return
+  }
+  loading.value = true
+  error.value = ''
+  try {
+    const res = await api<SearchResult>('/api/v1/search', {
+      method: 'POST',
+      body: JSON.stringify({
+        query: trimmed,
+        mode: mode.value,
+        space_ids: onlyCurrentSpace.value && props.currentSpaceId ? [props.currentSpaceId] : undefined,
+        doc_types: docTypeFilter.value ? [docTypeFilter.value] : undefined,
+        limit: 15,
+      }),
+    })
+    result.value = res
+    activeIndex.value = 0
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : '搜索失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(
+  () => props.open,
+  async (val) => {
+    if (val) {
+      await nextTick()
+      inputRef.value?.focus()
+    }
+  },
+)
+
+watch([query, mode, docTypeFilter, onlyCurrentSpace], () => {
+  if (debounceTimer) window.clearTimeout(debounceTimer)
+  debounceTimer = window.setTimeout(() => void runSearch(), 220)
+})
+
+function onKeydown(event: KeyboardEvent) {
+  const items = result.value?.items ?? []
+  if (event.key === 'Escape') {
+    emit('close')
+    return
+  }
+  if (event.key === 'ArrowDown' && items.length) {
+    event.preventDefault()
+    activeIndex.value = (activeIndex.value + 1) % items.length
+  } else if (event.key === 'ArrowUp' && items.length) {
+    event.preventDefault()
+    activeIndex.value = (activeIndex.value - 1 + items.length) % items.length
+  } else if (event.key === 'Enter' && items[activeIndex.value]) {
+    event.preventDefault()
+    emit('select', items[activeIndex.value])
+    emit('close')
+  }
+}
+
+function askWithAI() {
+  const q = query.value.trim()
+  if (!q) return
+  emit('ask', q)
+  emit('close')
+}
+</script>
+
+<template>
+  <Teleport to="body">
+    <div v-if="open" class="palette-mask" @click.self="emit('close')" @keydown="onKeydown">
+      <div class="palette" role="dialog" aria-label="全局混合搜索">
+        <div class="palette-head">
+          <Search :size="17" class="muted-icon" />
+          <input
+            ref="inputRef"
+            v-model="query"
+            placeholder="搜索文档、错误码（如 ERR_CONN_RESET）、函数名或自然语言…"
+          />
+          <Loader2 v-if="loading" :size="15" class="spin muted-icon" />
+          <button type="button" class="icon-btn" title="关闭 (Esc)" @click="emit('close')">
+            <X :size="15" />
+          </button>
+        </div>
+
+        <div class="palette-filters">
+          <button type="button" :class="{ active: mode === 'hybrid' }" @click="mode = 'hybrid'">混合检索</button>
+          <button type="button" :class="{ active: mode === 'lexical' }" @click="mode = 'lexical'">词法精确</button>
+          <button type="button" :class="{ active: onlyCurrentSpace }" :disabled="!currentSpaceId" @click="onlyCurrentSpace = !onlyCurrentSpace">仅当前空间</button>
+          <select v-model="docTypeFilter">
+            <option value="">全部类型</option>
+            <option value="rfc">RFC / ADR</option>
+            <option value="tech_doc">技术文档</option>
+            <option value="faq">排障 FAQ</option>
+            <option value="blog">技术博客</option>
+          </select>
+        </div>
+
+        <p v-if="result?.degraded" class="degrade-tip">{{ result.degrade_reason }}</p>
+        <p v-if="error" class="err-tip">{{ error }}</p>
+
+        <div class="palette-body">
+          <div v-if="!query.trim()" class="hint-empty">
+            输入关键词、错误码或问题开始检索。支持方向键选择，Enter 直达文档。
+          </div>
+          <div v-else-if="result && !result.items.length && !loading" class="hint-empty">
+            <p>未检索到匹配内容。</p>
+            <button type="button" class="ask-btn" @click="askWithAI">
+              <Bot :size="14" />
+              向 AI 助手提问「{{ query.trim() }}」
+            </button>
+          </div>
+          <button
+            v-for="(item, idx) in result?.items ?? []"
+            :key="item.chunk_id"
+            type="button"
+            class="hit-row"
+            :class="{ active: idx === activeIndex }"
+            @mouseenter="activeIndex = idx"
+            @click="emit('select', item); emit('close')"
+          >
+            <div class="hit-head">
+              <FileText :size="14" />
+              <strong>{{ item.title }}</strong>
+              <span class="hit-space">{{ item.space_name }}</span>
+              <span v-if="item.stale_warning" class="hit-stale">可能过期</span>
+              <span class="hit-score">{{ item.score.toFixed(2) }}</span>
+            </div>
+            <p class="hit-path">{{ item.heading_path }}</p>
+            <p class="hit-snippet" v-html="highlightSnippet(item.snippet, query)" />
+          </button>
+        </div>
+
+        <div v-if="query.trim()" class="palette-foot">
+          <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
+          <button type="button" class="ask-link" @click="askWithAI">
+            <Bot :size="13" />
+            用 AI 总结回答
+          </button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.palette-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 100; display: grid; place-items: start center; padding-top: 10vh; }
+.palette { width: min(680px, 92vw); max-height: 76vh; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; overflow: hidden; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45); }
+.palette-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border-subtle); }
+.palette-head input { flex: 1; border: 0; background: transparent; color: var(--text-primary); font-size: 15px; outline: none; }
+.muted-icon { color: var(--text-muted); flex-shrink: 0; }
+.icon-btn { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 4px; border-radius: 6px; }
+.palette-filters { display: flex; gap: 6px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.palette-filters button, .palette-filters select { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.palette-filters button.active { border-color: var(--accent-primary); color: var(--accent-primary); }
+.degrade-tip { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--accent-warning); background: color-mix(in srgb, var(--accent-warning) 10%, transparent); }
+.err-tip { margin: 0; padding: 6px 14px; font-size: 12px; color: #f87171; }
+.palette-body { overflow: auto; padding: 8px; display: grid; gap: 4px; align-content: start; }
+.hint-empty { padding: 28px 16px; text-align: center; color: var(--text-muted); font-size: 13px; display: grid; gap: 10px; justify-items: center; }
+.hit-row { width: 100%; border: 1px solid transparent; background: transparent; color: var(--text-primary); text-align: left; padding: 10px 12px; border-radius: 8px; cursor: pointer; display: grid; gap: 3px; }
+.hit-row.active { background: var(--bg-elevated); border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent); }
+.hit-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.hit-space { font-size: 11px; color: var(--text-muted); background: var(--bg-canvas); padding: 1px 6px; border-radius: 999px; }
+.hit-stale { font-size: 11px; color: var(--accent-warning); }
+.hit-score { margin-left: auto; font-size: 11px; color: var(--text-muted); font-family: monospace; }
+.hit-path { margin: 0; font-size: 11px; color: var(--text-muted); }
+.hit-snippet { margin: 0; font-size: 12px; color: var(--text-primary); opacity: 0.88; line-height: 1.5; }
+.hit-snippet :deep(mark) { background: color-mix(in srgb, var(--accent-primary) 30%, transparent); color: var(--text-primary); border-radius: 3px; padding: 0 2px; }
+.palette-foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-top: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-muted); }
+.ask-btn, .ask-link { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 15%, transparent); color: var(--accent-primary); border-radius: 8px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>

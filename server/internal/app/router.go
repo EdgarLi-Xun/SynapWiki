@@ -19,12 +19,14 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
+	"github.com/synapwiki/synapwiki/server/internal/rag/qa"
+	"github.com/synapwiki/synapwiki/server/internal/rag/retriever"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 	"github.com/synapwiki/synapwiki/server/internal/webui"
 )
 
 // NewRouter 组装 API、MCP 占位与内嵌 SPA。
-func NewRouter(cfg config.Config, rt *runtime.Runtime, authHandler *auth.Handler, spaceHandler *space.Handler, docHandler *doc.Handler, assetHandler *asset.Handler, modelHandler *modelcfg.Handler) http.Handler {
+func NewRouter(cfg config.Config, rt *runtime.Runtime, authHandler *auth.Handler, spaceHandler *space.Handler, docHandler *doc.Handler, assetHandler *asset.Handler, modelHandler *modelcfg.Handler, searchHandler *retriever.Handler, qaHandler *qa.Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(chimw.RealIP)
@@ -67,6 +69,14 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, authHandler *auth.Handler
 			r.Get("/api/v1/assets/{id}", assetHandler.Get)
 			r.Get("/api/v1/models", modelHandler.List)
 			r.Get("/api/v1/models/presets", modelHandler.Presets)
+			r.Post("/api/v1/search", searchHandler.Search)
+			r.Get("/api/v1/qa/conversations", qaHandler.ListConversations)
+			r.Post("/api/v1/qa/conversations", qaHandler.CreateConversation)
+			r.Delete("/api/v1/qa/conversations/{id}", qaHandler.DeleteConversation)
+			r.Get("/api/v1/qa/conversations/{id}/messages", qaHandler.ListMessages)
+			r.Post("/api/v1/qa/conversations/{id}/messages", qaHandler.Ask)
+			r.Post("/api/v1/qa/messages/{id}/feedback", qaHandler.Feedback)
+			r.Post("/api/v1/ai/assist", qaHandler.Assist)
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequireAdmin)
 				r.Post("/api/v1/models", modelHandler.Create)
