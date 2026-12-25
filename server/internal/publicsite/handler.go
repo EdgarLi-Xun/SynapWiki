@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -22,13 +23,20 @@ import (
 	"github.com/yuin/goldmark/extension"
 )
 
+type cacheEntry struct {
+	body      []byte
+	expiresAt time.Time
+}
+
 // Handler 使用 Go html/template + Goldmark 提供公开博客/文档/FAQ SSR、加密分享与 /llms.txt。
 // 注：本机未装 templ CLI，先采用标准库 html/template 零依赖直出，保留共享语义变量与 Zero-FOUC 脚本。
 type Handler struct {
-	rt    *runtime.Runtime
-	cfg   config.Config
-	store storage.Store
-	md    goldmark.Markdown
+	rt      *runtime.Runtime
+	cfg     config.Config
+	store   storage.Store
+	md      goldmark.Markdown
+	cacheMu sync.RWMutex
+	cache   map[string]cacheEntry
 }
 
 // NewHandler 创建公开站处理器。
@@ -38,7 +46,27 @@ func NewHandler(rt *runtime.Runtime, cfg config.Config, store storage.Store) *Ha
 		cfg:   cfg,
 		store: store,
 		md:    goldmark.New(goldmark.WithExtensions(extension.Table)),
+		cache: map[string]cacheEntry{},
 	}
+}
+
+func (h *Handler) getCached(key string) ([]byte, bool) {
+	h.cacheMu.RLock()
+	defer h.cacheMu.RUnlock()
+	ent, ok := h.cache[key]
+	if !ok || time.Now().After(ent.expiresAt) {
+		return nil, false
+	}
+	return ent.body, true
+}
+
+func (h *Handler) setCached(key string, body []byte, ttl time.Duration) {
+	h.cacheMu.Lock()
+	defer h.cacheMu.Unlock()
+	if len(h.cache) > 128 {
+		h.cache = map[string]cacheEntry{}
+	}
+	h.cache[key] = cacheEntry{body: body, expiresAt: time.Now().Add(ttl)}
 }
 
 type publicDoc struct {
@@ -65,6 +93,7 @@ func (h *Handler) SpaceRoutes() http.Handler {
 	r.Get("/{slug}/llms-full.txt", h.ServeLLMsFullTxt)
 	r.Get("/{slug}/rss.xml", h.ServeRSS)
 	r.Get("/{slug}/atom.xml", h.ServeAtom)
+	r.Get("/{slug}/blog", h.ServeBlogIndex)
 	r.Get("/{slug}/assets/{id}", h.ServePublicAsset)
 	r.Get("/{slug}", h.ServeSpaceIndex)
 	r.Get("/{slug}/", h.ServeSpaceIndex)
@@ -155,6 +184,11 @@ func computeETag(data []byte) string {
 
 func (h *Handler) ServeLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	slug := chi.URLParam(r, "slug")
+	cacheKey := "llms:" + slug + ":" + r.Host
+	if body, ok := h.getCached(cacheKey); ok {
+		serveWithETag(w, r, "text/plain; charset=utf-8", body)
+		return
+	}
 	sp, ok := h.loadPublicSpace(r, slug)
 	if !ok {
 		http.NotFound(w, r)
@@ -170,8 +204,86 @@ func (h *Handler) ServeLLMsTxt(w http.ResponseWriter, r *http.Request) {
 		scheme = "https"
 	}
 	body := []byte(BuildLLMsTxt(sp, docs, scheme+"://"+r.Host))
+	h.setCached(cacheKey, body, 30*time.Second)
 	serveWithETag(w, r, "text/plain; charset=utf-8", body)
 }
+
+func estimateReadMinutes(md string) int {
+	n := len([]rune(md))
+	mins := (n + 399) / 400
+	if mins < 1 {
+		return 1
+	}
+	return mins
+}
+
+// ServeBlogIndex 渲染公开空间下的技术博客专栏列表页（/p/{slug}/blog）。
+func (h *Handler) ServeBlogIndex(w http.ResponseWriter, r *http.Request) {
+	sp, ok := h.loadPublicSpace(r, chi.URLParam(r, "slug"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	docs, err := h.loadPublicDocs(r, sp.ID)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	type blogPost struct {
+		Slug        string
+		Title       string
+		Excerpt     string
+		Date        string
+		ReadMinutes int
+	}
+	posts := []blogPost{}
+	for _, d := range docs {
+		if d.DocType != "blog" {
+			continue
+		}
+		_, _, body := chunker.ParseFrontmatter(d.ContentMd)
+		plain := strings.TrimSpace(strings.ReplaceAll(body, "#", ""))
+		runes := []rune(plain)
+		if len(runes) > 160 {
+			plain = string(runes[:160]) + "…"
+		}
+		date := ""
+		if d.PublishedAt != nil {
+			date = d.PublishedAt.Format("2006-01-02")
+		}
+		posts = append(posts, blogPost{
+			Slug:        d.Slug,
+			Title:       d.Title,
+			Excerpt:     plain,
+			Date:        date,
+			ReadMinutes: estimateReadMinutes(body),
+		})
+	}
+	renderTemplate(w, blogTmpl, map[string]any{"Space": sp, "Posts": posts})
+}
+
+var blogTmpl = template.Must(template.New("blog").Parse(`<!doctype html>
+<html lang="zh-CN" data-mode="dark" data-preset="midnight">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Space.Name}} · 技术博客</title>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0b1020;color:#e5e7eb;line-height:1.7}
+main{max-width:820px;margin:0 auto;padding:36px 20px}
+a{color:#60a5fa;text-decoration:none}
+.post{background:#121a30;border:1px solid rgba(148,163,184,.2);border-radius:12px;padding:18px;margin-bottom:14px}
+.meta{color:#94a3b8;font-size:12px;margin:6px 0}
+</style></head>
+<body><main>
+<p><a href="/p/{{.Space.Slug}}">← 返回 {{.Space.Name}}</a> · <a href="/p/{{.Space.Slug}}/rss.xml">RSS</a> · <a href="/p/{{.Space.Slug}}/atom.xml">Atom</a></p>
+<h1>{{.Space.Name}} · 技术博客专栏</h1>
+{{range .Posts}}
+<article class="post">
+  <h2><a href="/p/{{$.Space.Slug}}/{{.Slug}}">{{.Title}}</a></h2>
+  <p class="meta">{{if .Date}}{{.Date}} · {{end}}约 {{.ReadMinutes}} 分钟阅读</p>
+  <p>{{.Excerpt}}</p>
+</article>
+{{else}}<p class="meta">暂无已发布的公开博客文章。</p>{{end}}
+</main></body></html>`))
 
 func (h *Handler) ServeLLMsFullTxt(w http.ResponseWriter, r *http.Request) {
 	slug := chi.URLParam(r, "slug")

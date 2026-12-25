@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Bot, ExternalLink, FilePlus2, Plus, Send, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-vue-next'
+import { Bot, ExternalLink, FilePlus2, FileQuestion, Plus, Send, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import { postSSE } from '../../lib/sse'
 import MarkdownPreview from '../editor/MarkdownPreview.vue'
@@ -288,6 +288,44 @@ async function saveAsNote(item: MessageItem) {
   }
 }
 
+async function requestMissingDoc(itemIndex: number) {
+  if (!props.currentSpaceId) {
+    error.value = '请先进入某个空间后再发起求补档'
+    return
+  }
+  let q = ''
+  for (let i = itemIndex - 1; i >= 0; i--) {
+    if (messages.value[i].role === 'user') {
+      q = messages.value[i].content_md.trim()
+      break
+    }
+  }
+  if (!q) q = 'AI 未命中问题补档'
+  try {
+    await api(`/api/v1/spaces/${props.currentSpaceId}/doc-requests`, {
+      method: 'POST',
+      body: JSON.stringify({ title: q.slice(0, 80), description: `来自 AI 问答无依据拒答：${q}` }),
+    })
+    notice.value = '已一键发起求补档需求'
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : '发起求补档失败'
+  }
+}
+
+function retryWithFallback(itemIndex: number) {
+  let q = ''
+  for (let i = itemIndex - 1; i >= 0; i--) {
+    if (messages.value[i].role === 'user') {
+      q = messages.value[i].content_md.trim()
+      break
+    }
+  }
+  if (!q) return
+  allowFallback.value = true
+  question.value = q
+  void send()
+}
+
 watch(
   () => props.initialQuestion,
   (val) => {
@@ -380,7 +418,7 @@ onMounted(() => void loadConversations())
           <Bot :size="24" />
           <p>严格基于有权限的知识库文档作答，无依据时诚实拒答。</p>
         </div>
-        <article v-for="item in messages" :key="item.id" class="msg" :class="item.role">
+        <article v-for="(item, idx) in messages" :key="item.id" class="msg" :class="item.role">
           <template v-if="item.role === 'user'">
             <div class="user-bubble">{{ item.content_md }}</div>
           </template>
@@ -394,6 +432,13 @@ onMounted(() => void loadConversations())
             </div>
             <p v-if="item.degrade_reason" class="degrade-note">{{ item.degrade_reason }}</p>
             <MarkdownPreview :source="item.content_md || (streaming ? '思考中…' : '')" />
+            <div v-if="item.is_no_answer && !streaming" class="no-answer-guide">
+              <button type="button" class="guide-btn" @click="retryWithFallback(idx)">开启通用知识补充并重试</button>
+              <button v-if="currentSpaceId" type="button" class="guide-btn" @click="requestMissingDoc(idx)">
+                <FileQuestion :size="12" />
+                一键发起求补档
+              </button>
+            </div>
             <div v-if="item.citations.length" class="citations">
               <button
                 v-for="cit in item.citations"
@@ -419,7 +464,11 @@ onMounted(() => void loadConversations())
               </button>
               <button v-if="currentSpaceId" type="button" title="另存为 FAQ 草稿" @click="saveAsNote(item)">
                 <FilePlus2 :size="13" />
-                另存为笔记
+                另存为 FAQ
+              </button>
+              <button v-if="currentSpaceId && item.feedback === 'down'" type="button" title="针对此回答发起求补档" @click="requestMissingDoc(idx)">
+                <FileQuestion :size="13" />
+                求补档
               </button>
             </div>
           </template>
@@ -501,7 +550,9 @@ onMounted(() => void loadConversations())
 .cit-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cit-stale { color: var(--accent-warning); font-size: 11px; }
 .cit-path { font-size: 11px; color: var(--text-muted); }
-.msg-actions { display: flex; gap: 6px; }
+.msg-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.no-answer-guide { display: flex; gap: 6px; flex-wrap: wrap; }
+.guide-btn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--accent-warning); background: color-mix(in srgb, var(--accent-warning) 12%, transparent); color: var(--accent-warning); border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer; }
 .msg-actions button { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-muted); border-radius: 6px; padding: 3px 7px; font-size: 11px; cursor: pointer; }
 .msg-actions button.active { color: var(--accent-primary); border-color: var(--accent-primary); }
 .qa-error { margin: 0; color: #f87171; font-size: 12px; }

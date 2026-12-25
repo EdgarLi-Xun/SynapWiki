@@ -142,6 +142,7 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Delete("/roadmaps/{id}/stages/{stageId}", h.Roadmap.DeleteStage)
 				r.Post("/roadmaps/{id}/nodes", h.Roadmap.CreateNode)
 				r.Post("/roadmaps/{id}/fork", h.Roadmap.Fork)
+				r.Get("/roadmaps/{id}/team-progress", h.Roadmap.TeamProgress)
 				r.Put("/roadmaps/{id}/nodes/{nodeId}/pos", h.Roadmap.SaveNodePos)
 				r.Delete("/roadmaps/{id}/nodes/{nodeId}", h.Roadmap.DeleteNode)
 				r.Put("/roadmaps/{id}/nodes/{nodeId}/progress", h.Roadmap.SetProgress)

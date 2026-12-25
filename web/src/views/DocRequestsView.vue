@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ArrowLeft, CheckCircle2, FileQuestion, Hand, Plus, ThumbsUp } from 'lucide-vue-next'
+import { ArrowLeft, CheckCircle2, FilePlus2, FileQuestion, Hand, Plus, ThumbsUp } from 'lucide-vue-next'
+import { useRouter } from 'vue-router'
 import { api, ApiClientError } from '../lib/api'
 import { useSpaceStore } from '../stores/space'
 
@@ -21,9 +22,11 @@ type Insights = {
   no_answer_count: number
   downvote_count: number
   top_tags: { tag: string; count: number }[]
+  top_terms?: { tag: string; count: number }[]
 }
 
 const spaces = useSpaceStore()
+const router = useRouter()
 const items = ref<DocRequest[]>([])
 const insights = ref<Insights | null>(null)
 const title = ref('')
@@ -73,6 +76,25 @@ async function act(id: string, action: 'upvote' | 'claim' | 'resolve') {
   }
 }
 
+async function createFAQ(faqTitle: string, desc?: string | null) {
+  if (!spaces.currentId) return
+  err.value = ''
+  try {
+    const doc = await api<{ id: string }>(`/api/v1/spaces/${spaces.currentId}/documents`, {
+      method: 'POST',
+      body: JSON.stringify({
+        is_folder: false,
+        title: faqTitle,
+        doc_type: 'faq',
+        content_md: `# ${faqTitle}\n\n## 现象与报错关键词\n\n${desc || faqTitle}\n\n## 根因分析\n\n待补充\n\n## 解决方案\n\n待补充\n`,
+      }),
+    })
+    void router.push({ path: '/app', query: { doc: doc.id } })
+  } catch (e) {
+    err.value = e instanceof ApiClientError ? e.message : '创建 FAQ 失败'
+  }
+}
+
 onMounted(async () => {
   await spaces.load()
   await load()
@@ -102,11 +124,21 @@ watch(() => spaces.currentId, () => void load())
         <div class="kpi warn"><span>本人点踩</span><strong>{{ insights.downvote_count }}</strong></div>
       </section>
 
-      <section v-if="insights?.top_tags.length" class="card">
-        <strong>热门标签</strong>
-        <div class="tags">
-          <span v-for="t in insights.top_tags" :key="t.tag" class="tag">#{{ t.tag }} ({{ t.count }})</span>
-        </div>
+      <section v-if="insights?.top_tags.length || insights?.top_terms?.length" class="card">
+        <template v-if="insights?.top_tags.length">
+          <strong>热门标签</strong>
+          <div class="tags">
+            <span v-for="t in insights.top_tags" :key="t.tag" class="tag">#{{ t.tag }} ({{ t.count }})</span>
+          </div>
+        </template>
+        <template v-if="insights?.top_terms?.length">
+          <strong>高频未命中 / 点踩热词（点击一键沉淀 FAQ）</strong>
+          <div class="tags">
+            <button v-for="term in insights.top_terms" :key="term.tag" type="button" class="term-btn" @click="createFAQ(`FAQ: ${term.tag}`)">
+              <FilePlus2 :size="11" />{{ term.tag }} ({{ term.count }})
+            </button>
+          </div>
+        </template>
       </section>
 
       <section class="card">
@@ -132,6 +164,7 @@ watch(() => spaces.currentId, () => void load())
             <button type="button" class="ghost" @click="act(it.id, 'upvote')"><ThumbsUp :size="13" />催更 {{ it.upvote_count }}</button>
             <button v-if="it.status === 'open'" type="button" class="ghost" @click="act(it.id, 'claim')"><Hand :size="13" />认领</button>
             <button v-if="it.status !== 'resolved'" type="button" class="ghost" @click="act(it.id, 'resolve')"><CheckCircle2 :size="13" />标记已补齐</button>
+            <button type="button" class="ghost" @click="createFAQ(it.title, it.description)"><FilePlus2 :size="13" />沉淀为 FAQ</button>
           </div>
         </article>
       </div>
@@ -154,6 +187,7 @@ watch(() => spaces.currentId, () => void load())
 .tags, .row, .actions, .req-head { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .req-head { justify-content: space-between; }
 .tag { background: var(--bg-elevated); color: var(--accent-primary); padding: 2px 8px; border-radius: 999px; font-size: 12px; }
+.term-btn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, var(--accent-warning) 45%, transparent); background: color-mix(in srgb, var(--accent-warning) 10%, transparent); color: var(--accent-warning); padding: 2px 8px; border-radius: 999px; font-size: 12px; cursor: pointer; }
 .form { display: grid; gap: 8px; }
 .row input { flex: 1; }
 input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; }

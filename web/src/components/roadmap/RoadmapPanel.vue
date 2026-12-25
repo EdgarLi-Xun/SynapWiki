@@ -57,6 +57,7 @@ const roadmaps = ref<RoadmapSummary[]>([])
 const activeId = ref<string | null>(null)
 const detail = ref<RoadmapDetail | null>(null)
 const checkins = ref<CheckinView[]>([])
+const teamProgress = ref<Array<{ user_id: string; display_name: string; mastered_count: number; learning_count: number; total_nodes: number }>>([])
 const heatmap = ref<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number } | null>(null)
 const displayMode = ref<'list' | 'graph'>('list')
 const allGraphNodes = computed(() => {
@@ -158,12 +159,14 @@ function stageProgress(st: StageView) {
 async function openRoadmap(id: string) {
   activeId.value = id
   try {
-    const [d, c] = await Promise.all([
+    const [d, c, tp] = await Promise.all([
       api<RoadmapDetail>(`/api/v1/roadmaps/${id}`),
       api<CheckinView[]>(`/api/v1/checkins?roadmap_id=${id}`),
+      api<Array<{ user_id: string; display_name: string; mastered_count: number; learning_count: number; total_nodes: number }>>(`/api/v1/roadmaps/${id}/team-progress`).catch(() => []),
     ])
     detail.value = d
     checkins.value = c
+    teamProgress.value = tp
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : '加载路线图详情失败'
   }
@@ -456,6 +459,15 @@ onMounted(() => void loadList())
         </div>
       </section>
 
+      <section v-if="teamProgress.length" class="stage-card">
+        <h3>团队共学进度看板</h3>
+        <div v-for="m in teamProgress" :key="m.user_id" class="team-row">
+          <strong>{{ m.display_name }}</strong>
+          <div class="team-track"><div class="team-fill" :style="{ width: `${m.total_nodes ? Math.round((m.mastered_count / m.total_nodes) * 100) : 0}%` }" /></div>
+          <span class="muted">已掌握 {{ m.mastered_count }}/{{ m.total_nodes }} · 学习中 {{ m.learning_count }}</span>
+        </div>
+      </section>
+
       <section class="stage-card">
         <h3>近期打卡记录</h3>
         <p v-if="!checkins.length" class="muted">暂无打卡记录。</p>
@@ -510,4 +522,7 @@ input, select, textarea { border: 1px solid var(--border-subtle); background: va
 .hm-cell.lv-2 { background: color-mix(in srgb, var(--accent-success) 55%, var(--bg-elevated)); }
 .hm-cell.lv-3 { background: color-mix(in srgb, var(--accent-success) 80%, var(--bg-elevated)); }
 .hm-cell.lv-4 { background: var(--accent-success); }
+.team-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 12px; }
+.team-track { height: 7px; border-radius: 999px; background: var(--bg-elevated); overflow: hidden; }
+.team-fill { height: 100%; background: var(--accent-primary); }
 </style>

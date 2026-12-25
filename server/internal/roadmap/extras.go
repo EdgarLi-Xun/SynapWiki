@@ -134,3 +134,46 @@ func (s *Service) SaveNodePos(ctx context.Context, actor space.Actor, roadmapID,
 	_, err := s.rt.Pool().Exec(ctx, `UPDATE roadmap_nodes SET graph_pos = $3 WHERE id = $1 AND roadmap_id = $2`, nodeID, roadmapID, raw)
 	return err
 }
+
+// MemberProgress 描述空间成员在某条路线图上的共学完成情况。
+type MemberProgress struct {
+	UserID        uuid.UUID `json:"user_id"`
+	DisplayName   string    `json:"display_name"`
+	MasteredCount int       `json:"mastered_count"`
+	LearningCount int       `json:"learning_count"`
+	TotalNodes    int       `json:"total_nodes"`
+}
+
+// TeamProgress 汇总路线图下各位成员的学习进度（仅空间可访问成员可见）。
+func (s *Service) TeamProgress(ctx context.Context, actor space.Actor, roadmapID uuid.UUID) ([]MemberProgress, error) {
+	detail, err := s.GetDetail(ctx, actor, roadmapID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.rt.Pool().Query(ctx, `
+		SELECT u.id, u.display_name,
+		       COUNT(*) FILTER (WHERE p.status = 'mastered')::int,
+		       COUNT(*) FILTER (WHERE p.status = 'learning')::int
+		FROM user_node_progress p
+		JOIN roadmap_nodes n ON n.id = p.node_id
+		JOIN users u ON u.id = p.user_id
+		WHERE n.roadmap_id = $1
+		GROUP BY u.id, u.display_name
+		ORDER BY COUNT(*) FILTER (WHERE p.status = 'mastered') DESC, u.display_name ASC
+		LIMIT 30
+	`, roadmapID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MemberProgress{}
+	for rows.Next() {
+		var m MemberProgress
+		if err := rows.Scan(&m.UserID, &m.DisplayName, &m.MasteredCount, &m.LearningCount); err != nil {
+			return nil, err
+		}
+		m.TotalNodes = detail.TotalNodes
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

@@ -21,3 +21,17 @@ func TestToggleUpvote(t *testing.T) {
 		t.Fatalf("toggle off failed: %v", list)
 	}
 }
+
+func TestExtractHotTerms(t *testing.T) {
+	terms := extractHotTerms([]string{
+		"怎么解决 ERR_CONN_RESET 报错",
+		"ERR_CONN_RESET 和 pgvector 索引",
+		"pgvector 报错如何处理",
+	}, 5)
+	if len(terms) < 2 {
+		t.Fatalf("got terms: %+v", terms)
+	}
+	if terms[0].Tag != "ERR_CONN_RESET" || terms[0].Count != 2 {
+		t.Fatalf("top term got %+v", terms[0])
+	}
+}

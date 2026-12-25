@@ -82,6 +82,7 @@ func main() {
 	spaceHandler := space.NewHandler(spaceSvc)
 	docSvc := doc.NewService(runtime, spaceSvc)
 	docSvc.SetIndexer(ragworker.NewIndexer(runtime))
+	docSvc.StartFreshnessMonitor(ctx)
 	docHandler := doc.NewHandler(docSvc)
 	store, err := storage.NewLocalDisk(filepath.Join(cfg.DataDir, "assets"))
 	if err != nil {

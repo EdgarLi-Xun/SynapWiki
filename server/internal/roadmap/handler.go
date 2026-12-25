@@ -241,6 +241,21 @@ func (h *Handler) CreateCheckin(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusCreated, item)
 }
 
+// TeamProgress 返回路线图团队共学进度看板。
+func (h *Handler) TeamProgress(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "路线图标识无效")
+		return
+	}
+	items, err := h.svc.TeamProgress(r.Context(), actorFrom(r), id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, items)
+}
+
 // Fork 克隆路线图至目标空间。
 func (h *Handler) Fork(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))

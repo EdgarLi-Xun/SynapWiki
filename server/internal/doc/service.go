@@ -830,6 +830,49 @@ func toDocument(doc dbgen.Document) Document {
 	}
 }
 
+// StartFreshnessMonitor 启动轻量定时保鲜巡检协程，对齐过期元数据并记录待复核文档数量。
+func (s *Service) StartFreshnessMonitor(ctx context.Context) {
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+		s.reconcileFreshness(ctx)
+		ticker := time.NewTicker(6 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.reconcileFreshness(ctx)
+			}
+		}
+	}()
+}
+
+func (s *Service) reconcileFreshness(ctx context.Context) {
+	if s.rt == nil || !s.rt.IsReady() || s.rt.Pool() == nil {
+		return
+	}
+	_, _ = s.rt.Pool().Exec(ctx, `
+		UPDATE document_chunks c
+		SET doc_status = d.status, doc_next_review_at = d.next_review_at
+		FROM documents d
+		WHERE c.document_id = d.id
+		  AND (c.doc_status IS DISTINCT FROM d.status OR c.doc_next_review_at IS DISTINCT FROM d.next_review_at)
+	`)
+	var staleCount int64
+	if err := s.rt.Pool().QueryRow(ctx, `
+		SELECT COUNT(*) FROM documents
+		WHERE deleted_at IS NULL AND is_folder = false
+		  AND (status = 'deprecated' OR (next_review_at IS NOT NULL AND next_review_at < now()))
+	`).Scan(&staleCount); err == nil && staleCount > 0 {
+		slog.Info("freshness check completed", "stale_docs", staleCount)
+	}
+}
+
 func isValidDocStatus(status string) bool {
 	switch status {
 	case "draft", "in_review", "approved", "published", "deprecated":

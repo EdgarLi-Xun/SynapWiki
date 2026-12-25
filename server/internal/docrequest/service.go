@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -54,6 +56,45 @@ type SpaceInsights struct {
 	NoAnswerCount    int64      `json:"no_answer_count"`
 	DownvoteCount    int64      `json:"downvote_count"`
 	TopTags          []TagCount `json:"top_tags"`
+	TopTerms         []TagCount `json:"top_terms"`
+}
+
+var (
+	reHotTerm  = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_.-]{2,31}|[\p{Han}]{2,8}`)
+	hotStopset = map[string]bool{
+		"the": true, "and": true, "for": true, "with": true, "from": true,
+		"this": true, "that": true, "what": true, "how": true, "error": true,
+		"怎么": true, "如何": true, "为什么": true, "什么": true, "请问": true, "一下": true, "报错": true,
+	}
+)
+
+// extractHotTerms 从未命中或点踩的问题文本中提取高频报错/技术热词。
+func extractHotTerms(texts []string, limit int) []TagCount {
+	counts := map[string]int64{}
+	for _, raw := range texts {
+		for _, tok := range reHotTerm.FindAllString(raw, -1) {
+			norm := strings.Trim(tok, ".-_")
+			key := strings.ToLower(norm)
+			if len([]rune(norm)) < 2 || hotStopset[key] {
+				continue
+			}
+			counts[norm]++
+		}
+	}
+	out := make([]TagCount, 0, len(counts))
+	for k, v := range counts {
+		out = append(out, TagCount{Tag: k, Count: v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Tag < out[j].Tag
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
 }
 
 // ToggleUpvote 纯逻辑切换点赞用户列表。
@@ -175,7 +216,7 @@ func (s *Service) Insights(ctx context.Context, actor space.Actor, spaceID uuid.
 	if _, _, err := s.spaces.ResolveAccess(ctx, actor, spaceID); err != nil {
 		return SpaceInsights{}, ErrNotFound
 	}
-	ins := SpaceInsights{TopTags: []TagCount{}}
+	ins := SpaceInsights{TopTags: []TagCount{}, TopTerms: []TagCount{}}
 	_ = s.rt.Pool().QueryRow(ctx, `
 		SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND is_folder = false),
 		       COUNT(*) FILTER (WHERE deleted_at IS NULL AND is_folder = false AND (status = 'deprecated' OR (next_review_at IS NOT NULL AND next_review_at < now())))
@@ -207,6 +248,27 @@ func (s *Service) Insights(ctx context.Context, actor space.Actor, spaceID uuid.
 				ins.TopTags = append(ins.TopTags, tc)
 			}
 		}
+	}
+	qRows, qErr := s.rt.Pool().Query(ctx, `
+		SELECT u.content_md
+		FROM qa_messages m
+		JOIN qa_conversations c ON c.id = m.conversation_id
+		JOIN qa_messages u ON u.conversation_id = m.conversation_id AND u.role = 'user' AND u.created_at <= m.created_at
+		WHERE m.role = 'assistant' AND c.user_id = $1
+		  AND (m.is_no_answer = true OR m.feedback = 'down')
+		ORDER BY m.created_at DESC
+		LIMIT 60
+	`, actor.ID)
+	if qErr == nil {
+		defer qRows.Close()
+		texts := []string{}
+		for qRows.Next() {
+			var content string
+			if err := qRows.Scan(&content); err == nil {
+				texts = append(texts, content)
+			}
+		}
+		ins.TopTerms = extractHotTerms(texts, 12)
 	}
 	return ins, nil
 }
