@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,9 +27,19 @@ import (
 )
 
 const (
-	encMagic       = "SWENC1"
-	encSuffix      = ".enc"
-	policyFileName = "backup_policy.json"
+	encMagic                 = "SWENC1"
+	encSuffix                = ".enc"
+	policyFileName           = "backup_policy.json"
+	maxEncryptedRestoreBytes = int64(128) << 20
+	schedulerTickInterval    = 15 * time.Minute
+	schedulerStartupDelay    = time.Minute
+)
+
+var (
+	// ErrPassphraseRequired 表示尝试恢复加密备份但未提供口令。
+	ErrPassphraseRequired = errors.New("backup passphrase required")
+	// ErrDecryptFailed 表示加密备份解密失败（口令错误或文件损坏）。
+	ErrDecryptFailed = errors.New("backup decryption failed")
 )
 
 // BackupPolicy 保存定时备份、保留份数与异地推送目标（不回显密码/Secret）。
@@ -100,6 +111,151 @@ func DecryptBackupBytes(blob []byte, passphrase string) ([]byte, error) {
 		return nil, err
 	}
 	return gcm.Open(nil, nonce, ct, []byte(encMagic))
+}
+
+// IsEncryptedBackup 通过魔数头判断备份文件是否为 SWENC1 加密格式。
+func IsEncryptedBackup(filePath string) (bool, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	buf := make([]byte, len(encMagic))
+	n, err := io.ReadFull(f, buf)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return n == len(encMagic) && string(buf) == encMagic, nil
+}
+
+// DecryptBackupFileIfNeeded 在恢复前按需解密 SWENC1 加密备份到临时明文归档（限制 128 MiB 防 OOM）。
+func DecryptBackupFileIfNeeded(srcPath, passphrase string) (plainPath string, cleanup bool, err error) {
+	encrypted, err := IsEncryptedBackup(srcPath)
+	if err != nil {
+		return "", false, err
+	}
+	if !encrypted {
+		return srcPath, false, nil
+	}
+	if strings.TrimSpace(passphrase) == "" {
+		return "", false, ErrPassphraseRequired
+	}
+	info, err := os.Stat(srcPath)
+	if err != nil {
+		return "", false, err
+	}
+	if info.Size() > maxEncryptedRestoreBytes {
+		return "", false, fmt.Errorf("%w: encrypted archive exceeds 128 MiB limit", ErrDecryptFailed)
+	}
+	blob, err := os.ReadFile(srcPath)
+	if err != nil {
+		return "", false, err
+	}
+	plain, err := DecryptBackupBytes(blob, passphrase)
+	if err != nil {
+		return "", false, ErrDecryptFailed
+	}
+	tmp, err := os.CreateTemp("", "sw-decrypt-*"+BackupFileSuffix)
+	if err != nil {
+		return "", false, err
+	}
+	if _, err := tmp.Write(plain); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		return "", false, err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmp.Name())
+		return "", false, err
+	}
+	return tmp.Name(), true, nil
+}
+
+func shouldRunScheduled(now, lastRun time.Time, policy BackupPolicy) bool {
+	if !policy.Enabled || policy.IntervalHours < 1 {
+		return false
+	}
+	if lastRun.IsZero() {
+		return true
+	}
+	return now.Sub(lastRun) >= time.Duration(policy.IntervalHours)*time.Hour
+}
+
+func sanitizeBackupErr(err error, secrets ...string) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	for _, sec := range secrets {
+		if sec != "" {
+			msg = strings.ReplaceAll(msg, sec, "[REDACTED]")
+		}
+	}
+	msg = strings.ReplaceAll(msg, "\n", " ")
+	msg = strings.ReplaceAll(msg, "\r", " ")
+	if len(msg) > 240 {
+		msg = msg[:240]
+	}
+	return msg
+}
+
+// StartScheduler 启动进程内轻量定时备份调度器，按 backup_policy.json 自动入队备份任务。
+func (s *Service) StartScheduler(ctx context.Context) {
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(schedulerStartupDelay):
+		}
+		s.tryScheduledBackup(ctx)
+		ticker := time.NewTicker(schedulerTickInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.tryScheduledBackup(ctx)
+			}
+		}
+	}()
+}
+
+func (s *Service) tryScheduledBackup(ctx context.Context) {
+	if s.rt == nil || !s.rt.IsReady() || s.rt.Pool() == nil {
+		return
+	}
+	policy := s.LoadPolicy()
+	if !policy.Enabled || policy.IntervalHours < 1 {
+		return
+	}
+	var activeCount int64
+	if err := s.rt.Pool().QueryRow(ctx, `
+		SELECT COUNT(*) FROM backup_records
+		WHERE trigger_mode = 'scheduled' AND status IN ('pending', 'running')
+	`).Scan(&activeCount); err != nil || activeCount > 0 {
+		return
+	}
+	var lastRun time.Time
+	if err := s.rt.Pool().QueryRow(ctx, `
+		SELECT COALESCE(MAX(created_at), '0001-01-01'::timestamptz)
+		FROM backup_records
+		WHERE trigger_mode = 'scheduled'
+	`).Scan(&lastRun); err != nil {
+		return
+	}
+	if !shouldRunScheduled(time.Now().UTC(), lastRun, policy) {
+		return
+	}
+	if _, err := s.EnqueueScheduled(ctx, CreateOptions{
+		IncludeVectors:    policy.IncludeVectors,
+		IncludeReadableMD: true,
+	}); err != nil {
+		slog.Warn("scheduled backup enqueue failed", "err", sanitizeBackupErr(err))
+	}
 }
 
 // UploadWebDAV 通过 HTTP PUT 推送备份到 WebDAV 目标。

@@ -81,6 +81,7 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) SetupRestore(w http.ResponseWriter, r *http.Request) {
 	var (
 		archivePath string
+		passphrase  string
 		cleanup     bool
 	)
 	ct := r.Header.Get("Content-Type")
@@ -90,13 +91,18 @@ func (h *Handler) SetupRestore(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, r, http.StatusBadRequest, "INVALID_UPLOAD", "备份包上传解析失败或超过上限")
 			return
 		}
-		file, _, err := r.FormFile("file")
+		passphrase = r.FormValue("passphrase")
+		file, header, err := r.FormFile("file")
 		if err != nil {
-			httpx.Error(w, r, http.StatusBadRequest, "MISSING_FILE", "请上传 .sw-backup.tar.gz 备份文件")
+			httpx.Error(w, r, http.StatusBadRequest, "MISSING_FILE", "请上传 .sw-backup.tar.gz 或 .enc 备份文件")
 			return
 		}
 		defer file.Close()
-		tmp, err := os.CreateTemp("", "sw-upload-*"+BackupFileSuffix)
+		suffix := BackupFileSuffix
+		if header != nil && strings.HasSuffix(strings.ToLower(header.Filename), encSuffix) {
+			suffix = BackupFileSuffix + encSuffix
+		}
+		tmp, err := os.CreateTemp("", "sw-upload-*"+suffix)
 		if err != nil {
 			httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "无法创建临时文件")
 			return
@@ -112,15 +118,17 @@ func (h *Handler) SetupRestore(w http.ResponseWriter, r *http.Request) {
 		_ = tmp.Close()
 	} else {
 		var in struct {
-			LocalPath string `json:"local_path"`
+			LocalPath  string `json:"local_path"`
+			Passphrase string `json:"passphrase"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
 			return
 		}
+		passphrase = in.Passphrase
 		name, err := ValidateLocalBackupName(in.LocalPath)
 		if err != nil {
-			httpx.Error(w, r, http.StatusBadRequest, "INVALID_PATH", "仅支持指定 DATA_DIR/backups/ 目录下的 .sw-backup.tar.gz 文件名")
+			httpx.Error(w, r, http.StatusBadRequest, "INVALID_PATH", "仅支持指定 DATA_DIR/backups/ 目录下的 .sw-backup.tar.gz(.enc) 文件名")
 			return
 		}
 		archivePath = filepath.Join(h.svc.BackupDir(), name)
@@ -133,11 +141,15 @@ func (h *Handler) SetupRestore(w http.ResponseWriter, r *http.Request) {
 		defer os.Remove(archivePath)
 	}
 
-	summary, err := h.svc.RestoreFromArchive(r.Context(), archivePath)
+	summary, err := h.svc.RestoreFromArchiveWithPassphrase(r.Context(), archivePath, passphrase)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrAlreadyInitialized):
 			httpx.Error(w, r, http.StatusConflict, "ALREADY_INITIALIZED", "系统已初始化，恢复入口已锁定")
+		case errors.Is(err, ErrPassphraseRequired):
+			httpx.Error(w, r, http.StatusBadRequest, "PASSPHRASE_REQUIRED", "该备份包已加密，请输入解密口令")
+		case errors.Is(err, ErrDecryptFailed):
+			httpx.Error(w, r, http.StatusBadRequest, "DECRYPT_FAILED", "备份包解密失败，请核对解密口令或文件完整性")
 		case errors.Is(err, ErrInvalidArchive):
 			slog.Warn("invalid backup restore attempt", "request_id", httpx.RequestIDFrom(r), "err", err)
 			httpx.Error(w, r, http.StatusBadRequest, "INVALID_ARCHIVE", "备份包校验失败（清单、版本或 SHA-256 不匹配）")

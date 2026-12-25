@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -153,8 +154,17 @@ func (s *Service) List(ctx context.Context) ([]BackupRecord, error) {
 	return out, rows.Err()
 }
 
-// Enqueue 创建 backup_records 记录并在同一事务入队 River 异步打包任务。
+// Enqueue 创建手动 backup_records 记录并在同一事务入队 River 异步打包任务。
 func (s *Service) Enqueue(ctx context.Context, createdBy uuid.UUID, opts CreateOptions) (BackupRecord, error) {
+	return s.enqueue(ctx, &createdBy, "manual", opts)
+}
+
+// EnqueueScheduled 创建定时 backup_records 记录并在同一事务入队 River 异步打包任务。
+func (s *Service) EnqueueScheduled(ctx context.Context, opts CreateOptions) (BackupRecord, error) {
+	return s.enqueue(ctx, nil, "scheduled", opts)
+}
+
+func (s *Service) enqueue(ctx context.Context, createdBy *uuid.UUID, triggerMode string, opts CreateOptions) (BackupRecord, error) {
 	schemaVer, _ := s.currentSchemaVersion(ctx)
 	tx, err := s.rt.Pool().Begin(ctx)
 	if err != nil {
@@ -168,11 +178,11 @@ func (s *Service) Enqueue(ctx context.Context, createdBy uuid.UUID, opts CreateO
 			backup_type, trigger_mode, status, include_vectors, is_encrypted,
 			schema_version, storage_target, created_by
 		)
-		VALUES ('full', 'manual', 'pending', $1, false, $2, 'local', $3)
+		VALUES ('full', $1, 'pending', $2, false, $3, 'local', $4)
 		RETURNING id, backup_type, trigger_mode, status, include_vectors, is_encrypted,
 		          schema_version, storage_key, size_bytes, sha256_checksum, stats,
 		          error_message, created_at, completed_at
-	`, opts.IncludeVectors, schemaVer, createdBy).Scan(
+	`, triggerMode, opts.IncludeVectors, schemaVer, createdBy).Scan(
 		&r.ID, &r.BackupType, &r.TriggerMode, &r.Status, &r.IncludeVectors, &r.IsEncrypted,
 		&r.SchemaVersion, &r.StorageKey, &r.SizeBytes, &r.SHA256Checksum, &r.Stats,
 		&r.ErrorMessage, &r.CreatedAt, &r.CompletedAt,
@@ -249,25 +259,54 @@ func (s *Service) runBackupJob(ctx context.Context, args BackupArgs) error {
 	finalPath := destPath
 	if policy.EncryptPass != "" {
 		raw, rErr := os.ReadFile(destPath)
-		if rErr == nil {
-			if enc, eErr := EncryptBackupBytes(raw, policy.EncryptPass); eErr == nil {
-				encPath := destPath + encSuffix
-				if wErr := os.WriteFile(encPath, enc, 0o600); wErr == nil {
-					_ = os.Remove(destPath)
-					finalPath = encPath
-					finalName = filename + encSuffix
-					isEncrypted = true
-				}
-			}
+		if rErr != nil {
+			_ = os.Remove(destPath)
+			msg := "读取备份包以加密失败: " + sanitizeBackupErr(rErr, policy.EncryptPass)
+			_, _ = s.rt.Pool().Exec(ctx, `UPDATE backup_records SET status = 'failed', error_message = $2 WHERE id = $1`, args.BackupID, msg)
+			return rErr
 		}
+		enc, eErr := EncryptBackupBytes(raw, policy.EncryptPass)
+		if eErr != nil {
+			_ = os.Remove(destPath)
+			msg := "加密备份失败: " + sanitizeBackupErr(eErr, policy.EncryptPass)
+			_, _ = s.rt.Pool().Exec(ctx, `UPDATE backup_records SET status = 'failed', error_message = $2 WHERE id = $1`, args.BackupID, msg)
+			return eErr
+		}
+		encPath := destPath + encSuffix
+		if wErr := os.WriteFile(encPath, enc, 0o600); wErr != nil {
+			_ = os.Remove(destPath)
+			msg := "写入加密备份失败: " + sanitizeBackupErr(wErr, policy.EncryptPass)
+			_, _ = s.rt.Pool().Exec(ctx, `UPDATE backup_records SET status = 'failed', error_message = $2 WHERE id = $1`, args.BackupID, msg)
+			return wErr
+		}
+		_ = os.Remove(destPath)
+		finalPath = encPath
+		finalName = filename + encSuffix
+		isEncrypted = true
 	}
+
+	var warnMsg *string
 	if policy.RemoteType == "webdav" && policy.RemoteEndpoint != "" {
-		if data, rErr := os.ReadFile(finalPath); rErr == nil {
-			_ = UploadWebDAV(ctx, policy.RemoteEndpoint, policy.RemoteAccessKey, policy.RemoteSecretKey, finalName, data)
+		data, rErr := os.ReadFile(finalPath)
+		if rErr != nil {
+			w := "本地备份已完成，但读取文件推送 WebDAV 失败: " + sanitizeBackupErr(rErr, policy.RemoteSecretKey, policy.EncryptPass)
+			warnMsg = &w
+			slog.Warn("backup webdav read failed", "backup_id", args.BackupID, "err", sanitizeBackupErr(rErr, policy.RemoteSecretKey, policy.EncryptPass))
+		} else if uErr := UploadWebDAV(ctx, policy.RemoteEndpoint, policy.RemoteAccessKey, policy.RemoteSecretKey, finalName, data); uErr != nil {
+			w := "本地备份已完成，但 WebDAV 推送失败: " + sanitizeBackupErr(uErr, policy.RemoteSecretKey, policy.EncryptPass)
+			warnMsg = &w
+			slog.Warn("backup webdav upload failed", "backup_id", args.BackupID, "err", sanitizeBackupErr(uErr, policy.RemoteSecretKey, policy.EncryptPass))
 		}
 	} else if policy.RemoteType == "s3" && policy.RemoteEndpoint != "" && policy.RemoteBucket != "" {
-		if data, rErr := os.ReadFile(finalPath); rErr == nil {
-			_ = UploadS3SigV4(ctx, policy.RemoteEndpoint, policy.RemoteBucket, policy.RemoteRegion, policy.RemoteAccessKey, policy.RemoteSecretKey, finalName, data)
+		data, rErr := os.ReadFile(finalPath)
+		if rErr != nil {
+			w := "本地备份已完成，但读取文件推送 S3 失败: " + sanitizeBackupErr(rErr, policy.RemoteSecretKey, policy.EncryptPass)
+			warnMsg = &w
+			slog.Warn("backup s3 read failed", "backup_id", args.BackupID, "err", sanitizeBackupErr(rErr, policy.RemoteSecretKey, policy.EncryptPass))
+		} else if uErr := UploadS3SigV4(ctx, policy.RemoteEndpoint, policy.RemoteBucket, policy.RemoteRegion, policy.RemoteAccessKey, policy.RemoteSecretKey, finalName, data); uErr != nil {
+			w := "本地备份已完成，但 S3 推送失败: " + sanitizeBackupErr(uErr, policy.RemoteSecretKey, policy.EncryptPass)
+			warnMsg = &w
+			slog.Warn("backup s3 upload failed", "backup_id", args.BackupID, "err", sanitizeBackupErr(uErr, policy.RemoteSecretKey, policy.EncryptPass))
 		}
 	}
 	s.RotateLocalBackups(policy.RetentionCount)
@@ -280,9 +319,9 @@ func (s *Service) runBackupJob(ctx context.Context, args BackupArgs) error {
 	_, err = s.rt.Pool().Exec(ctx, `
 		UPDATE backup_records
 		SET status = 'ready', storage_key = $2, size_bytes = $3, sha256_checksum = $4,
-		    stats = $5, is_encrypted = $6, completed_at = now(), error_message = NULL
+		    stats = $5, is_encrypted = $6, completed_at = now(), error_message = $7
 		WHERE id = $1
-	`, args.BackupID, finalName, size, checksum, statsJSON, isEncrypted)
+	`, args.BackupID, finalName, size, checksum, statsJSON, isEncrypted, warnMsg)
 	return err
 }
 
@@ -527,6 +566,11 @@ func (s *Service) writeAssets(tw *tar.Writer) ([]FileEntry, error) {
 
 // RestoreFromArchive 仅在未初始化（users 表为空）状态下校验并恢复 .sw-backup.tar.gz。
 func (s *Service) RestoreFromArchive(ctx context.Context, archivePath string) (RestoreSummary, error) {
+	return s.RestoreFromArchiveWithPassphrase(ctx, archivePath, "")
+}
+
+// RestoreFromArchiveWithPassphrase 支持恢复明文 .sw-backup.tar.gz 或 SWENC1 加密 .enc 备份包。
+func (s *Service) RestoreFromArchiveWithPassphrase(ctx context.Context, archivePath, passphrase string) (RestoreSummary, error) {
 	var userCount int64
 	if err := s.rt.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&userCount); err != nil {
 		return RestoreSummary{}, err
@@ -535,13 +579,21 @@ func (s *Service) RestoreFromArchive(ctx context.Context, archivePath string) (R
 		return RestoreSummary{}, ErrAlreadyInitialized
 	}
 
+	plainPath, cleanupPlain, err := DecryptBackupFileIfNeeded(archivePath, passphrase)
+	if err != nil {
+		return RestoreSummary{}, err
+	}
+	if cleanupPlain {
+		defer os.Remove(plainPath)
+	}
+
 	extractDir, err := os.MkdirTemp("", "sw-restore-*")
 	if err != nil {
 		return RestoreSummary{}, err
 	}
 	defer os.RemoveAll(extractDir)
 
-	if err := extractArchiveSafely(archivePath, extractDir); err != nil {
+	if err := extractArchiveSafely(plainPath, extractDir); err != nil {
 		return RestoreSummary{}, fmt.Errorf("%w: %v", ErrInvalidArchive, err)
 	}
 

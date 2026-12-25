@@ -3,10 +3,14 @@ package backup
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEncryptAndDecryptBackup(t *testing.T) {
@@ -49,5 +53,62 @@ func TestUploadS3SigV4AndWebDAV(t *testing.T) {
 	}
 	if !strings.HasPrefix(authHeader, "Basic ") {
 		t.Fatalf("missing Basic header: %q", authHeader)
+	}
+}
+
+func TestDecryptBackupFileIfNeeded(t *testing.T) {
+	dir := t.TempDir()
+	plain := []byte("fake-tar-gz-bytes")
+	plainPath := filepath.Join(dir, "plain.sw-backup.tar.gz")
+	if err := os.WriteFile(plainPath, plain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gotPath, cleanup, err := DecryptBackupFileIfNeeded(plainPath, "")
+	if err != nil || cleanup || gotPath != plainPath {
+		t.Fatalf("plain path got=(%q,%v,%v)", gotPath, cleanup, err)
+	}
+
+	enc, err := EncryptBackupBytes(plain, "pass-1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encPath := filepath.Join(dir, "enc.sw-backup.tar.gz.enc")
+	if err := os.WriteFile(encPath, enc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := DecryptBackupFileIfNeeded(encPath, ""); !errors.Is(err, ErrPassphraseRequired) {
+		t.Fatalf("empty pass err=%v, want ErrPassphraseRequired", err)
+	}
+	if _, _, err := DecryptBackupFileIfNeeded(encPath, "bad-pass"); !errors.Is(err, ErrDecryptFailed) {
+		t.Fatalf("bad pass err=%v, want ErrDecryptFailed", err)
+	}
+	decPath, decCleanup, err := DecryptBackupFileIfNeeded(encPath, "pass-1234")
+	if err != nil || !decCleanup {
+		t.Fatalf("decrypt got=(%q,%v,%v)", decPath, decCleanup, err)
+	}
+	defer os.Remove(decPath)
+	decBytes, err := os.ReadFile(decPath)
+	if err != nil || !bytes.Equal(decBytes, plain) {
+		t.Fatalf("decrypted mismatch: %q err=%v", decBytes, err)
+	}
+}
+
+func TestShouldRunScheduledAndSanitizeErr(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	if shouldRunScheduled(now, time.Time{}, BackupPolicy{Enabled: false, IntervalHours: 24}) {
+		t.Fatal("disabled policy should not run")
+	}
+	if !shouldRunScheduled(now, time.Time{}, BackupPolicy{Enabled: true, IntervalHours: 24}) {
+		t.Fatal("enabled policy with zero lastRun should run")
+	}
+	if shouldRunScheduled(now, now.Add(-2*time.Hour), BackupPolicy{Enabled: true, IntervalHours: 24}) {
+		t.Fatal("recent run should not re-trigger")
+	}
+	if !shouldRunScheduled(now, now.Add(-25*time.Hour), BackupPolicy{Enabled: true, IntervalHours: 24}) {
+		t.Fatal("elapsed run should trigger")
+	}
+	sanitized := sanitizeBackupErr(errors.New("upload failed key=my-secret-value\nretry"), "my-secret-value")
+	if strings.Contains(sanitized, "my-secret-value") || strings.Contains(sanitized, "\n") {
+		t.Fatalf("unsanitized error: %q", sanitized)
 	}
 }

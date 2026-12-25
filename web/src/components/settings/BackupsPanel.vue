@@ -10,6 +10,7 @@ type BackupRecord = {
   trigger_mode: string
   status: 'pending' | 'running' | 'ready' | 'failed'
   include_vectors: boolean
+  is_encrypted: boolean
   schema_version: number
   storage_key: string | null
   size_bytes: number
@@ -171,8 +172,9 @@ onMounted(() => void load())
 
       <section class="card">
         <strong>定时 / 加密 / 异地推送策略（S3 · MinIO · R2 · WebDAV）</strong>
-        <label class="chk"><input v-model="policy.enabled" type="checkbox" /> 启用保留份数轮转策略</label>
+        <label class="chk"><input v-model="policy.enabled" type="checkbox" /> 启用定时自动备份与保留份数轮转</label>
         <div class="pol-grid">
+          <label>备份间隔（小时）<input v-model.number="policy.interval_hours" type="number" min="1" max="720" /></label>
           <label>保留份数<input v-model.number="policy.retention_count" type="number" min="1" max="100" /></label>
           <label>加密口令（AES-256-GCM，{{ hasEncryptPass ? '已设置，留空保留' : '留空不加密' }}）<input v-model="policy.encrypt_passphrase" type="password" placeholder="可选备份加密密码" /></label>
           <label>异地目标
@@ -204,9 +206,10 @@ onMounted(() => void load())
               Schema v{{ rec.schema_version }} · {{ formatBytes(rec.size_bytes) }} ·
               {{ new Date(rec.created_at).toLocaleString() }}
               <template v-if="rec.include_vectors"> · 含向量</template>
+              <template v-if="rec.is_encrypted"> · AES-256-GCM 加密</template>
             </p>
             <p v-if="rec.sha256_checksum" class="meta"><code>SHA-256: {{ rec.sha256_checksum }}</code></p>
-            <p v-if="rec.error_message" class="err-inline">{{ rec.error_message }}</p>
+            <p v-if="rec.error_message" :class="rec.status === 'ready' ? 'warn-inline' : 'err-inline'">{{ rec.error_message }}</p>
           </div>
           <button v-if="rec.status === 'ready'" type="button" class="ghost" @click="download(rec)">
             <Download :size="14" />
@@ -231,6 +234,7 @@ h1 { margin: 0 0 6px; font-size: 22px; }
 .list { display: grid; gap: 10px; }
 .meta { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); word-break: break-all; }
 .err-inline { margin: 6px 0 0; font-size: 12px; color: #f87171; }
+.warn-inline { margin: 6px 0 0; font-size: 12px; color: var(--accent-warning); }
 .pill { margin-left: 8px; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg-elevated); }
 .pill.ready { color: var(--accent-success); }
 .pill.failed { color: #f87171; }

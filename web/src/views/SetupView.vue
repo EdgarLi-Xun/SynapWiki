@@ -26,6 +26,7 @@ const router = useRouter()
 const tab = ref<'init' | 'restore'>('init')
 const restoreFile = ref<File | null>(null)
 const restoreLocalPath = ref('')
+const restorePassphrase = ref('')
 const restoreBusy = ref(false)
 const restoreSummary = ref<RestoreSummary | null>(null)
 const step = ref(1)
@@ -187,14 +188,20 @@ async function submitRestore() {
     if (restoreFile.value) {
       const form = new FormData()
       form.append('file', restoreFile.value)
+      if (restorePassphrase.value) {
+        form.append('passphrase', restorePassphrase.value)
+      }
       summary = await api<RestoreSummary>('/api/v1/setup/restore', { method: 'POST', body: form })
     } else if (restoreLocalPath.value.trim()) {
       summary = await api<RestoreSummary>('/api/v1/setup/restore', {
         method: 'POST',
-        body: JSON.stringify({ local_path: restoreLocalPath.value.trim() }),
+        body: JSON.stringify({
+          local_path: restoreLocalPath.value.trim(),
+          passphrase: restorePassphrase.value || undefined,
+        }),
       })
     } else {
-      error.value = '请上传 .sw-backup.tar.gz 文件或输入 DATA_DIR/backups/ 下的文件名'
+      error.value = '请上传 .sw-backup.tar.gz / .enc 文件或输入 DATA_DIR/backups/ 下的文件名'
       return
     }
     restoreSummary.value = summary
@@ -222,8 +229,9 @@ async function submitRestore() {
         <p v-else-if="auth.initialized && !restoreSummary" class="muted">当前数据库已初始化，恢复入口已锁定，请直接前往登录。</p>
         <template v-else>
           <p class="muted">仅未初始化数据库开放。校验 manifest 与逐文件 SHA-256 后批量灌库并自动入队重建向量索引。</p>
-          <label>上传备份包（.sw-backup.tar.gz）<input type="file" accept=".gz,.tar.gz" @change="onRestoreFileChange" /></label>
+          <label>上传备份包（.sw-backup.tar.gz 或 .enc）<input type="file" accept=".gz,.tar.gz,.enc" @change="onRestoreFileChange" /></label>
           <label>或指定服务器 DATA_DIR/backups/ 内的文件名<input v-model="restoreLocalPath" placeholder="synapwiki-20261225-xxxxxx.sw-backup.tar.gz" /></label>
+          <label>解密口令（恢复加密备份 .enc 时必填）<input v-model="restorePassphrase" type="password" placeholder="明文备份留空" /></label>
           <div v-if="restoreSummary" class="probe">
             <p>恢复完成（Schema v{{ restoreSummary.schema_version }}，恢复附件 {{ restoreSummary.assets_restored }} 个，入队重建向量 {{ restoreSummary.reindex_queued }} 篇）。</p>
             <p>表行数：{{ Object.entries(restoreSummary.row_counts).map(([k, v]) => `${k}=${v}`).join(', ') }}</p>

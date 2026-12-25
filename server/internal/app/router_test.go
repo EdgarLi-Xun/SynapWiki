@@ -86,7 +86,7 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 		Collab:     collab.NewHandler(collab.NewService(rt, spaceSvc, docSvc)),
 		GitSync:    gitsync.NewHandler(gitsync.NewService(rt, spaceSvc, impSvc, cfg)),
 		DocRequest: docrequest.NewHandler(docrequest.NewService(rt, spaceSvc)),
-		Bot:        bot.NewHandler(retrieverSvc, roadmapSvc),
+		Bot:        bot.NewHandler(retrieverSvc, roadmapSvc, modelSvc),
 	}), rt
 }
 

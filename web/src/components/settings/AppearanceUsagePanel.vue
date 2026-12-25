@@ -69,9 +69,14 @@ function applyTypography() {
   notice.value = '界面密度与等宽字体已应用'
 }
 
-function applyShiki() {
+async function applyShiki() {
   theme.setShikiThemes(shikiLight.value, shikiDark.value)
-  notice.value = '代码块高亮主题已更新'
+  try {
+    await theme.syncToServer()
+    notice.value = '代码块高亮主题已保存并同步'
+  } catch {
+    notice.value = '代码块高亮主题已在本地生效'
+  }
 }
 
 onMounted(() => void loadUsage())

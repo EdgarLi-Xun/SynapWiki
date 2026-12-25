@@ -75,6 +75,8 @@ func main() {
 		slog.Info("bootstrap mode: open /setup to configure PostgreSQL", "setup_token", runtime.SetupToken())
 	}
 
+	backupSvc.StartScheduler(ctx)
+
 	authHandler := auth.NewHandler(auth.NewService(runtime, cfg), runtime, cfg.CookieSecure, cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
 	spaceSvc := space.NewService(runtime)
 	spaceHandler := space.NewHandler(spaceSvc)
@@ -121,7 +123,7 @@ func main() {
 			Collab:     collab.NewHandler(collabSvc),
 			GitSync:    gitsync.NewHandler(gitsync.NewService(runtime, spaceSvc, impSvc, cfg)),
 			DocRequest: docrequest.NewHandler(docrequest.NewService(runtime, spaceSvc)),
-			Bot:        bot.NewHandler(retrieverSvc, roadmapSvc),
+			Bot:        bot.NewHandler(retrieverSvc, roadmapSvc, modelSvc),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

@@ -39,6 +39,10 @@ function writeCookie(name: string, value: string) {
   document.cookie = `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=31536000; SameSite=Lax`
 }
 
+function isSafeThemeName(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9-]{2,40}$/.test(value)
+}
+
 export const useThemeStore = defineStore('theme', () => {
   const mode = ref<ThemeMode>(readMode())
   const preset = ref<ThemePreset>(readPreset())
@@ -93,6 +97,8 @@ export const useThemeStore = defineStore('theme', () => {
           mode: mode.value,
           preset: preset.value,
           accent_hex: accentHex.value || PRESET_ACCENT[preset.value],
+          shiki_light: shikiLight.value,
+          shiki_dark: shikiDark.value,
         },
       }),
     })
@@ -110,6 +116,14 @@ export const useThemeStore = defineStore('theme', () => {
       accentHex.value = theme.accent_hex
     } else {
       accentHex.value = ''
+    }
+    if (isSafeThemeName(theme.shiki_light)) {
+      shikiLight.value = theme.shiki_light
+      localStorage.setItem('shiki_light', theme.shiki_light)
+    }
+    if (isSafeThemeName(theme.shiki_dark)) {
+      shikiDark.value = theme.shiki_dark
+      localStorage.setItem('shiki_dark', theme.shiki_dark)
     }
     apply()
   }
