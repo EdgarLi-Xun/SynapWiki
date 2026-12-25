@@ -10,9 +10,11 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/backup"
+	"github.com/synapwiki/synapwiki/server/internal/collab"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
+	"github.com/synapwiki/synapwiki/server/internal/gitsync"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
 	"github.com/synapwiki/synapwiki/server/internal/mcp"
 	"github.com/synapwiki/synapwiki/server/internal/media"
@@ -28,6 +30,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/snippet"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 	"github.com/synapwiki/synapwiki/server/internal/inbox"
+	"github.com/synapwiki/synapwiki/server/internal/template"
 )
 
 func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
@@ -53,6 +56,7 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 	if err != nil {
 		t.Fatalf("backup: %v", err)
 	}
+	impSvc := importer.NewService(rt, spaceSvc, docSvc)
 	return NewRouter(cfg, rt, Handlers{
 		Auth:       handler,
 		Space:      space.NewHandler(spaceSvc),
@@ -62,7 +66,7 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 		Search:     retriever.NewHandler(retrieverSvc),
 		QA:         qa.NewHandler(qa.NewService(rt, modelSvc, retrieverSvc)),
 		Roadmap:    roadmap.NewHandler(roadmap.NewService(rt, spaceSvc)),
-		Import:     importer.NewHandler(importer.NewService(rt, spaceSvc, docSvc)),
+		Import:     importer.NewHandler(impSvc),
 		Export:     exporter.NewHandler(exporter.NewService(rt, spaceSvc, docSvc, store)),
 		Share:      share.NewHandler(share.NewService(rt, spaceSvc, cfg), false),
 		PublicSite: publicsite.NewHandler(rt, cfg, store),
@@ -72,6 +76,9 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 		Inbox:      inbox.NewHandler(inbox.NewService(rt, docSvc, modelSvc)),
 		Snippet:    snippet.NewHandler(snippet.NewService(rt, spaceSvc)),
 		Media:      media.NewHandler(media.NewService(rt, spaceSvc, store, modelSvc)),
+		Template:   template.NewHandler(template.NewService(rt, spaceSvc)),
+		Collab:     collab.NewHandler(collab.NewService(rt, spaceSvc, docSvc)),
+		GitSync:    gitsync.NewHandler(gitsync.NewService(rt, spaceSvc, impSvc, cfg)),
 	}), rt
 }
 

@@ -14,9 +14,11 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/backup"
+	"github.com/synapwiki/synapwiki/server/internal/collab"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
+	"github.com/synapwiki/synapwiki/server/internal/gitsync"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
 	"github.com/synapwiki/synapwiki/server/internal/inbox"
@@ -33,6 +35,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/share"
 	"github.com/synapwiki/synapwiki/server/internal/snippet"
 	"github.com/synapwiki/synapwiki/server/internal/space"
+	"github.com/synapwiki/synapwiki/server/internal/template"
 	"github.com/synapwiki/synapwiki/server/internal/webui"
 )
 
@@ -56,6 +59,9 @@ type Handlers struct {
 	Inbox      *inbox.Handler
 	Snippet    *snippet.Handler
 	Media      *media.Handler
+	Template   *template.Handler
+	Collab     *collab.Handler
+	GitSync    *gitsync.Handler
 }
 
 // NewRouter 组装 API、公开站 SSR、MCP Server 与内嵌 SPA。
@@ -87,6 +93,7 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 			r.Post("/auth/refresh", h.Auth.Refresh)
 			r.With(authLimiter.Limit).Post("/auth/register", h.Auth.Register)
 			r.With(authLimiter.Limit).Post("/public/shares/{token}/verify", h.Share.VerifyPublic)
+			r.With(authLimiter.Limit).Post("/webhooks/git/{repoId}", h.GitSync.Webhook)
 
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.RequireJWT(cfg.JWTSecret))
@@ -102,6 +109,10 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Post("/spaces/{id}/members", h.Space.AddMember)
 				r.Delete("/spaces/{id}/members/{userId}", h.Space.RemoveMember)
 				r.Get("/spaces/{id}/tree", h.Doc.Tree)
+				r.Get("/spaces/{id}/database", h.Collab.DatabaseQuery)
+				r.Get("/spaces/{id}/git-sync", h.GitSync.List)
+				r.Post("/spaces/{id}/git-sync", h.GitSync.Create)
+				r.Delete("/git-sync/{repoId}", h.GitSync.Delete)
 				r.Post("/spaces/{id}/documents", h.Doc.Create)
 				r.Post("/spaces/{id}/import/files", h.Import.ImportFiles)
 				r.Post("/spaces/{id}/import/url", h.Import.ImportURL)
@@ -128,6 +139,19 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Post("/documents/{id}/scan", h.Doc.Scan)
 				r.Post("/documents/{id}/verify", h.Doc.Verify)
 				r.Post("/documents/{id}/deprecate", h.Doc.Deprecate)
+				r.Post("/documents/{id}/links/sync", h.Collab.SyncLinks)
+				r.Get("/documents/{id}/backlinks", h.Collab.Backlinks)
+				r.Get("/documents/{id}/revisions", h.Collab.ListRevisions)
+				r.Post("/documents/{id}/revisions", h.Collab.CreateRevision)
+				r.Get("/documents/{id}/revisions/{revId}/diff", h.Collab.DiffRevision)
+				r.Post("/documents/{id}/revisions/{revId}/rollback", h.Collab.RollbackRevision)
+				r.Get("/documents/{id}/comments", h.Collab.ListComments)
+				r.Post("/documents/{id}/comments", h.Collab.CreateComment)
+				r.Post("/comments/{id}/resolve", h.Collab.ResolveComment)
+				r.Get("/templates", h.Template.List)
+				r.Post("/templates", h.Template.Create)
+				r.Delete("/templates/{id}", h.Template.Delete)
+				r.Post("/templates/preview", h.Template.RenderPreview)
 				r.Get("/documents/{id}/export", h.Export.ExportDocument)
 				r.Get("/share-links", h.Share.List)
 				r.Post("/share-links", h.Share.Create)

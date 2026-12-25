@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { BookOpen, Bot, Download, FolderTree, HelpCircle, Inbox, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Terminal, Upload, X } from 'lucide-vue-next'
+import { BookOpen, Bot, Download, FileCode2, FolderTree, HelpCircle, History, Inbox, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
@@ -17,6 +17,9 @@ import ImportModal from '../components/modals/ImportModal.vue'
 import ShareModal from '../components/modals/ShareModal.vue'
 import SecretScanModal, { type SecretScanResult } from '../components/modals/SecretScanModal.vue'
 import InboxModal from '../components/modals/InboxModal.vue'
+import TemplatesModal from '../components/modals/TemplatesModal.vue'
+import RevisionsModal from '../components/modals/RevisionsModal.vue'
+import DocCollabSection from '../components/doc-collab/DocCollabSection.vue'
 
 type DocumentDetail = {
   id: string
@@ -53,6 +56,8 @@ const qaOpen = ref(true)
 const tocOpen = ref(true)
 const paletteOpen = ref(false)
 const inboxOpen = ref(false)
+const templatesOpen = ref(false)
+const revisionsOpen = ref(false)
 const importOpen = ref(false)
 const shareOpen = ref(false)
 const shareTarget = ref<'space' | 'document'>('space')
@@ -393,6 +398,8 @@ async function publishDoc(bypassSecretScan = false) {
       method: 'POST',
       body: JSON.stringify({ bypass_secret_scan: bypassSecretScan }),
     })
+    void api(`/api/v1/documents/${current.value.id}/revisions`, { method: 'POST', body: JSON.stringify({ note: '发布快照' }) }).catch(() => {})
+    void api(`/api/v1/documents/${current.value.id}/links/sync`, { method: 'POST' }).catch(() => {})
     await loadTree()
   } catch (err) {
     if (err instanceof ApiClientError && err.code === 'SECRET_DETECTED' && err.details) {
@@ -629,6 +636,9 @@ async function createInvite() {
         <RouterLink to="/app/snippets" class="icon" title="命令与代码片段库">
           <Terminal :size="16" />
         </RouterLink>
+        <RouterLink to="/app/database" class="icon" title="Frontmatter 数据库与看板视图">
+          <Table2 :size="16" />
+        </RouterLink>
         <RouterLink to="/app/settings" class="badge badge-link" :class="modelBadge.cls">{{ modelBadge.label }}</RouterLink>
         <RouterLink to="/app/settings" class="icon" title="系统设置与模型管理">
           <Settings :size="16" />
@@ -659,6 +669,14 @@ async function createInvite() {
       <span>{{ view === 'roadmap' ? '学习路线图' : current?.title || '工作台' }}</span>
       <span class="spacer" />
       <span v-if="hasActiveDoc" class="muted">{{ saveState }}</span>
+      <button v-if="spaces.currentId" type="button" class="ghost" @click="templatesOpen = true">
+        <FileCode2 :size="14" />
+        模板
+      </button>
+      <button v-if="hasActiveDoc" type="button" class="ghost" @click="revisionsOpen = true">
+        <History :size="14" />
+        版本
+      </button>
       <button v-if="spaces.currentId" type="button" class="ghost" @click="importOpen = true">
         <Upload :size="14" />
         导入
@@ -801,6 +819,7 @@ async function createInvite() {
           </div>
           <p v-if="current.index_error" class="index-error">索引提示：{{ current.index_error }}</p>
           <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" />
+          <DocCollabSection :doc-id="current.id" @open-doc="openDoc" />
         </template>
         <div v-else class="empty-workspace">
           <h2>选择或新建一篇文档</h2>
@@ -879,6 +898,19 @@ async function createInvite() {
       :space-id="spaces.currentId"
       @close="inboxOpen = false"
       @archived-doc="onSavedNote"
+    />
+    <TemplatesModal
+      :open="templatesOpen"
+      :space-id="spaces.currentId"
+      :space-name="currentName"
+      @close="templatesOpen = false"
+      @created="onSavedNote"
+    />
+    <RevisionsModal
+      :open="revisionsOpen"
+      :doc-id="current?.id"
+      @close="revisionsOpen = false"
+      @rolled-back="current && openDoc(current.id)"
     />
   </div>
 </template>
