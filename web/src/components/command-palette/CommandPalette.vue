@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
-import { Bot, FileText, Loader2, Search, Terminal, X } from 'lucide-vue-next'
+import { Bot, FilePlus2, FileText, Loader2, Search, Terminal, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 
 type SnippetHit = { id: string; title: string; language: string; command_template: string }
@@ -40,6 +40,8 @@ const docTypeFilter = ref('')
 const onlyCurrentSpace = ref(false)
 const loading = ref(false)
 const error = ref('')
+const requestNotice = ref('')
+const requestBusy = ref(false)
 const result = ref<SearchResult | null>(null)
 const snippetHits = ref<SnippetHit[]>([])
 const activeIndex = ref(0)
@@ -67,10 +69,12 @@ async function runSearch() {
     result.value = null
     snippetHits.value = []
     error.value = ''
+    requestNotice.value = ''
     return
   }
   loading.value = true
   error.value = ''
+  requestNotice.value = ''
   try {
     const [res, snips] = await Promise.all([
       api<SearchResult>('/api/v1/search', {
@@ -136,6 +140,25 @@ function askWithAI() {
   emit('close')
 }
 
+async function createDocRequest() {
+  const q = query.value.trim()
+  if (!q || !props.currentSpaceId || requestBusy.value) return
+  requestBusy.value = true
+  error.value = ''
+  requestNotice.value = ''
+  try {
+    await api(`/api/v1/spaces/${props.currentSpaceId}/doc-requests`, {
+      method: 'POST',
+      body: JSON.stringify({ title: q, description: `检索无果时从 Cmd+K 发起：${q}` }),
+    })
+    requestNotice.value = `已发起求补档「${q}」，可在「求补档」页面查看或催更。`
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : '发起求补档失败'
+  } finally {
+    requestBusy.value = false
+  }
+}
+
 function copySnippetHit(s: SnippetHit) {
   void navigator.clipboard?.writeText(s.command_template)
   void api(`/api/v1/snippets/${s.id}/use`, { method: 'POST' }).catch(() => {})
@@ -182,10 +205,17 @@ function copySnippetHit(s: SnippetHit) {
           </div>
           <div v-else-if="result && !result.items.length && !loading" class="hint-empty">
             <p>未检索到匹配内容。</p>
-            <button type="button" class="ask-btn" @click="askWithAI">
-              <Bot :size="14" />
-              向 AI 助手提问「{{ query.trim() }}」
-            </button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+              <button type="button" class="ask-btn" @click="askWithAI">
+                <Bot :size="14" />
+                向 AI 助手提问「{{ query.trim() }}」
+              </button>
+              <button v-if="currentSpaceId" type="button" class="ask-btn" :disabled="requestBusy" @click="createDocRequest">
+                <FilePlus2 :size="14" />
+                {{ requestBusy ? '提交中…' : `求补档「${query.trim()}」` }}
+              </button>
+            </div>
+            <p v-if="requestNotice" style="color:var(--accent-success);margin:0">{{ requestNotice }}</p>
           </div>
           <button
             v-for="(item, idx) in result?.items ?? []"

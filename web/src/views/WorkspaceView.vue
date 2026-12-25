@@ -23,6 +23,7 @@ import DocCollabSection from '../components/doc-collab/DocCollabSection.vue'
 
 type DocumentDetail = {
   id: string
+  space_id: string
   title: string
   content_md: string
   status: string
@@ -287,6 +288,25 @@ async function loadTree() {
     nodes.value = await api<TreeNode[]>(`/api/v1/spaces/${spaces.currentId}/tree${query}`)
   } catch (err) {
     reportError(err, '加载目录树失败')
+  }
+}
+
+async function openWikiLink(target: string) {
+  const key = target.trim().toLowerCase()
+  if (!key || !current.value) return
+  let match = nodes.value.find((n) => !n.is_folder && (n.title.toLowerCase() === key || (n.slug || '').toLowerCase() === key))
+  if (!match) {
+    try {
+      const fullTree = await api<TreeNode[]>(`/api/v1/spaces/${current.value.space_id}/tree`)
+      match = fullTree.find((n) => !n.is_folder && (n.title.toLowerCase() === key || (n.slug || '').toLowerCase() === key))
+    } catch {
+      match = undefined
+    }
+  }
+  if (match) {
+    await openDoc(match.id)
+  } else {
+    actionError.value = `未找到双链目标文档「${target}」`
   }
 }
 
@@ -828,7 +848,7 @@ async function createInvite() {
             <button type="button" class="meta-btn" @click="verifyFreshness">验证仍有效</button>
           </div>
           <p v-if="current.index_error" class="index-error">索引提示：{{ current.index_error }}</p>
-          <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" />
+          <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" :space-id="current.space_id" @wikilink="openWikiLink" />
           <DocCollabSection :doc-id="current.id" @open-doc="openDoc" />
         </template>
         <div v-else class="empty-workspace">

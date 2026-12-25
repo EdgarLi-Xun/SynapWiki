@@ -192,7 +192,7 @@ func (w *IndexDocWorker) Work(ctx context.Context, job *river.Job[IndexDocArgs])
 			return err
 		}
 		defer tx.Rollback(ctx)
-		if _, err := tx.Exec(ctx, `DELETE FROM document_chunks WHERE document_id = $1`, docID); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM document_chunks WHERE document_id = $1 AND chunk_kind <> 'ocr_image'`, docID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -229,7 +229,7 @@ func (w *IndexDocWorker) Work(ctx context.Context, job *river.Job[IndexDocArgs])
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := tx.Exec(ctx, `DELETE FROM document_chunks WHERE document_id = $1`, docID); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM document_chunks WHERE document_id = $1 AND chunk_kind <> 'ocr_image'`, docID); err != nil {
 		return err
 	}
 	for i, ch := range parsed.Chunks {

@@ -38,11 +38,15 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusOK, items)
 }
 
-// Create 触发异步全量流式备份（仅管理员）。
+// Create 触发异步全量、单空间或恢复前快照备份（仅管理员）。
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	var opts CreateOptions
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&opts)
+	}
+	if _, _, err := normalizeBackupType(opts); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_BACKUP_TYPE", "备份类型参数无效（单空间备份必须指定 scope_space_id）")
+		return
 	}
 	user, _ := middleware.UserFrom(r.Context())
 	rec, err := h.svc.Enqueue(r.Context(), user.ID, opts)

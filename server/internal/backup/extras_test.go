@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestEncryptAndDecryptBackup(t *testing.T) {
@@ -110,5 +112,30 @@ func TestShouldRunScheduledAndSanitizeErr(t *testing.T) {
 	sanitized := sanitizeBackupErr(errors.New("upload failed key=my-secret-value\nretry"), "my-secret-value")
 	if strings.Contains(sanitized, "my-secret-value") || strings.Contains(sanitized, "\n") {
 		t.Fatalf("unsanitized error: %q", sanitized)
+	}
+}
+
+func TestSpaceBackupScopingAndNormalizeType(t *testing.T) {
+	sid := uuid.New()
+	if bt, sp, err := normalizeBackupType(CreateOptions{}); err != nil || bt != "full" || sp != nil {
+		t.Fatalf("default got=(%q,%v,%v)", bt, sp, err)
+	}
+	if bt, sp, err := normalizeBackupType(CreateOptions{ScopeSpaceID: &sid}); err != nil || bt != "space" || sp == nil {
+		t.Fatalf("space got=(%q,%v,%v)", bt, sp, err)
+	}
+	if _, _, err := normalizeBackupType(CreateOptions{BackupType: "space"}); err == nil {
+		t.Fatal("space backup without scope_space_id should fail")
+	}
+	if bt, _, err := normalizeBackupType(CreateOptions{BackupType: "pre_restore_snapshot"}); err != nil || bt != "pre_restore_snapshot" {
+		t.Fatalf("pre_restore_snapshot got=(%q,%v)", bt, err)
+	}
+	if w, skip := spaceTableQuery("documents", &sid); skip || !strings.Contains(w, "space_id = $1") {
+		t.Fatalf("documents scope=(%q,%v)", w, skip)
+	}
+	if _, skip := spaceTableQuery("api_tokens", &sid); !skip {
+		t.Fatal("api_tokens should be skipped in space backup")
+	}
+	if w, skip := spaceTableQuery("api_tokens", nil); skip || w != "" {
+		t.Fatalf("full backup api_tokens=(%q,%v)", w, skip)
 	}
 }

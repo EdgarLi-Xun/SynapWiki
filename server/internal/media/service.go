@@ -15,12 +15,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/pgvector/pgvector-go"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
+	ragworker "github.com/synapwiki/synapwiki/server/internal/rag/worker"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -49,27 +51,27 @@ func NewService(rt *runtime.Runtime, spaces *space.Service, store storage.Store,
 	}
 }
 
-// ExtractAssetOCR 对已有附件执行 VLM 文字/架构描述提取并写入 media_assets。
-func (s *Service) ExtractAssetOCR(ctx context.Context, actor space.Actor, assetID uuid.UUID) (string, error) {
+// ExtractAssetOCR 对已有附件执行 VLM 文字/架构描述提取并写入 media_assets，若已关联文档且配置了 Embedding 则自动写入 ocr_image 分块。
+func (s *Service) ExtractAssetOCR(ctx context.Context, actor space.Actor, assetID uuid.UUID) (string, bool, error) {
 	item, err := s.rt.Queries().GetAttachmentByID(ctx, assetID)
 	if err != nil {
-		return "", ErrNotFound
+		return "", false, ErrNotFound
 	}
 	if _, _, err := s.spaces.ResolveAccess(ctx, actor, item.SpaceID); err != nil {
-		return "", ErrNotFound
+		return "", false, ErrNotFound
 	}
 	vlmModel, ok, err := s.models.DefaultVLM(ctx)
 	if err != nil || !ok {
-		return "", ErrNoVLM
+		return "", false, ErrNoVLM
 	}
 	rc, ct, err := s.store.Open(item.StorageKey)
 	if err != nil {
-		return "", ErrNotFound
+		return "", false, ErrNotFound
 	}
 	defer rc.Close()
 	data, err := io.ReadAll(io.LimitReader(rc, 8<<20))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	mimeType := item.ContentType
 	if mimeType == "" {
@@ -86,14 +88,89 @@ func (s *Service) ExtractAssetOCR(ctx context.Context, actor space.Actor, assetI
 			VALUES ($1, $2, $3, $4, $5, 'failed')
 			ON CONFLICT (storage_key) DO UPDATE SET extract_status = 'failed'
 		`, item.SpaceID, actor.ID, item.StorageKey, mimeType, item.SizeBytes)
-		return "", err
+		return "", false, err
 	}
 	_, _ = s.rt.Pool().Exec(ctx, `
 		INSERT INTO media_assets (space_id, uploader_id, storage_key, mime_type, size_bytes, extracted_text, extract_status)
 		VALUES ($1, $2, $3, $4, $5, $6, 'ready')
 		ON CONFLICT (storage_key) DO UPDATE SET extracted_text = EXCLUDED.extracted_text, extract_status = 'ready'
 	`, item.SpaceID, actor.ID, item.StorageKey, mimeType, item.SizeBytes, text)
-	return text, nil
+
+	indexed := false
+	if item.DocumentID.Valid && strings.TrimSpace(text) != "" {
+		if idxErr := s.indexOCRChunk(ctx, uuid.UUID(item.DocumentID.Bytes), item.Filename, text); idxErr == nil {
+			indexed = true
+		} else {
+			slog.Warn("ocr chunk indexing skipped", "asset_id", assetID, "err", idxErr)
+		}
+	}
+	return text, indexed, nil
+}
+
+func (s *Service) indexOCRChunk(ctx context.Context, docID uuid.UUID, filename, text string) error {
+	embedModel, ok, err := s.models.DefaultEmbedding(ctx)
+	if err != nil || !ok {
+		return fmt.Errorf("no embedding model")
+	}
+	var (
+		spaceID       uuid.UUID
+		spaceType     string
+		spaceVis      string
+		docVis        *string
+		ownerID       uuid.UUID
+		docType       string
+		docStatus     string
+		nextReviewAt  *time.Time
+		title         string
+		excludeFromAI bool
+	)
+	err = s.rt.Pool().QueryRow(ctx, `
+		SELECT d.space_id, sp.space_type, sp.visibility, d.visibility, d.owner_id,
+		       d.doc_type, d.status, d.next_review_at, d.title, d.exclude_from_ai
+		FROM documents d
+		JOIN spaces sp ON sp.id = d.space_id
+		WHERE d.id = $1 AND d.deleted_at IS NULL AND d.is_folder = false
+	`, docID).Scan(&spaceID, &spaceType, &spaceVis, &docVis, &ownerID, &docType, &docStatus, &nextReviewAt, &title, &excludeFromAI)
+	if err != nil || excludeFromAI {
+		return fmt.Errorf("doc unavailable or excluded")
+	}
+	heading := "图片 OCR: " + filename
+	chunkContent := fmt.Sprintf("[%s > %s]\n%s", title, heading, text)
+	vectors, err := llm.NewClient(45*time.Second).Embed(ctx, embedModel.Endpoint, []string{chunkContent})
+	if err != nil || len(vectors) == 0 || len(vectors[0]) == 0 {
+		return fmt.Errorf("embed ocr chunk failed")
+	}
+	effVis := ragworker.EffectiveVisibility(spaceType, spaceVis, docVis)
+	tokenCount := len([]rune(chunkContent)) / 2
+	if tokenCount < 1 {
+		tokenCount = 1
+	}
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM document_chunks
+		WHERE document_id = $1 AND chunk_kind = 'ocr_image' AND heading_path = $2
+	`, docID, heading); err != nil {
+		return err
+	}
+	var nextIdx int
+	_ = tx.QueryRow(ctx, `SELECT COALESCE(MAX(chunk_index), 8999) + 1 FROM document_chunks WHERE document_id = $1 AND chunk_kind = 'ocr_image'`, docID).Scan(&nextIdx)
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO document_chunks (
+			document_id, space_id, space_type, doc_owner_id, effective_vis,
+			doc_type, doc_status, doc_next_review_at,
+			chunk_index, heading_path, content, chunk_kind, token_count,
+			embedding_model_id, embedding_dim, embedding
+		)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'ocr_image',$12,$13,$14,$15)
+	`, docID, spaceID, spaceType, ownerID, effVis, docType, docStatus, nextReviewAt,
+		nextIdx, heading, chunkContent, tokenCount, embedModel.ID, len(vectors[0]), pgvector.NewVector(vectors[0])); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Service) callVision(ctx context.Context, ep llm.Endpoint, mimeType string, imgBytes []byte) (string, error) {
@@ -161,7 +238,7 @@ func (h *Handler) ExtractOCR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, _ := middleware.UserFrom(r.Context())
-	text, err := h.svc.ExtractAssetOCR(r.Context(), space.Actor{ID: user.ID, GlobalRole: user.Role}, id)
+	text, indexed, err := h.svc.ExtractAssetOCR(r.Context(), space.Actor{ID: user.ID, GlobalRole: user.Role}, id)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrNoVLM):
@@ -174,5 +251,5 @@ func (h *Handler) ExtractOCR(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	httpx.Data(w, http.StatusOK, map[string]any{"extracted_text": text, "extract_status": "ready"})
+	httpx.Data(w, http.StatusOK, map[string]any{"extracted_text": text, "extract_status": "ready", "indexed": indexed})
 }

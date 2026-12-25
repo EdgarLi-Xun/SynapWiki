@@ -24,9 +24,42 @@ const statusFilter = ref('')
 const docTypeFilter = ref('')
 const tagFilter = ref('')
 const err = ref('')
+const draggingId = ref('')
+const dragOverCol = ref('')
 
 const columns = ['draft', 'in_review', 'approved', 'published', 'deprecated']
 const allSpaces = computed(() => [...spaces.personal, ...spaces.team])
+
+async function onDragStart(id: string) {
+  draggingId.value = id
+}
+
+async function onDropColumn(targetStatus: string) {
+  const id = draggingId.value
+  draggingId.value = ''
+  dragOverCol.value = ''
+  if (!id) return
+  const target = rows.value.find((r) => r.id === id)
+  if (!target || target.status === targetStatus) return
+  const prevStatus = target.status
+  const prevFM = { ...(target.frontmatter || {}) }
+  target.status = targetStatus
+  target.frontmatter = { ...prevFM, status: targetStatus }
+  err.value = ''
+  try {
+    await api(`/api/v1/documents/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        status: targetStatus,
+        frontmatter: target.frontmatter,
+      }),
+    })
+  } catch (e) {
+    target.status = prevStatus
+    target.frontmatter = prevFM
+    err.value = e instanceof ApiClientError ? e.message : '状态写回失败'
+  }
+}
 
 async function load() {
   if (!spaces.currentId) return
@@ -107,9 +140,26 @@ watch([statusFilter, docTypeFilter], () => void load())
       </table>
 
       <div v-else class="kanban">
-        <section v-for="col in columns" :key="col" class="col">
+        <section
+          v-for="col in columns"
+          :key="col"
+          class="col"
+          :class="{ 'drop-active': dragOverCol === col }"
+          @dragover.prevent="dragOverCol = col"
+          @dragleave="dragOverCol === col && (dragOverCol = '')"
+          @drop.prevent="onDropColumn(col)"
+        >
           <h3>{{ col }} ({{ grouped(col).length }})</h3>
-          <button v-for="r in grouped(col)" :key="r.id" type="button" class="kcard" @click="openDoc(r.id)">
+          <button
+            v-for="r in grouped(col)"
+            :key="r.id"
+            type="button"
+            class="kcard"
+            draggable="true"
+            @dragstart="onDragStart(r.id)"
+            @dragend="draggingId = ''; dragOverCol = ''"
+            @click="openDoc(r.id)"
+          >
             <strong>{{ r.title }}</strong>
             <span class="muted">{{ r.doc_type }}</span>
           </button>
@@ -135,9 +185,10 @@ th, td { padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); text
 .pill { background: var(--bg-elevated); padding: 2px 8px; border-radius: 999px; font-size: 11px; }
 .tag { margin-right: 4px; font-size: 11px; color: var(--accent-primary); }
 .kanban { display: grid; grid-template-columns: repeat(5, minmax(180px, 1fr)); gap: 10px; overflow: auto; }
-.col { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 10px; display: grid; align-content: start; gap: 8px; }
+.col { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 10px; display: grid; align-content: start; gap: 8px; min-height: 180px; }
+.col.drop-active { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 8%, var(--bg-surface)); }
 .col h3 { margin: 0; font-size: 13px; text-transform: uppercase; color: var(--text-muted); }
-.kcard { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 8px 10px; text-align: left; display: grid; gap: 4px; cursor: pointer; font-size: 13px; }
+.kcard { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 8px 10px; text-align: left; display: grid; gap: 4px; cursor: grab; font-size: 13px; }
 .muted { color: var(--text-muted); font-size: 12px; }
 .err { color: #f87171; font-size: 13px; margin: 0; }
 </style>

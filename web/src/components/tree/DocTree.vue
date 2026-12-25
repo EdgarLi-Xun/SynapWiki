@@ -6,6 +6,7 @@ export type TreeNode = {
   id: string
   parent_id: string | null
   title: string
+  slug?: string
   is_folder: boolean
   doc_type: string
   status: string

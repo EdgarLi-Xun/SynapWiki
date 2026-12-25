@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,7 +72,7 @@ type UsageDay struct {
 	CompletionTokens int64  `json:"completion_tokens"`
 }
 
-// UsageStats 汇总 AI 调用用量与延迟指标。
+// UsageStats 汇总 AI 调用用量、延迟指标与每日 Token 软上限状态。
 type UsageStats struct {
 	Requests         int64      `json:"requests"`
 	PromptTokens     int64      `json:"prompt_tokens"`
@@ -78,6 +80,9 @@ type UsageStats struct {
 	AvgTTFTMs        int64      `json:"avg_ttft_ms"`
 	NoAnswerCount    int64      `json:"no_answer_count"`
 	DownvoteCount    int64      `json:"downvote_count"`
+	TodayTokens      int64      `json:"today_tokens"`
+	DailyTokenCap    int64      `json:"daily_token_cap"`
+	CapWarning       bool       `json:"cap_warning"`
 	Daily            []UsageDay `json:"daily"`
 }
 
@@ -269,7 +274,32 @@ func (s *Service) UsageStats(ctx context.Context, userID uuid.UUID, isAdmin bool
 		}
 		stats.Daily = append(stats.Daily, d)
 	}
-	return stats, rows.Err()
+	if err := rows.Err(); err != nil {
+		return UsageStats{}, err
+	}
+	todayStr := time.Now().Format("2006-01-02")
+	for _, d := range stats.Daily {
+		if d.Day == todayStr {
+			stats.TodayTokens += d.PromptTokens + d.CompletionTokens
+		}
+	}
+	stats.DailyTokenCap = parseDailyTokenCap()
+	if stats.DailyTokenCap > 0 && stats.TodayTokens*100 >= stats.DailyTokenCap*80 {
+		stats.CapWarning = true
+	}
+	return stats, nil
+}
+
+func parseDailyTokenCap() int64 {
+	raw := strings.TrimSpace(os.Getenv("AI_DAILY_TOKEN_CAP"))
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // Feedback 更新本人会话内消息的点赞/点踩反馈。

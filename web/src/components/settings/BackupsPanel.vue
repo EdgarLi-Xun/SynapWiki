@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { Archive, Download, RefreshCw } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import { useAuthStore } from '../../stores/auth'
+import { useSpaceStore } from '../../stores/space'
 
 type BackupRecord = {
   id: string
   backup_type: string
+  scope_space_id?: string | null
   trigger_mode: string
   status: 'pending' | 'running' | 'ready' | 'failed'
   include_vectors: boolean
@@ -21,7 +23,11 @@ type BackupRecord = {
 }
 
 const auth = useAuthStore()
+const spaces = useSpaceStore()
+const allSpaces = computed(() => [...spaces.personal, ...spaces.team])
 const items = ref<BackupRecord[]>([])
+const backupType = ref<'full' | 'space' | 'pre_restore_snapshot'>('full')
+const scopeSpaceId = ref('')
 const includeVectors = ref(false)
 const includeReadableMD = ref(true)
 const loading = ref(false)
@@ -88,7 +94,17 @@ async function savePolicy() {
   }
 }
 
+function backupTypeLabel(t: string) {
+  if (t === 'space') return '单空间'
+  if (t === 'pre_restore_snapshot') return '恢复前快照'
+  return '全量'
+}
+
 async function triggerBackup() {
+  if (backupType.value === 'space' && !scopeSpaceId.value) {
+    err.value = '请选择需要备份的目标空间'
+    return
+  }
   busy.value = true
   err.value = ''
   notice.value = ''
@@ -96,11 +112,13 @@ async function triggerBackup() {
     await api('/api/v1/backups', {
       method: 'POST',
       body: JSON.stringify({
+        backup_type: backupType.value,
+        scope_space_id: backupType.value === 'space' ? scopeSpaceId.value : undefined,
         include_vectors: includeVectors.value,
         include_readable_md: includeReadableMD.value,
       }),
     })
-    notice.value = '全量流式备份任务已入队，请稍后刷新查看完成状态。'
+    notice.value = '备份任务已入队，请稍后刷新查看完成状态。'
     await load()
   } catch (e) {
     err.value = e instanceof ApiClientError ? e.message : '触发备份失败'
@@ -138,7 +156,13 @@ async function download(rec: BackupRecord, retry = true) {
   }
 }
 
-onMounted(() => void load())
+onMounted(async () => {
+  await spaces.load().catch(() => {})
+  if (!scopeSpaceId.value && spaces.currentId) {
+    scopeSpaceId.value = spaces.currentId
+  }
+  await load()
+})
 </script>
 
 <template>
@@ -160,12 +184,26 @@ onMounted(() => void load())
       <p v-if="notice" class="ok-banner">{{ notice }}</p>
 
       <section class="card">
+        <div class="pol-grid">
+          <label>备份范围
+            <select v-model="backupType">
+              <option value="full">全量实例备份</option>
+              <option value="space">仅单空间备份</option>
+              <option value="pre_restore_snapshot">恢复前安全快照</option>
+            </select>
+          </label>
+          <label v-if="backupType === 'space'">目标空间
+            <select v-model="scopeSpaceId">
+              <option v-for="sp in allSpaces" :key="sp.id" :value="sp.id">{{ sp.name }}</option>
+            </select>
+          </label>
+        </div>
         <label class="chk"><input v-model="includeReadableMD" type="checkbox" /> 附带可读 Markdown 镜像（<code>readable_md/</code>）</label>
         <label class="chk"><input v-model="includeVectors" type="checkbox" /> 包含向量分块表（体积较大，默认关闭，恢复后会自动重建）</label>
         <div>
           <button type="button" class="primary" :disabled="busy" @click="triggerBackup">
             <Archive :size="14" />
-            {{ busy ? '入队中…' : '立即触发全量备份' }}
+            {{ busy ? '入队中…' : '立即触发备份' }}
           </button>
         </div>
       </section>
@@ -201,6 +239,7 @@ onMounted(() => void load())
         <article v-for="rec in items" :key="rec.id" class="card row">
           <div>
             <strong>{{ rec.storage_key || rec.id }}</strong>
+            <span class="pill">{{ backupTypeLabel(rec.backup_type) }}</span>
             <span class="pill" :class="rec.status">{{ rec.status }}</span>
             <p class="meta">
               Schema v{{ rec.schema_version }} · {{ formatBytes(rec.size_bytes) }} ·

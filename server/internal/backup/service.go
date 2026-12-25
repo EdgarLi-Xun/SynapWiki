@@ -44,6 +44,7 @@ var (
 type BackupRecord struct {
 	ID             uuid.UUID       `json:"id"`
 	BackupType     string          `json:"backup_type"`
+	ScopeSpaceID   *uuid.UUID      `json:"scope_space_id,omitempty"`
 	TriggerMode    string          `json:"trigger_mode"`
 	Status         string          `json:"status"`
 	IncludeVectors bool            `json:"include_vectors"`
@@ -58,10 +59,12 @@ type BackupRecord struct {
 	CompletedAt    *time.Time      `json:"completed_at"`
 }
 
-// CreateOptions 控制单次全量备份选项。
+// CreateOptions 控制单次全量、单空间或恢复前快照备份选项。
 type CreateOptions struct {
-	IncludeVectors    bool `json:"include_vectors"`
-	IncludeReadableMD bool `json:"include_readable_md"`
+	BackupType        string     `json:"backup_type,omitempty"` // full | space | pre_restore_snapshot
+	ScopeSpaceID      *uuid.UUID `json:"scope_space_id,omitempty"`
+	IncludeVectors    bool       `json:"include_vectors"`
+	IncludeReadableMD bool       `json:"include_readable_md"`
 }
 
 // RestoreSummary 返回恢复后的校验与导入统计。
@@ -75,9 +78,11 @@ type RestoreSummary struct {
 
 // BackupArgs 是 River 异步备份任务参数。
 type BackupArgs struct {
-	BackupID          uuid.UUID `json:"backup_id"`
-	IncludeVectors    bool      `json:"include_vectors"`
-	IncludeReadableMD bool      `json:"include_readable_md"`
+	BackupID          uuid.UUID  `json:"backup_id"`
+	BackupType        string     `json:"backup_type,omitempty"`
+	ScopeSpaceID      *uuid.UUID `json:"scope_space_id,omitempty"`
+	IncludeVectors    bool       `json:"include_vectors"`
+	IncludeReadableMD bool       `json:"include_readable_md"`
 }
 
 func (BackupArgs) Kind() string { return "system_backup" }
@@ -127,7 +132,7 @@ func (w *backupWorker) Work(ctx context.Context, job *river.Job[BackupArgs]) err
 // List 返回最近 50 条备份记录。
 func (s *Service) List(ctx context.Context) ([]BackupRecord, error) {
 	rows, err := s.rt.Pool().Query(ctx, `
-		SELECT id, backup_type, trigger_mode, status, include_vectors, is_encrypted,
+		SELECT id, backup_type, scope_space_id, trigger_mode, status, include_vectors, is_encrypted,
 		       schema_version, storage_key, size_bytes, sha256_checksum, stats,
 		       error_message, created_at, completed_at
 		FROM backup_records
@@ -143,7 +148,7 @@ func (s *Service) List(ctx context.Context) ([]BackupRecord, error) {
 	for rows.Next() {
 		var r BackupRecord
 		if err := rows.Scan(
-			&r.ID, &r.BackupType, &r.TriggerMode, &r.Status, &r.IncludeVectors, &r.IsEncrypted,
+			&r.ID, &r.BackupType, &r.ScopeSpaceID, &r.TriggerMode, &r.Status, &r.IncludeVectors, &r.IsEncrypted,
 			&r.SchemaVersion, &r.StorageKey, &r.SizeBytes, &r.SHA256Checksum, &r.Stats,
 			&r.ErrorMessage, &r.CreatedAt, &r.CompletedAt,
 		); err != nil {
@@ -164,7 +169,33 @@ func (s *Service) EnqueueScheduled(ctx context.Context, opts CreateOptions) (Bac
 	return s.enqueue(ctx, nil, "scheduled", opts)
 }
 
+func normalizeBackupType(opts CreateOptions) (string, *uuid.UUID, error) {
+	bt := strings.TrimSpace(opts.BackupType)
+	if bt == "" {
+		if opts.ScopeSpaceID != nil {
+			bt = "space"
+		} else {
+			bt = "full"
+		}
+	}
+	switch bt {
+	case "full", "pre_restore_snapshot":
+		return bt, nil, nil
+	case "space":
+		if opts.ScopeSpaceID == nil || *opts.ScopeSpaceID == uuid.Nil {
+			return "", nil, fmt.Errorf("scope_space_id required for space backup")
+		}
+		return bt, opts.ScopeSpaceID, nil
+	default:
+		return "", nil, fmt.Errorf("invalid backup_type %q", bt)
+	}
+}
+
 func (s *Service) enqueue(ctx context.Context, createdBy *uuid.UUID, triggerMode string, opts CreateOptions) (BackupRecord, error) {
+	backupType, scopeSpaceID, err := normalizeBackupType(opts)
+	if err != nil {
+		return BackupRecord{}, err
+	}
 	schemaVer, _ := s.currentSchemaVersion(ctx)
 	tx, err := s.rt.Pool().Begin(ctx)
 	if err != nil {
@@ -175,15 +206,15 @@ func (s *Service) enqueue(ctx context.Context, createdBy *uuid.UUID, triggerMode
 	var r BackupRecord
 	err = tx.QueryRow(ctx, `
 		INSERT INTO backup_records (
-			backup_type, trigger_mode, status, include_vectors, is_encrypted,
+			backup_type, scope_space_id, trigger_mode, status, include_vectors, is_encrypted,
 			schema_version, storage_target, created_by
 		)
-		VALUES ('full', $1, 'pending', $2, false, $3, 'local', $4)
-		RETURNING id, backup_type, trigger_mode, status, include_vectors, is_encrypted,
+		VALUES ($1, $2, $3, 'pending', $4, false, $5, 'local', $6)
+		RETURNING id, backup_type, scope_space_id, trigger_mode, status, include_vectors, is_encrypted,
 		          schema_version, storage_key, size_bytes, sha256_checksum, stats,
 		          error_message, created_at, completed_at
-	`, triggerMode, opts.IncludeVectors, schemaVer, createdBy).Scan(
-		&r.ID, &r.BackupType, &r.TriggerMode, &r.Status, &r.IncludeVectors, &r.IsEncrypted,
+	`, backupType, scopeSpaceID, triggerMode, opts.IncludeVectors, schemaVer, createdBy).Scan(
+		&r.ID, &r.BackupType, &r.ScopeSpaceID, &r.TriggerMode, &r.Status, &r.IncludeVectors, &r.IsEncrypted,
 		&r.SchemaVersion, &r.StorageKey, &r.SizeBytes, &r.SHA256Checksum, &r.Stats,
 		&r.ErrorMessage, &r.CreatedAt, &r.CompletedAt,
 	)
@@ -193,6 +224,8 @@ func (s *Service) enqueue(ctx context.Context, createdBy *uuid.UUID, triggerMode
 	if riverCli := s.rt.River(); riverCli != nil {
 		if _, err := riverCli.InsertTx(ctx, tx, BackupArgs{
 			BackupID:          r.ID,
+			BackupType:        backupType,
+			ScopeSpaceID:      scopeSpaceID,
 			IncludeVectors:    opts.IncludeVectors,
 			IncludeReadableMD: opts.IncludeReadableMD,
 		}, nil); err != nil {
@@ -336,10 +369,20 @@ func (s *Service) writeArchive(ctx context.Context, tmpPath string, args BackupA
 	tw := tar.NewWriter(gz)
 
 	schemaVer, _ := s.currentSchemaVersion(ctx)
+	bt := args.BackupType
+	if bt == "" {
+		bt = "full"
+	}
+	scopeStr := ""
+	if args.ScopeSpaceID != nil {
+		scopeStr = args.ScopeSpaceID.String()
+	}
 	manifest := Manifest{
 		Format:         ManifestFormat,
 		FormatVersion:  ManifestVersion,
 		AppVersion:     AppVersion,
+		BackupType:     bt,
+		ScopeSpaceID:   scopeStr,
 		SchemaVersion:  schemaVer,
 		IncludeVectors: args.IncludeVectors,
 		ReadableMD:     args.IncludeReadableMD,
@@ -354,8 +397,20 @@ func (s *Service) writeArchive(ctx context.Context, tmpPath string, args BackupA
 	}
 
 	for _, tbl := range tables {
+		whereClause, skip := spaceTableQuery(tbl, args.ScopeSpaceID)
+		if skip {
+			continue
+		}
 		arcPath := "data/" + tbl + ".ndjson"
-		entry, count, err := s.writeTableNDJSON(ctx, tw, tbl, arcPath)
+		var (
+			entry FileEntry
+			count int64
+		)
+		if whereClause != "" && args.ScopeSpaceID != nil {
+			entry, count, err = s.writeTableNDJSON(ctx, tw, tbl, arcPath, whereClause, *args.ScopeSpaceID)
+		} else {
+			entry, count, err = s.writeTableNDJSON(ctx, tw, tbl, arcPath, "")
+		}
 		if err != nil {
 			_ = tw.Close()
 			_ = gz.Close()
@@ -366,7 +421,7 @@ func (s *Service) writeArchive(ctx context.Context, tmpPath string, args BackupA
 	}
 
 	if args.IncludeReadableMD {
-		mdEntries, err := s.writeReadableMD(ctx, tw)
+		mdEntries, err := s.writeReadableMD(ctx, tw, args.ScopeSpaceID)
 		if err != nil {
 			_ = tw.Close()
 			_ = gz.Close()
@@ -375,7 +430,7 @@ func (s *Service) writeArchive(ctx context.Context, tmpPath string, args BackupA
 		manifest.Files = append(manifest.Files, mdEntries...)
 	}
 
-	assetEntries, err := s.writeAssets(tw)
+	assetEntries, err := s.writeAssets(ctx, tw, args.ScopeSpaceID)
 	if err != nil {
 		_ = tw.Close()
 		_ = gz.Close()
@@ -404,7 +459,30 @@ func (s *Service) writeArchive(ctx context.Context, tmpPath string, args BackupA
 	return manifest, nil
 }
 
-func (s *Service) writeTableNDJSON(ctx context.Context, tw *tar.Writer, table, arcPath string) (FileEntry, int64, error) {
+func spaceTableQuery(table string, scopeSpaceID *uuid.UUID) (whereClause string, skip bool) {
+	if scopeSpaceID == nil {
+		return "", false
+	}
+	switch table {
+	case "spaces":
+		return " WHERE t.id = $1", false
+	case "space_members", "documents", "attachments", "roadmaps", "document_chunks":
+		return " WHERE t.space_id = $1", false
+	case "roadmap_stages", "roadmap_nodes":
+		return " WHERE t.roadmap_id IN (SELECT id FROM roadmaps WHERE space_id = $1)", false
+	case "user_node_progress":
+		return " WHERE t.node_id IN (SELECT rn.id FROM roadmap_nodes rn JOIN roadmaps r ON r.id = rn.roadmap_id WHERE r.space_id = $1)", false
+	case "learning_checkins":
+		return " WHERE t.roadmap_id IN (SELECT id FROM roadmaps WHERE space_id = $1)", false
+	case "users":
+		return " WHERE t.id IN (SELECT owner_id FROM spaces WHERE id = $1 UNION SELECT user_id FROM space_members WHERE space_id = $1)", false
+	default:
+		// 跳过全局级表（api_tokens/user_invites/ai_models/qa_*/share_links）
+		return "", true
+	}
+}
+
+func (s *Service) writeTableNDJSON(ctx context.Context, tw *tar.Writer, table, arcPath, whereClause string, queryArgs ...any) (FileEntry, int64, error) {
 	cols, err := s.nonGeneratedColumns(ctx, table)
 	if err != nil {
 		return FileEntry{}, 0, err
@@ -433,8 +511,8 @@ func (s *Service) writeTableNDJSON(ctx context.Context, tw *tar.Writer, table, a
 	case "roadmaps":
 		orderClause = " ORDER BY t.created_at, t.id"
 	}
-	sql := fmt.Sprintf("SELECT jsonb_build_object(%s)::text FROM %s t%s", strings.Join(exprParts, ", "), pgx.Identifier{table}.Sanitize(), orderClause)
-	rows, err := s.rt.Pool().Query(ctx, sql)
+	sql := fmt.Sprintf("SELECT jsonb_build_object(%s)::text FROM %s t%s%s", strings.Join(exprParts, ", "), pgx.Identifier{table}.Sanitize(), whereClause, orderClause)
+	rows, err := s.rt.Pool().Query(ctx, sql, queryArgs...)
 	if err != nil {
 		_ = tmp.Close()
 		return FileEntry{}, 0, err
@@ -489,14 +567,26 @@ func (s *Service) writeTableNDJSON(ctx context.Context, tw *tar.Writer, table, a
 	return FileEntry{Path: arcPath, Size: stat.Size(), SHA256: hex.EncodeToString(h.Sum(nil))}, count, nil
 }
 
-func (s *Service) writeReadableMD(ctx context.Context, tw *tar.Writer) ([]FileEntry, error) {
-	rows, err := s.rt.Pool().Query(ctx, `
+func (s *Service) writeReadableMD(ctx context.Context, tw *tar.Writer, scopeSpaceID *uuid.UUID) ([]FileEntry, error) {
+	query := `
 		SELECT sp.slug, d.slug, d.title, d.content_md
 		FROM documents d
 		JOIN spaces sp ON sp.id = d.space_id
 		WHERE d.deleted_at IS NULL AND d.is_folder = false
 		ORDER BY sp.slug, d.slug
-	`)
+	`
+	var args []any
+	if scopeSpaceID != nil {
+		query = `
+			SELECT sp.slug, d.slug, d.title, d.content_md
+			FROM documents d
+			JOIN spaces sp ON sp.id = d.space_id
+			WHERE d.deleted_at IS NULL AND d.is_folder = false AND d.space_id = $1
+			ORDER BY sp.slug, d.slug
+		`
+		args = []any{*scopeSpaceID}
+	}
+	rows, err := s.rt.Pool().Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +612,22 @@ func (s *Service) writeReadableMD(ctx context.Context, tw *tar.Writer) ([]FileEn
 	return entries, rows.Err()
 }
 
-func (s *Service) writeAssets(tw *tar.Writer) ([]FileEntry, error) {
+func (s *Service) writeAssets(ctx context.Context, tw *tar.Writer, scopeSpaceID *uuid.UUID) ([]FileEntry, error) {
+	var allowed map[string]bool
+	if scopeSpaceID != nil {
+		allowed = map[string]bool{}
+		rows, err := s.rt.Pool().Query(ctx, `SELECT storage_key FROM attachments WHERE space_id = $1`, *scopeSpaceID)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err == nil {
+				allowed[filepath.Base(k)] = true
+			}
+		}
+		rows.Close()
+	}
 	dirEntries, err := os.ReadDir(s.assetsDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -537,6 +642,9 @@ func (s *Service) writeAssets(tw *tar.Writer) ([]FileEntry, error) {
 		}
 		name := de.Name()
 		if strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+			continue
+		}
+		if allowed != nil && !allowed[name] {
 			continue
 		}
 		full := filepath.Join(s.assetsDir, name)

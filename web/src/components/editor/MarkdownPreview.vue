@@ -10,6 +10,7 @@ import { useThemeStore } from '../../stores/theme'
 import 'katex/dist/katex.min.css'
 
 const props = defineProps<{ source: string }>()
+const emit = defineEmits<{ wikilink: [target: string] }>()
 const theme = useThemeStore()
 const articleRef = ref<HTMLElement | null>(null)
 const html = ref('')
@@ -59,6 +60,7 @@ async function render() {
   await nextTick()
   await enhanceCodeBlocks()
   enhanceCodeGroups()
+  enhanceWikiLinks()
   const mermaidNodes = articleRef.value?.querySelectorAll('.mermaid')
   if (mermaidNodes && mermaidNodes.length > 0) {
     mermaid.initialize({ startOnLoad: false, theme: theme.resolvedMode === 'light' ? 'default' : 'dark' })
@@ -157,6 +159,53 @@ function enhanceCodeGroups() {
   }
 }
 
+function enhanceWikiLinks() {
+  const root = articleRef.value
+  if (!root) return
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const nodes: Text[] = []
+  let current = walker.nextNode()
+  while (current) {
+    const parent = current.parentElement
+    if (
+      parent &&
+      !parent.closest('pre, code, a, button, .katex, .code-card') &&
+      current.nodeValue &&
+      /\[\[[^\[\]\n|]+(?:\|[^\[\]\n]+)?\]\]/.test(current.nodeValue)
+    ) {
+      nodes.push(current as Text)
+    }
+    current = walker.nextNode()
+  }
+  const re = /\[\[([^\[\]\n|]+)(?:\|([^\[\]\n]+))?\]\]/g
+  for (const textNode of nodes) {
+    const raw = textNode.nodeValue || ''
+    const frag = document.createDocumentFragment()
+    let lastIdx = 0
+    re.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = re.exec(raw)) !== null) {
+      if (m.index > lastIdx) {
+        frag.appendChild(document.createTextNode(raw.slice(lastIdx, m.index)))
+      }
+      const target = m[1].trim()
+      const label = (m[2] || m[1]).trim()
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'wikilink-btn'
+      btn.textContent = label
+      btn.title = `跳转到：${target}`
+      btn.addEventListener('click', () => emit('wikilink', target))
+      frag.appendChild(btn)
+      lastIdx = m.index + m[0].length
+    }
+    if (lastIdx < raw.length) {
+      frag.appendChild(document.createTextNode(raw.slice(lastIdx)))
+    }
+    textNode.replaceWith(frag)
+  }
+}
+
 onMounted(() => {
   mermaid.initialize({ startOnLoad: false, theme: theme.resolvedMode === 'light' ? 'default' : 'dark' })
   void render()
@@ -197,4 +246,5 @@ watch([() => theme.shikiLight, () => theme.shikiDark], () => void render())
 .markdown-body :deep(.code-group-tabs) { display: flex; gap: 2px; padding: 6px 8px 0; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); overflow-x: auto; }
 .markdown-body :deep(.code-group-tabs .tab-btn) { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-muted); padding: 6px 10px; cursor: pointer; font-size: 12px; white-space: nowrap; }
 .markdown-body :deep(.code-group-tabs .tab-btn.active) { color: var(--text-primary); border-bottom-color: var(--accent-primary); }
+.markdown-body :deep(.wikilink-btn) { border: 0; padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, var(--accent-primary) 14%, transparent); color: var(--accent-primary); font: inherit; cursor: pointer; text-decoration: underline dotted; }
 </style>

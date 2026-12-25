@@ -123,7 +123,8 @@ type UpdateInput struct {
 	Title       *string         `json:"title"`
 	ContentMd   *string         `json:"content_md"`
 	Frontmatter json.RawMessage `json:"frontmatter"`
-	Tags        []string        `json:"tags"`
+	Tags             []string        `json:"tags"`
+	Status           *string         `json:"status"`
 	Visibility       *string         `json:"visibility"`
 	ExcludeFromAI    *bool           `json:"exclude_from_ai"`
 	ReviewCycleDays  *int32          `json:"review_cycle_days"`
@@ -290,6 +291,19 @@ func (s *Service) Update(ctx context.Context, actor space.Actor, id uuid.UUID, i
 		}
 		visibility = pgtype.Text{String: *input.Visibility, Valid: *input.Visibility != ""}
 	}
+	if input.Status != nil {
+		nextStatus := strings.TrimSpace(*input.Status)
+		if !isValidDocStatus(nextStatus) {
+			return Document{}, ErrInvalid
+		}
+		if nextStatus == "published" && current.Status != "published" {
+			state, err := s.enforceSecretScan(ctx, actor, current.SpaceID, current.ID, title+"\n"+content, input.BypassSecretScan)
+			if err != nil {
+				return Document{}, err
+			}
+			scanState = state
+		}
+	}
 	updated, err := s.rt.Queries().UpdateDocumentContent(ctx, dbgen.UpdateDocumentContentParams{
 		ID:          current.ID,
 		Title:       title,
@@ -301,6 +315,16 @@ func (s *Service) Update(ctx context.Context, actor space.Actor, id uuid.UUID, i
 	})
 	if err != nil {
 		return Document{}, err
+	}
+	if input.Status != nil {
+		nextStatus := strings.TrimSpace(*input.Status)
+		if nextStatus != current.Status {
+			if _, err := s.rt.Pool().Exec(ctx, `UPDATE documents SET status = $2 WHERE id = $1`, updated.ID, nextStatus); err != nil {
+				return Document{}, err
+			}
+			_, _ = s.rt.Pool().Exec(ctx, `UPDATE document_chunks SET doc_status = $2 WHERE document_id = $1`, updated.ID, nextStatus)
+			updated.Status = nextStatus
+		}
 	}
 	if scanState != "" {
 		_, _ = s.rt.Pool().Exec(ctx, `UPDATE documents SET secret_scan_state = $2 WHERE id = $1`, updated.ID, scanState)
@@ -804,6 +828,14 @@ func toDocument(doc dbgen.Document) Document {
 		SecretScanState: doc.SecretScanState,
 		Stale:           stale,
 	}
+}
+
+func isValidDocStatus(status string) bool {
+	switch status {
+	case "draft", "in_review", "approved", "published", "deprecated":
+		return true
+	}
+	return false
 }
 
 func uuidPtr(value pgtype.UUID) *uuid.UUID {

@@ -18,6 +18,9 @@ type UsageStats = {
   avg_ttft_ms: number
   no_answer_count: number
   downvote_count: number
+  today_tokens: number
+  daily_token_cap: number
+  cap_warning: boolean
   daily: UsageDay[]
 }
 
@@ -105,6 +108,14 @@ onMounted(() => void loadUsage())
         <div class="kpi"><span>无依据拒答</span><strong>{{ stats.no_answer_count }}</strong></div>
         <div class="kpi"><span>点踩数</span><strong>{{ stats.downvote_count }}</strong></div>
       </div>
+      <div v-if="stats && stats.daily_token_cap > 0" class="cap-box" :class="{ warn: stats.cap_warning, over: stats.today_tokens >= stats.daily_token_cap }">
+        <div class="cap-row">
+          <span>今日 Token 用量：<strong>{{ stats.today_tokens }}</strong> / {{ stats.daily_token_cap }}</span>
+          <span v-if="stats.today_tokens >= stats.daily_token_cap">已达软上限，请留意额度消耗</span>
+          <span v-else-if="stats.cap_warning">已超过 80% 软上限阈值</span>
+        </div>
+        <div class="track"><div class="fill cap-fill" :style="{ width: `${Math.min(100, (stats.today_tokens / stats.daily_token_cap) * 100)}%` }" /></div>
+      </div>
       <div v-if="stats?.daily.length" class="bars">
         <div v-for="d in stats.daily" :key="d.day" class="bar-row">
           <span class="day">{{ d.day.slice(5) }}</span>
@@ -175,6 +186,12 @@ h1 { margin: 0 0 6px; font-size: 22px; }
 .bar-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) 120px; align-items: center; gap: 8px; font-size: 12px; }
 .track { height: 8px; border-radius: 999px; background: var(--bg-elevated); overflow: hidden; }
 .fill { height: 100%; background: var(--accent-primary); }
+.cap-box { display: grid; gap: 6px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-canvas); font-size: 12px; }
+.cap-box.warn { border-color: var(--accent-warning); color: var(--accent-warning); }
+.cap-box.over { border-color: #f87171; color: #f87171; }
+.cap-row { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cap-box.warn .cap-fill { background: var(--accent-warning); }
+.cap-box.over .cap-fill { background: #f87171; }
 .num { text-align: right; color: var(--text-muted); }
 .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .form-row label { display: grid; gap: 6px; font-size: 12px; color: var(--text-muted); }

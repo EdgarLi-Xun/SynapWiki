@@ -49,6 +49,8 @@ type Manifest struct {
 	Format         string           `json:"format"`
 	FormatVersion  int              `json:"format_version"`
 	AppVersion     string           `json:"app_version"`
+	BackupType     string           `json:"backup_type,omitempty"`
+	ScopeSpaceID   string           `json:"scope_space_id,omitempty"`
 	SchemaVersion  int64            `json:"schema_version"`
 	IncludeVectors bool             `json:"include_vectors"`
 	ReadableMD     bool             `json:"include_readable_md"`

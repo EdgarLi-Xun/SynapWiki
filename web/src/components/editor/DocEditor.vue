@@ -20,8 +20,8 @@ import { postSSE } from '../../lib/sse'
 import { joinFrontmatter, splitFrontmatter, type Frontmatter } from '../../lib/markdown'
 import { useThemeStore } from '../../stores/theme'
 
-const props = defineProps<{ modelValue: string; docId?: string }>()
-const emit = defineEmits<{ 'update:modelValue': [value: string]; save: [] }>()
+const props = defineProps<{ modelValue: string; docId?: string; spaceId?: string }>()
+const emit = defineEmits<{ 'update:modelValue': [value: string]; save: []; wikilink: [target: string] }>()
 
 const theme = useThemeStore()
 const mode = ref<'visual' | 'split' | 'source'>('visual')
@@ -29,6 +29,11 @@ const fmOpen = ref(false)
 const sourceHost = ref<HTMLDivElement | null>(null)
 const slashOpen = ref(false)
 const slashQuery = ref('')
+const wikiOpen = ref(false)
+const wikiQuery = ref('')
+const wikiDocs = ref<Array<{ id: string; title: string; slug: string; is_folder: boolean }>>([])
+let wikiLoadedSpace = ''
+let wikiSourceRange: { from: number; to: number } | null = null
 const aiOpen = ref(false)
 const aiStreaming = ref(false)
 const aiResult = ref('')
@@ -86,7 +91,75 @@ const filteredSlash = computed(() =>
   ),
 )
 
-function updateSlash(current: { state: { selection: { $from: { parent: { textContent: string } } } } }) {
+const filteredWikiDocs = computed(() => {
+  const q = wikiQuery.value.trim().toLowerCase()
+  return wikiDocs.value
+    .filter((d) => !d.is_folder && d.id !== props.docId)
+    .filter((d) => !q || d.title.toLowerCase().includes(q) || d.slug.toLowerCase().includes(q))
+    .slice(0, 8)
+})
+
+async function ensureWikiDocs() {
+  if (!props.spaceId || wikiLoadedSpace === props.spaceId) return
+  try {
+    wikiDocs.value = await api<Array<{ id: string; title: string; slug: string; is_folder: boolean }>>(`/api/v1/spaces/${props.spaceId}/tree`)
+    wikiLoadedSpace = props.spaceId
+  } catch {
+    wikiDocs.value = []
+  }
+}
+
+function updateWikiVisual(current: { state: { selection: { from: number; $from: { parentOffset: number; parent: { textContent: string } } } } }) {
+  const sel = current.state.selection
+  const before = sel.$from.parent.textContent.slice(0, sel.$from.parentOffset)
+  const m = before.match(/\[\[([^\[\]\n]{0,60})$/)
+  if (m) {
+    wikiOpen.value = true
+    wikiQuery.value = m[1]
+    wikiSourceRange = { from: sel.from - m[1].length - 2, to: sel.from }
+    void ensureWikiDocs()
+    return
+  }
+  wikiOpen.value = false
+  wikiQuery.value = ''
+  wikiSourceRange = null
+}
+
+function updateWikiSource(view: EditorView) {
+  const pos = view.state.selection.main.head
+  const line = view.state.doc.lineAt(pos)
+  const before = line.text.slice(0, pos - line.from)
+  const m = before.match(/\[\[([^\[\]\n]{0,60})$/)
+  if (m) {
+    wikiOpen.value = true
+    wikiQuery.value = m[1]
+    wikiSourceRange = { from: pos - m[1].length - 2, to: pos }
+    void ensureWikiDocs()
+    return
+  }
+  wikiOpen.value = false
+  wikiQuery.value = ''
+  wikiSourceRange = null
+}
+
+function applyWikiDoc(title: string) {
+  const insertText = `[[${title}]]`
+  if (mode.value === 'visual' && editor.value && wikiSourceRange) {
+    editor.value.chain().focus().insertContentAt(wikiSourceRange, insertText).run()
+  } else if (sourceView && wikiSourceRange) {
+    sourceView.dispatch({
+      changes: { from: wikiSourceRange.from, to: wikiSourceRange.to, insert: insertText },
+      selection: { anchor: wikiSourceRange.from + insertText.length },
+    })
+    sourceView.focus()
+  }
+  wikiOpen.value = false
+  wikiQuery.value = ''
+  wikiSourceRange = null
+}
+
+function updateSlash(current: { state: { selection: { from: number; $from: { parentOffset: number; parent: { textContent: string } } } } }) {
+  updateWikiVisual(current)
   const text = current.state.selection.$from.parent.textContent
   if (text.startsWith('/')) {
     slashOpen.value = true
@@ -178,6 +251,9 @@ function mountSource() {
         if (update.docChanged && !syncing) {
           body.value = update.state.doc.toString()
           emitValue()
+          updateWikiSource(update.view)
+        } else if (update.selectionSet && !syncing) {
+          updateWikiSource(update.view)
         }
       }),
     ],
@@ -427,16 +503,29 @@ onBeforeUnmount(() => {
       <div v-if="slashOpen" class="slash">
         <button v-for="item in filteredSlash" :key="item.id" type="button" @click="applySlash(item.id)">{{ item.label }}</button>
       </div>
-    </div>
-
-    <div v-else-if="mode === 'split'" class="split">
-      <div ref="sourceHost" class="source" />
-      <div class="preview-pane">
-        <MarkdownPreview :source="body" />
+      <div v-if="wikiOpen && filteredWikiDocs.length" class="slash wiki-pop">
+        <button v-for="d in filteredWikiDocs" :key="d.id" type="button" @click="applyWikiDoc(d.title)">[[{{ d.title }}]]</button>
       </div>
     </div>
 
-    <div v-else ref="sourceHost" class="source source-only" />
+    <div v-else-if="mode === 'split'" class="split">
+      <div class="source-wrap">
+        <div ref="sourceHost" class="source" />
+        <div v-if="wikiOpen && filteredWikiDocs.length" class="slash wiki-pop">
+          <button v-for="d in filteredWikiDocs" :key="d.id" type="button" @click="applyWikiDoc(d.title)">[[{{ d.title }}]]</button>
+        </div>
+      </div>
+      <div class="preview-pane">
+        <MarkdownPreview :source="body" @wikilink="emit('wikilink', $event)" />
+      </div>
+    </div>
+
+    <div v-else class="source-wrap">
+      <div ref="sourceHost" class="source source-only" />
+      <div v-if="wikiOpen && filteredWikiDocs.length" class="slash wiki-pop">
+        <button v-for="d in filteredWikiDocs" :key="d.id" type="button" @click="applyWikiDoc(d.title)">[[{{ d.title }}]]</button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -473,6 +562,7 @@ onBeforeUnmount(() => {
 .visual :deep(.callout) { border-left: 4px solid var(--accent-primary); background: var(--bg-elevated); padding: 8px 12px; border-radius: 8px; }
 .visual :deep(.callout-warning), .visual :deep(.callout-danger) { border-left-color: var(--accent-warning); }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-height: 460px; }
+.source-wrap { position: relative; min-height: 460px; }
 .source { border: 1px solid var(--border-subtle); border-radius: 10px; overflow: hidden; background: var(--bg-surface); min-height: 460px; }
 .source :deep(.cm-editor) { height: 100%; min-height: 460px; font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace; font-size: 13px; }
 .preview-pane { border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); padding: 16px; overflow: auto; min-height: 460px; }
