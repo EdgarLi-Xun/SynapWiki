@@ -164,6 +164,7 @@ async function submitInit() {
       model: modelName.value
         ? {
             name: modelName.value,
+            model_types: ['chat'],
             model_type: 'chat',
             provider: modelProvider.value,
             base_url: modelBaseUrl.value,

@@ -3,8 +3,10 @@ package backup
 import (
 	"archive/tar"
 	"compress/gzip"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -60,5 +62,59 @@ func TestSHA256AndExtractRejectsTraversal(t *testing.T) {
 
 	if err := extractArchiveSafely(badTar, filepath.Join(dir, "out")); err == nil {
 		t.Fatal("expected zip-slip style tar traversal rejection")
+	}
+}
+
+func TestNormalizeLegacyAIModelRow(t *testing.T) {
+	// 旧版默认 embedding 记录
+	out, err := normalizeLegacyAIModelRow([]byte(`{"id":"1","model_type":"embedding","is_default":true}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(m["model_types"], []any{"embedding"}) || !reflect.DeepEqual(m["default_for"], []any{"embedding"}) {
+		t.Fatalf("unexpected converted row: %v", m)
+	}
+	if _, exists := m["model_type"]; exists {
+		t.Fatalf("expected legacy model_type removed: %v", m)
+	}
+
+	// 旧版非默认记录及空类型兜底
+	out, err = normalizeLegacyAIModelRow([]byte(`{"id":"2","model_type":"","is_default":false}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	m = nil
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(m["model_types"], []any{"chat"}) || !reflect.DeepEqual(m["default_for"], []any{}) {
+		t.Fatalf("unexpected fallback row: %v", m)
+	}
+
+	// 新版记录原样保留，缺失 default_for 时补空数组
+	modern := `{"id":"3","model_types":["chat","vlm"],"default_for":["chat"]}`
+	out, err = normalizeLegacyAIModelRow([]byte(modern))
+	if err != nil || string(out) != modern {
+		t.Fatalf("expected modern row untouched, got %q err=%v", string(out), err)
+	}
+	out, err = normalizeLegacyAIModelRow([]byte(`{"id":"4","model_types":["chat","vlm"]}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	m = nil
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(m["default_for"], []any{}) {
+		t.Fatalf("expected missing default_for filled with empty slice: %v", m)
+	}
+
+	// 非法 JSON 报错
+	if _, err := normalizeLegacyAIModelRow([]byte(`{bad`)); err == nil {
+		t.Fatal("expected invalid json rejected")
 	}
 }

@@ -44,6 +44,8 @@ type DocumentDetail = {
 
 type ModelSummary = {
   id: string
+  model_types?: string[]
+  default_for?: string[]
   model_type: string
   is_default: boolean
 }
@@ -146,8 +148,10 @@ const fmEntries = computed(() => {
     .map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : String(v)] as [string, string])
 })
 const modelBadge = computed(() => {
-  const hasChat = modelList.value.some((m) => m.model_type === 'chat')
-  const hasEmbed = modelList.value.some((m) => m.model_type === 'embedding')
+  const hasType = (t: string) =>
+    modelList.value.some((m) => (Array.isArray(m.model_types) && m.model_types.length > 0 ? m.model_types : [m.model_type]).includes(t))
+  const hasChat = hasType('chat')
+  const hasEmbed = hasType('embedding')
   if (hasChat && hasEmbed) return { label: 'Chat + Embedding 已配置', cls: 'badge-ok' }
   if (hasChat) return { label: '待配置 Embedding', cls: 'badge-warn' }
   if (hasEmbed) return { label: '待配置 Chat', cls: 'badge-warn' }

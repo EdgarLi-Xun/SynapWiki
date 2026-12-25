@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/synapwiki/synapwiki/server/internal/config"
+	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/platform/crypto"
 	"github.com/synapwiki/synapwiki/server/internal/platform/db/dbgen"
 	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
@@ -81,14 +82,15 @@ type SpaceInput struct {
 
 // ModelInput 是初始化时可选的模型配置。
 type ModelInput struct {
-	Name            string `json:"name"`
-	ModelType       string `json:"model_type"`
-	Provider        string `json:"provider"`
-	BaseURL         string `json:"base_url"`
-	ModelIdentifier string `json:"model_identifier"`
-	APIKey          string `json:"api_key"`
-	EmbeddingDim    *int32 `json:"embedding_dim"`
-	IsLocal         bool   `json:"is_local"`
+	Name            string   `json:"name"`
+	ModelTypes      []string `json:"model_types"`
+	ModelType       string   `json:"model_type"`
+	Provider        string   `json:"provider"`
+	BaseURL         string   `json:"base_url"`
+	ModelIdentifier string   `json:"model_identifier"`
+	APIKey          string   `json:"api_key"`
+	EmbeddingDim    *int32   `json:"embedding_dim"`
+	IsLocal         bool     `json:"is_local"`
 }
 
 // Session 是登录成功后的令牌与用户。
@@ -155,7 +157,7 @@ func (s *Service) SetupInit(ctx context.Context, input SetupInitInput) (Session,
 		return Session{}, err
 	}
 	if input.Model != nil && strings.TrimSpace(input.Model.Name) != "" {
-		if err := s.createModel(ctx, q, *input.Model); err != nil {
+		if err := s.createModel(ctx, tx, *input.Model); err != nil {
 			return Session{}, err
 		}
 	}
@@ -367,14 +369,21 @@ func (s *Service) issueSession(user dbgen.User) (Session, error) {
 	return Session{User: toPublicUser(user), AccessToken: access, RefreshToken: refresh}, nil
 }
 
-func (s *Service) createModel(ctx context.Context, q *dbgen.Queries, input ModelInput) error {
-	modelType := input.ModelType
-	if modelType == "" {
-		modelType = "chat"
+func (s *Service) createModel(ctx context.Context, tx pgx.Tx, input ModelInput) error {
+	rawTypes := input.ModelTypes
+	if len(rawTypes) == 0 {
+		mt := strings.TrimSpace(input.ModelType)
+		if mt == "" {
+			mt = "chat"
+		}
+		rawTypes = []string{mt}
+	}
+	modelTypes, err := modelcfg.NormalizeModelTypes(rawTypes)
+	if err != nil {
+		return err
 	}
 	var encrypted []byte
 	if strings.TrimSpace(input.APIKey) != "" {
-		var err error
 		encrypted, err = crypto.EncryptAESGCM(s.cfg.EncryptionKey, []byte(input.APIKey))
 		if err != nil {
 			return err
@@ -384,18 +393,14 @@ func (s *Service) createModel(ctx context.Context, q *dbgen.Queries, input Model
 	if input.EmbeddingDim != nil {
 		dim = pgtype.Int4{Int32: *input.EmbeddingDim, Valid: true}
 	}
-	_, err := q.CreateAIModel(ctx, dbgen.CreateAIModelParams{
-		Name:            input.Name,
-		ModelType:       modelType,
-		Provider:        input.Provider,
-		BaseUrl:         input.BaseURL,
-		ModelIdentifier: input.ModelIdentifier,
-		ApiKeyEncrypted: encrypted,
-		EmbeddingDim:    dim,
-		IsLocal:         input.IsLocal,
-		IsDefault:       true,
-		ExtraConfig:     []byte(`{}`),
-	})
+	// 直接写入新列，避免强依赖未重新生成的 dbgen.CreateAIModelParams。
+	_, err = tx.Exec(ctx, `
+		INSERT INTO ai_models (
+			name, model_types, default_for, provider, base_url, model_identifier,
+			api_key_encrypted, embedding_dim, is_local, extra_config
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+	`, input.Name, modelTypes, modelTypes, input.Provider, input.BaseURL, input.ModelIdentifier, encrypted, dim, input.IsLocal, []byte(`{}`))
 	return err
 }
 

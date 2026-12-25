@@ -844,6 +844,13 @@ func (s *Service) restoreTableNDJSON(ctx context.Context, tx pgx.Tx, table, file
 		if len(line) == 0 {
 			continue
 		}
+		if table == "ai_models" {
+			normalized, err := normalizeLegacyAIModelRow(line)
+			if err != nil {
+				return 0, err
+			}
+			line = normalized
+		}
 		batch.Queue(sql, string(line))
 		count++
 		if batch.Len() >= batchLimit {
@@ -859,6 +866,36 @@ func (s *Service) restoreTableNDJSON(ctx context.Context, tx pgx.Tx, table, file
 		return 0, err
 	}
 	return count, nil
+}
+
+// normalizeLegacyAIModelRow 将旧版备份中的单值 model_type/is_default 转换为 model_types/default_for。
+func normalizeLegacyAIModelRow(raw []byte) ([]byte, error) {
+	var row map[string]any
+	if err := json.Unmarshal(raw, &row); err != nil {
+		return nil, err
+	}
+	if existing, ok := row["model_types"]; ok && existing != nil {
+		if _, hasDefaultFor := row["default_for"]; !hasDefaultFor || row["default_for"] == nil {
+			row["default_for"] = []string{}
+			return json.Marshal(row)
+		}
+		return raw, nil
+	}
+	mt, _ := row["model_type"].(string)
+	mt = strings.TrimSpace(mt)
+	if mt == "" {
+		mt = "chat"
+	}
+	isDefault, _ := row["is_default"].(bool)
+	row["model_types"] = []string{mt}
+	if isDefault {
+		row["default_for"] = []string{mt}
+	} else {
+		row["default_for"] = []string{}
+	}
+	delete(row, "model_type")
+	delete(row, "is_default")
+	return json.Marshal(row)
 }
 
 func (s *Service) enqueueReindexAll(ctx context.Context) int {

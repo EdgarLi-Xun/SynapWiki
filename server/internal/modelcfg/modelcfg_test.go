@@ -1,6 +1,7 @@
 package modelcfg
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -17,6 +18,127 @@ func TestDimWarning(t *testing.T) {
 	if DimWarning("chat", &d384) != "" {
 		t.Fatal("chat models must not emit embedding dim warning")
 	}
+	if DimWarningForTypes([]string{"chat", "vlm"}, &d384) != "" {
+		t.Fatal("non-embedding multi-type models must not emit dim warning")
+	}
+	if DimWarningForTypes([]string{"chat", "embedding"}, &d384) == "" {
+		t.Fatal("multi-type model containing embedding must emit dim warning")
+	}
+}
+
+func TestNormalizeModelTypesAndDefaultFor(t *testing.T) {
+	got, err := NormalizeModelTypes([]string{"vlm", "chat", "chat", " embedding "})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []string{"chat", "embedding", "vlm"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("NormalizeModelTypes = %v, want %v", got, want)
+	}
+	if _, err := NormalizeModelTypes(nil); err == nil {
+		t.Fatal("expected empty model types rejected")
+	}
+	if _, err := NormalizeModelTypes([]string{"chat", "audio"}); err == nil {
+		t.Fatal("expected unknown model type rejected")
+	}
+
+	def, err := NormalizeDefaultFor(want, []string{"vlm", "chat", "vlm"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(def, []string{"chat", "vlm"}) {
+		t.Fatalf("NormalizeDefaultFor = %v, want [chat vlm]", def)
+	}
+	if _, err := NormalizeDefaultFor(want, []string{"rerank"}); err == nil {
+		t.Fatal("expected default_for outside model_types rejected")
+	}
+	emptyDef, err := NormalizeDefaultFor(want, []string{})
+	if err != nil || len(emptyDef) != 0 {
+		t.Fatalf("expected empty default_for allowed, got %v err=%v", emptyDef, err)
+	}
+}
+
+func TestResolveCreateTypes(t *testing.T) {
+	// 多类型显式指定 default_for
+	mt, df, err := resolveCreateTypes(CreateInput{
+		ModelTypes: []string{"vlm", "chat", "rerank"},
+		DefaultFor: []string{"vlm"},
+	})
+	if err != nil || !reflect.DeepEqual(mt, []string{"chat", "rerank", "vlm"}) || !reflect.DeepEqual(df, []string{"vlm"}) {
+		t.Fatalf("got mt=%v df=%v err=%v", mt, df, err)
+	}
+	// 显式空 default_for 不应被 is_default=true 覆盖
+	mt, df, err = resolveCreateTypes(CreateInput{
+		ModelTypes: []string{"chat", "vlm"},
+		DefaultFor: []string{},
+		IsDefault:  true,
+	})
+	if err != nil || len(df) != 0 {
+		t.Fatalf("expected empty default_for preserved, got mt=%v df=%v err=%v", mt, df, err)
+	}
+	// 多类型仅传 is_default=true 时默认全部勾选类型
+	mt, df, err = resolveCreateTypes(CreateInput{
+		ModelTypes: []string{"chat", "embedding", "rerank", "vlm"},
+		IsDefault:  true,
+	})
+	if err != nil || !reflect.DeepEqual(df, mt) {
+		t.Fatalf("expected all selected types default, got mt=%v df=%v err=%v", mt, df, err)
+	}
+	// 兼容旧版单值字段
+	mt, df, err = resolveCreateTypes(CreateInput{ModelType: "vlm", IsDefault: true})
+	if err != nil || !reflect.DeepEqual(mt, []string{"vlm"}) || !reflect.DeepEqual(df, []string{"vlm"}) {
+		t.Fatalf("legacy create got mt=%v df=%v err=%v", mt, df, err)
+	}
+	// 缺失类型或越界默认应拒绝
+	if _, _, err := resolveCreateTypes(CreateInput{}); err == nil {
+		t.Fatal("expected missing model type rejected")
+	}
+	if _, _, err := resolveCreateTypes(CreateInput{ModelTypes: []string{"chat"}, DefaultFor: []string{"vlm"}}); err == nil {
+		t.Fatal("expected default_for outside model_types rejected")
+	}
+}
+
+func TestResolveUpdateTypes(t *testing.T) {
+	// 取消某类型时自动剔除其默认角色
+	newTypes := []string{"chat", "vlm"}
+	mt, df, err := resolveUpdateTypes([]string{"chat", "embedding", "vlm"}, []string{"embedding", "vlm"}, UpdateInput{
+		ModelTypes: &newTypes,
+	})
+	if err != nil || !reflect.DeepEqual(mt, []string{"chat", "vlm"}) || !reflect.DeepEqual(df, []string{"vlm"}) {
+		t.Fatalf("got mt=%v df=%v err=%v", mt, df, err)
+	}
+
+	// 单类型原子切换不影响其他默认角色
+	dtChat := "chat"
+	wantTrue := true
+	mt, df, err = resolveUpdateTypes([]string{"chat", "vlm"}, []string{"vlm"}, UpdateInput{
+		DefaultType: &dtChat,
+		IsDefault:   &wantTrue,
+	})
+	if err != nil || !reflect.DeepEqual(df, []string{"chat", "vlm"}) {
+		t.Fatalf("expected both chat and vlm default, got mt=%v df=%v err=%v", mt, df, err)
+	}
+	wantFalse := false
+	_, df, err = resolveUpdateTypes([]string{"chat", "vlm"}, []string{"chat", "vlm"}, UpdateInput{
+		DefaultType: &dtChat,
+		IsDefault:   &wantFalse,
+	})
+	if err != nil || !reflect.DeepEqual(df, []string{"vlm"}) {
+		t.Fatalf("expected only vlm kept default, got df=%v err=%v", df, err)
+	}
+
+	// 不在 model_types 中的 default_type 必须拒绝
+	dtRerank := "rerank"
+	if _, _, err := resolveUpdateTypes([]string{"chat", "vlm"}, []string{"chat"}, UpdateInput{DefaultType: &dtRerank}); err == nil {
+		t.Fatal("expected invalid default_type rejected")
+	}
+
+	// 显式清空 default_for
+	empty := []string{}
+	_, df, err = resolveUpdateTypes([]string{"chat", "vlm"}, []string{"chat", "vlm"}, UpdateInput{DefaultFor: &empty})
+	if err != nil || len(df) != 0 {
+		t.Fatalf("expected cleared default_for, got df=%v err=%v", df, err)
+	}
 }
 
 func TestValidateBaseURLAndPresets(t *testing.T) {
@@ -32,5 +154,14 @@ func TestValidateBaseURLAndPresets(t *testing.T) {
 	presets := Presets()
 	if len(presets) < 6 {
 		t.Fatalf("expected presets populated, got %d", len(presets))
+	}
+	hasVLM := false
+	for _, p := range presets {
+		if p.ID == "ollama" && p.DefaultVLM != "" {
+			hasVLM = true
+		}
+	}
+	if !hasVLM {
+		t.Fatal("expected ollama preset to provide default_vlm")
 	}
 }

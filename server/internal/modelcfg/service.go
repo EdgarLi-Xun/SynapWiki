@@ -22,6 +22,8 @@ var (
 	ErrInvalid  = errors.New("invalid model configuration")
 )
 
+var validModelTypes = []string{"chat", "embedding", "rerank", "vlm"}
+
 var indexedEmbedDims = map[int]bool{
 	768:  true,
 	1024: true,
@@ -29,9 +31,12 @@ var indexedEmbedDims = map[int]bool{
 }
 
 // PublicModel 对外返回脱敏模型配置，永不暴露 api_key_encrypted 或明文 Key。
+// ModelType 与 IsDefault 为兼容旧调用方的派生字段，权威数据以 ModelTypes 与 DefaultFor 为准。
 type PublicModel struct {
 	ID              uuid.UUID       `json:"id"`
 	Name            string          `json:"name"`
+	ModelTypes      []string        `json:"model_types"`
+	DefaultFor      []string        `json:"default_for"`
 	ModelType       string          `json:"model_type"`
 	Provider        string          `json:"provider"`
 	BaseURL         string          `json:"base_url"`
@@ -45,9 +50,11 @@ type PublicModel struct {
 	CreatedAt       time.Time       `json:"created_at"`
 }
 
-// CreateInput 新建模型请求。
+// CreateInput 新建模型请求；优先使用 ModelTypes/DefaultFor，兼容旧版单值 ModelType/IsDefault。
 type CreateInput struct {
 	Name            string          `json:"name"`
+	ModelTypes      []string        `json:"model_types"`
+	DefaultFor      []string        `json:"default_for"`
 	ModelType       string          `json:"model_type"`
 	Provider        string          `json:"provider"`
 	BaseURL         string          `json:"base_url"`
@@ -60,9 +67,13 @@ type CreateInput struct {
 }
 
 // UpdateInput 更新模型请求；APIKey 为 nil 时保留原密文，为空串时清空。
+// 传入 DefaultType 可原子切换单个类型的默认状态，避免覆盖其他类型的默认设置。
 type UpdateInput struct {
 	Name            *string         `json:"name"`
+	ModelTypes      *[]string       `json:"model_types"`
+	DefaultFor      *[]string       `json:"default_for"`
 	ModelType       *string         `json:"model_type"`
+	DefaultType     *string         `json:"default_type"`
 	Provider        *string         `json:"provider"`
 	BaseURL         *string         `json:"base_url"`
 	ModelIdentifier *string         `json:"model_identifier"`
@@ -73,13 +84,23 @@ type UpdateInput struct {
 	ExtraConfig     json.RawMessage `json:"extra_config"`
 }
 
-// TestResult 模型探活返回结构。
-type TestResult struct {
+// ProtocolTestResult 描述单一协议类型的探活结果。
+type ProtocolTestResult struct {
 	OK          bool   `json:"ok"`
 	LatencyMs   int64  `json:"latency_ms"`
 	DetectedDim int    `json:"detected_dim,omitempty"`
 	DimWarning  string `json:"dim_warning,omitempty"`
 	Message     string `json:"message,omitempty"`
+}
+
+// TestResult 模型探活返回结构；顶层字段保留兼容，Results 记录每个被测协议明细。
+type TestResult struct {
+	OK          bool                          `json:"ok"`
+	LatencyMs   int64                         `json:"latency_ms"`
+	DetectedDim int                           `json:"detected_dim,omitempty"`
+	DimWarning  string                        `json:"dim_warning,omitempty"`
+	Message     string                        `json:"message,omitempty"`
+	Results     map[string]ProtocolTestResult `json:"results,omitempty"`
 }
 
 // ResolvedModel 仅在服务端内部使用，含解密后 API Key。
@@ -116,8 +137,211 @@ func DimWarning(modelType string, dim *int) string {
 	return fmt.Sprintf("当前维度 %d 未预建 halfvec HNSW 部分索引（预建维度：768/1024/1536），检索性能可能受影响。", *dim)
 }
 
+// DimWarningForTypes 在模型包含 embedding 能力时检查维度索引告警。
+func DimWarningForTypes(modelTypes []string, dim *int) string {
+	if !containsType(modelTypes, "embedding") {
+		return ""
+	}
+	return DimWarning("embedding", dim)
+}
+
 func isValidModelType(v string) bool {
 	return v == "chat" || v == "embedding" || v == "rerank" || v == "vlm"
+}
+
+func containsType(types []string, target string) bool {
+	for _, t := range types {
+		if t == target {
+			return true
+		}
+	}
+	return false
+}
+
+// NormalizeModelTypes 校验、去重并按固定顺序返回非空模型类型列表。
+func NormalizeModelTypes(types []string) ([]string, error) {
+	seen := make(map[string]bool, len(types))
+	for _, raw := range types {
+		t := strings.TrimSpace(raw)
+		if !isValidModelType(t) {
+			return nil, ErrInvalid
+		}
+		seen[t] = true
+	}
+	out := make([]string, 0, len(seen))
+	for _, canonical := range validModelTypes {
+		if seen[canonical] {
+			out = append(out, canonical)
+		}
+	}
+	if len(out) == 0 {
+		return nil, ErrInvalid
+	}
+	return out, nil
+}
+
+// NormalizeDefaultFor 校验默认类型列表必须是已启用 modelTypes 的子集并去重排序。
+func NormalizeDefaultFor(modelTypes []string, defaultFor []string) ([]string, error) {
+	allowed := make(map[string]bool, len(modelTypes))
+	for _, t := range modelTypes {
+		allowed[t] = true
+	}
+	seen := make(map[string]bool, len(defaultFor))
+	for _, raw := range defaultFor {
+		t := strings.TrimSpace(raw)
+		if !isValidModelType(t) || !allowed[t] {
+			return nil, ErrInvalid
+		}
+		seen[t] = true
+	}
+	out := make([]string, 0, len(seen))
+	for _, canonical := range validModelTypes {
+		if seen[canonical] {
+			out = append(out, canonical)
+		}
+	}
+	return out, nil
+}
+
+func resolveCreateTypes(input CreateInput) ([]string, []string, error) {
+	var (
+		modelTypes []string
+		err        error
+		legacyOnly bool
+	)
+	switch {
+	case len(input.ModelTypes) > 0:
+		modelTypes, err = NormalizeModelTypes(input.ModelTypes)
+	case strings.TrimSpace(input.ModelType) != "":
+		legacyOnly = true
+		modelTypes, err = NormalizeModelTypes([]string{input.ModelType})
+	default:
+		return nil, nil, ErrInvalid
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var defaultFor []string
+	switch {
+	case input.DefaultFor != nil:
+		defaultFor, err = NormalizeDefaultFor(modelTypes, input.DefaultFor)
+		if err != nil {
+			return nil, nil, err
+		}
+	case input.IsDefault:
+		if legacyOnly {
+			defaultFor = []string{modelTypes[0]}
+		} else {
+			defaultFor = append([]string(nil), modelTypes...)
+		}
+	default:
+		defaultFor = []string{}
+	}
+	return modelTypes, defaultFor, nil
+}
+
+func resolveUpdateTypes(rawTypes, rawDefaults []string, input UpdateInput) ([]string, []string, error) {
+	var (
+		modelTypes []string
+		err        error
+	)
+	switch {
+	case input.ModelTypes != nil:
+		modelTypes, err = NormalizeModelTypes(*input.ModelTypes)
+	case input.ModelType != nil:
+		modelTypes, err = NormalizeModelTypes([]string{*input.ModelType})
+	default:
+		modelTypes, err = NormalizeModelTypes(rawTypes)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var defaultFor []string
+	if input.DefaultFor != nil {
+		defaultFor, err = NormalizeDefaultFor(modelTypes, *input.DefaultFor)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else {
+		// 保留仍属于最新 modelTypes 的默认标记，自动移除被取消类型的默认身份。
+		kept := make([]string, 0, len(rawDefaults))
+		for _, t := range rawDefaults {
+			if containsType(modelTypes, t) {
+				kept = append(kept, t)
+			}
+		}
+		defaultFor, err = NormalizeDefaultFor(modelTypes, kept)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if input.DefaultType != nil {
+		dt := strings.TrimSpace(*input.DefaultType)
+		if !isValidModelType(dt) || !containsType(modelTypes, dt) {
+			return nil, nil, ErrInvalid
+		}
+		want := true
+		if input.IsDefault != nil {
+			want = *input.IsDefault
+		}
+		if want {
+			if !containsType(defaultFor, dt) {
+				defaultFor = append(defaultFor, dt)
+			}
+		} else {
+			filtered := make([]string, 0, len(defaultFor))
+			for _, t := range defaultFor {
+				if t != dt {
+					filtered = append(filtered, t)
+				}
+			}
+			defaultFor = filtered
+		}
+		return modelTypes, orderTypes(defaultFor), nil
+	}
+
+	if input.DefaultFor == nil && input.IsDefault != nil {
+		if input.ModelType != nil {
+			target := modelTypes[0]
+			if *input.IsDefault {
+				if !containsType(defaultFor, target) {
+					defaultFor = append(defaultFor, target)
+				}
+			} else {
+				filtered := make([]string, 0, len(defaultFor))
+				for _, t := range defaultFor {
+					if t != target {
+						filtered = append(filtered, t)
+					}
+				}
+				defaultFor = filtered
+			}
+			return modelTypes, orderTypes(defaultFor), nil
+		}
+		if *input.IsDefault {
+			defaultFor = append([]string(nil), modelTypes...)
+		} else {
+			defaultFor = []string{}
+		}
+	}
+	return modelTypes, orderTypes(defaultFor), nil
+}
+
+func orderTypes(types []string) []string {
+	seen := make(map[string]bool, len(types))
+	for _, t := range types {
+		seen[t] = true
+	}
+	out := make([]string, 0, len(seen))
+	for _, canonical := range validModelTypes {
+		if seen[canonical] {
+			out = append(out, canonical)
+		}
+	}
+	return out
 }
 
 func validateBaseURL(raw string) error {
@@ -128,22 +352,23 @@ func validateBaseURL(raw string) error {
 	return nil
 }
 
-// List 返回脱敏后的模型列表。
+// List 返回脱敏后的模型列表；指定 modelType 时按包含该能力筛选。
 func (s *Service) List(ctx context.Context, modelType string) ([]PublicModel, error) {
 	query := `
-		SELECT id, name, model_type, provider, base_url, model_identifier,
+		SELECT id, name, model_types, default_for, provider, base_url, model_identifier,
 		       (api_key_encrypted IS NOT NULL AND octet_length(api_key_encrypted) > 0),
-		       embedding_dim, is_local, is_default, extra_config, created_at
+		       embedding_dim, is_local, extra_config, created_at
 		FROM ai_models`
 	var args []any
 	if modelType != "" {
 		if !isValidModelType(modelType) {
 			return nil, ErrInvalid
 		}
-		query += ` WHERE model_type = $1`
+		query += ` WHERE $1 = ANY(model_types) ORDER BY ($1 = ANY(default_for)) DESC, created_at DESC`
 		args = append(args, modelType)
+	} else {
+		query += ` ORDER BY cardinality(default_for) DESC, model_types, created_at DESC`
 	}
-	query += ` ORDER BY model_type, is_default DESC, created_at DESC`
 
 	rows, err := s.rt.Pool().Query(ctx, query, args...)
 	if err != nil {
@@ -162,14 +387,14 @@ func (s *Service) List(ctx context.Context, modelType string) ([]PublicModel, er
 	return out, rows.Err()
 }
 
-// Create 新增模型配置；设为默认时同事务取消同类型其他默认标记。
+// Create 新增模型配置；设为某类型默认时同事务仅移除其他模型在该类型上的默认标记。
 func (s *Service) Create(ctx context.Context, input CreateInput) (PublicModel, error) {
 	name := strings.TrimSpace(input.Name)
 	provider := strings.TrimSpace(input.Provider)
 	baseURL := llm.NormalizeBaseURL(input.BaseURL)
 	identifier := strings.TrimSpace(input.ModelIdentifier)
-	modelType := strings.TrimSpace(input.ModelType)
-	if name == "" || provider == "" || identifier == "" || !isValidModelType(modelType) || validateBaseURL(baseURL) != nil {
+	modelTypes, defaultFor, err := resolveCreateTypes(input)
+	if err != nil || name == "" || provider == "" || identifier == "" || validateBaseURL(baseURL) != nil {
 		return PublicModel{}, ErrInvalid
 	}
 	if input.EmbeddingDim != nil && *input.EmbeddingDim <= 0 {
@@ -184,7 +409,6 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (PublicModel, e
 	}
 	var encrypted []byte
 	if strings.TrimSpace(input.APIKey) != "" {
-		var err error
 		encrypted, err = crypto.EncryptAESGCM(s.cfg.EncryptionKey, []byte(strings.TrimSpace(input.APIKey)))
 		if err != nil {
 			return PublicModel{}, err
@@ -197,22 +421,22 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (PublicModel, e
 	}
 	defer tx.Rollback(ctx)
 
-	if input.IsDefault {
-		if _, err := tx.Exec(ctx, `UPDATE ai_models SET is_default = false WHERE model_type = $1`, modelType); err != nil {
+	for _, mt := range defaultFor {
+		if _, err := tx.Exec(ctx, `UPDATE ai_models SET default_for = array_remove(default_for, $1) WHERE $1 = ANY(default_for)`, mt); err != nil {
 			return PublicModel{}, err
 		}
 	}
 
 	row := tx.QueryRow(ctx, `
 		INSERT INTO ai_models (
-			name, model_type, provider, base_url, model_identifier,
-			api_key_encrypted, embedding_dim, is_local, is_default, extra_config
+			name, model_types, default_for, provider, base_url, model_identifier,
+			api_key_encrypted, embedding_dim, is_local, extra_config
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		RETURNING id, name, model_type, provider, base_url, model_identifier,
+		RETURNING id, name, model_types, default_for, provider, base_url, model_identifier,
 		          (api_key_encrypted IS NOT NULL AND octet_length(api_key_encrypted) > 0),
-		          embedding_dim, is_local, is_default, extra_config, created_at
-	`, name, modelType, provider, baseURL, identifier, encrypted, input.EmbeddingDim, input.IsLocal, input.IsDefault, extra)
+		          embedding_dim, is_local, extra_config, created_at
+	`, name, modelTypes, defaultFor, provider, baseURL, identifier, encrypted, input.EmbeddingDim, input.IsLocal, extra)
 
 	item, err := scanPublicModel(row)
 	if err != nil {
@@ -224,9 +448,15 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (PublicModel, e
 	return item, nil
 }
 
-// Update 更新模型配置。
+// Update 更新模型配置；在事务内锁定目标行，避免并发切换不同默认类型时互相覆盖。
 func (s *Service) Update(ctx context.Context, id uuid.UUID, input UpdateInput) (PublicModel, error) {
-	raw, err := s.getRaw(ctx, id)
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return PublicModel{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	raw, err := getRawForUpdate(ctx, tx, id)
 	if err != nil {
 		return PublicModel{}, err
 	}
@@ -234,9 +464,9 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, input UpdateInput) (
 	if input.Name != nil {
 		name = strings.TrimSpace(*input.Name)
 	}
-	modelType := raw.modelType
-	if input.ModelType != nil {
-		modelType = strings.TrimSpace(*input.ModelType)
+	modelTypes, defaultFor, err := resolveUpdateTypes(raw.modelTypes, raw.defaultFor, input)
+	if err != nil {
+		return PublicModel{}, ErrInvalid
 	}
 	provider := raw.provider
 	if input.Provider != nil {
@@ -250,7 +480,7 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, input UpdateInput) (
 	if input.ModelIdentifier != nil {
 		identifier = strings.TrimSpace(*input.ModelIdentifier)
 	}
-	if name == "" || provider == "" || identifier == "" || !isValidModelType(modelType) || validateBaseURL(baseURL) != nil {
+	if name == "" || provider == "" || identifier == "" || validateBaseURL(baseURL) != nil {
 		return PublicModel{}, ErrInvalid
 	}
 	encrypted := raw.apiKeyEncrypted
@@ -277,10 +507,6 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, input UpdateInput) (
 	if input.IsLocal != nil {
 		isLocal = *input.IsLocal
 	}
-	isDefault := raw.isDefault
-	if input.IsDefault != nil {
-		isDefault = *input.IsDefault
-	}
 	extra := raw.extraConfig
 	if len(input.ExtraConfig) > 0 {
 		if !json.Valid(input.ExtraConfig) {
@@ -289,27 +515,22 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, input UpdateInput) (
 		extra = input.ExtraConfig
 	}
 
-	tx, err := s.rt.Pool().Begin(ctx)
-	if err != nil {
-		return PublicModel{}, err
-	}
-	defer tx.Rollback(ctx)
-	if isDefault {
-		if _, err := tx.Exec(ctx, `UPDATE ai_models SET is_default = false WHERE model_type = $1 AND id <> $2`, modelType, id); err != nil {
+	for _, mt := range defaultFor {
+		if _, err := tx.Exec(ctx, `UPDATE ai_models SET default_for = array_remove(default_for, $1) WHERE $1 = ANY(default_for) AND id <> $2`, mt, id); err != nil {
 			return PublicModel{}, err
 		}
 	}
 
 	row := tx.QueryRow(ctx, `
 		UPDATE ai_models
-		SET name = $2, model_type = $3, provider = $4, base_url = $5,
-		    model_identifier = $6, api_key_encrypted = $7, embedding_dim = $8,
-		    is_local = $9, is_default = $10, extra_config = $11
+		SET name = $2, model_types = $3, default_for = $4, provider = $5, base_url = $6,
+		    model_identifier = $7, api_key_encrypted = $8, embedding_dim = $9,
+		    is_local = $10, extra_config = $11
 		WHERE id = $1
-		RETURNING id, name, model_type, provider, base_url, model_identifier,
+		RETURNING id, name, model_types, default_for, provider, base_url, model_identifier,
 		          (api_key_encrypted IS NOT NULL AND octet_length(api_key_encrypted) > 0),
-		          embedding_dim, is_local, is_default, extra_config, created_at
-	`, id, name, modelType, provider, baseURL, identifier, encrypted, dim, isLocal, isDefault, extra)
+		          embedding_dim, is_local, extra_config, created_at
+	`, id, name, modelTypes, defaultFor, provider, baseURL, identifier, encrypted, dim, isLocal, extra)
 
 	item, err := scanPublicModel(row)
 	if err != nil {
@@ -333,40 +554,114 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// Test 实际发起轻量探活，并返回延迟与 Embedding 维度检测告警。
-func (s *Service) Test(ctx context.Context, id uuid.UUID) (TestResult, error) {
-	resolved, err := s.resolveByID(ctx, id)
+// Test 实际发起轻量探活；targetType 非空时仅测指定协议，为空时探测全部已启用协议。
+func (s *Service) Test(ctx context.Context, id uuid.UUID, targetType string) (TestResult, error) {
+	raw, err := s.getRaw(ctx, id)
 	if err != nil {
 		return TestResult{}, err
 	}
-	switch resolved.Endpoint.ModelType {
-	case "embedding":
-		latency, dim, err := s.client.TestEmbedding(ctx, resolved.Endpoint)
+	types, err := NormalizeModelTypes(raw.modelTypes)
+	if err != nil {
+		return TestResult{}, ErrInvalid
+	}
+	probeTypes := types
+	trimmed := strings.TrimSpace(targetType)
+	if trimmed != "" {
+		if !isValidModelType(trimmed) || !containsType(types, trimmed) {
+			return TestResult{}, ErrInvalid
+		}
+		probeTypes = []string{trimmed}
+	}
+
+	apiKey := ""
+	if len(raw.apiKeyEncrypted) > 0 {
+		plain, err := crypto.DecryptAESGCM(s.cfg.EncryptionKey, raw.apiKeyEncrypted)
 		if err != nil {
-			return TestResult{OK: false, Message: err.Error()}, nil
+			return TestResult{}, fmt.Errorf("decrypt api key: %w", err)
+		}
+		apiKey = string(plain)
+	}
+	existingDim := 0
+	if raw.embeddingDim != nil {
+		existingDim = *raw.embeddingDim
+	}
+
+	results := make(map[string]ProtocolTestResult, len(probeTypes))
+	allOK := true
+	var maxLatency int64
+	var detectedDim int
+	var dimWarning string
+	var errMsgs []string
+
+	for _, pt := range probeTypes {
+		ep := llm.Endpoint{
+			Provider:        raw.provider,
+			BaseURL:         raw.baseURL,
+			ModelIdentifier: raw.modelIdentifier,
+			APIKey:          apiKey,
+			ModelType:       pt,
+			IsLocal:         raw.isLocal,
+		}
+		pr := s.probeProtocol(ctx, id, existingDim, ep)
+		results[pt] = pr
+		if pr.LatencyMs > maxLatency {
+			maxLatency = pr.LatencyMs
+		}
+		if pr.DetectedDim > 0 {
+			detectedDim = pr.DetectedDim
+			dimWarning = pr.DimWarning
+		}
+		if !pr.OK {
+			allOK = false
+			if pr.Message != "" {
+				if len(probeTypes) == 1 {
+					errMsgs = append(errMsgs, pr.Message)
+				} else {
+					errMsgs = append(errMsgs, fmt.Sprintf("%s: %s", pt, pr.Message))
+				}
+			}
+		}
+	}
+
+	return TestResult{
+		OK:          allOK,
+		LatencyMs:   maxLatency,
+		DetectedDim: detectedDim,
+		DimWarning:  dimWarning,
+		Message:     strings.Join(errMsgs, "; "),
+		Results:     results,
+	}, nil
+}
+
+func (s *Service) probeProtocol(ctx context.Context, id uuid.UUID, existingDim int, ep llm.Endpoint) ProtocolTestResult {
+	switch ep.ModelType {
+	case "embedding":
+		latency, dim, err := s.client.TestEmbedding(ctx, ep)
+		if err != nil {
+			return ProtocolTestResult{OK: false, Message: err.Error()}
 		}
 		// 若数据库尚未记录维度则自动回填探测值。
-		if resolved.EmbeddingDim == 0 && dim > 0 {
+		if existingDim == 0 && dim > 0 {
 			_, _ = s.rt.Pool().Exec(ctx, `UPDATE ai_models SET embedding_dim = $2 WHERE id = $1`, id, dim)
 		}
-		return TestResult{
+		return ProtocolTestResult{
 			OK:          true,
 			LatencyMs:   latency,
 			DetectedDim: dim,
 			DimWarning:  DimWarning("embedding", &dim),
-		}, nil
+		}
 	case "rerank":
-		latency, err := s.client.TestRerank(ctx, resolved.Endpoint)
+		latency, err := s.client.TestRerank(ctx, ep)
 		if err != nil {
-			return TestResult{OK: false, Message: err.Error()}, nil
+			return ProtocolTestResult{OK: false, Message: err.Error()}
 		}
-		return TestResult{OK: true, LatencyMs: latency}, nil
+		return ProtocolTestResult{OK: true, LatencyMs: latency}
 	default:
-		latency, err := s.client.TestChat(ctx, resolved.Endpoint)
+		latency, err := s.client.TestChat(ctx, ep)
 		if err != nil {
-			return TestResult{OK: false, Message: err.Error()}, nil
+			return ProtocolTestResult{OK: false, Message: err.Error()}
 		}
-		return TestResult{OK: true, LatencyMs: latency}, nil
+		return ProtocolTestResult{OK: true, LatencyMs: latency}
 	}
 }
 
@@ -394,8 +689,8 @@ func (s *Service) defaultByType(ctx context.Context, modelType string) (Resolved
 	var id uuid.UUID
 	err := s.rt.Pool().QueryRow(ctx, `
 		SELECT id FROM ai_models
-		WHERE model_type = $1
-		ORDER BY is_default DESC, created_at DESC
+		WHERE $1 = ANY(model_types)
+		ORDER BY ($1 = ANY(default_for)) DESC, created_at DESC
 		LIMIT 1
 	`, modelType).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -404,7 +699,7 @@ func (s *Service) defaultByType(ctx context.Context, modelType string) (Resolved
 	if err != nil {
 		return ResolvedModel{}, false, err
 	}
-	resolved, err := s.resolveByID(ctx, id)
+	resolved, err := s.resolveByID(ctx, id, modelType)
 	if err != nil {
 		return ResolvedModel{}, false, err
 	}
@@ -414,26 +709,26 @@ func (s *Service) defaultByType(ctx context.Context, modelType string) (Resolved
 type rawModel struct {
 	id              uuid.UUID
 	name            string
-	modelType       string
+	modelTypes      []string
+	defaultFor      []string
 	provider        string
 	baseURL         string
 	modelIdentifier string
 	apiKeyEncrypted []byte
 	embeddingDim    *int
 	isLocal         bool
-	isDefault       bool
 	extraConfig     json.RawMessage
 }
 
 func (s *Service) getRaw(ctx context.Context, id uuid.UUID) (rawModel, error) {
 	var r rawModel
 	err := s.rt.Pool().QueryRow(ctx, `
-		SELECT id, name, model_type, provider, base_url, model_identifier,
-		       api_key_encrypted, embedding_dim, is_local, is_default, extra_config
+		SELECT id, name, model_types, default_for, provider, base_url, model_identifier,
+		       api_key_encrypted, embedding_dim, is_local, extra_config
 		FROM ai_models WHERE id = $1
 	`, id).Scan(
-		&r.id, &r.name, &r.modelType, &r.provider, &r.baseURL, &r.modelIdentifier,
-		&r.apiKeyEncrypted, &r.embeddingDim, &r.isLocal, &r.isDefault, &r.extraConfig,
+		&r.id, &r.name, &r.modelTypes, &r.defaultFor, &r.provider, &r.baseURL, &r.modelIdentifier,
+		&r.apiKeyEncrypted, &r.embeddingDim, &r.isLocal, &r.extraConfig,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return rawModel{}, ErrNotFound
@@ -441,7 +736,24 @@ func (s *Service) getRaw(ctx context.Context, id uuid.UUID) (rawModel, error) {
 	return r, err
 }
 
-func (s *Service) resolveByID(ctx context.Context, id uuid.UUID) (ResolvedModel, error) {
+func getRawForUpdate(ctx context.Context, tx pgx.Tx, id uuid.UUID) (rawModel, error) {
+	var r rawModel
+	err := tx.QueryRow(ctx, `
+		SELECT id, name, model_types, default_for, provider, base_url, model_identifier,
+		       api_key_encrypted, embedding_dim, is_local, extra_config
+		FROM ai_models WHERE id = $1
+		FOR UPDATE
+	`, id).Scan(
+		&r.id, &r.name, &r.modelTypes, &r.defaultFor, &r.provider, &r.baseURL, &r.modelIdentifier,
+		&r.apiKeyEncrypted, &r.embeddingDim, &r.isLocal, &r.extraConfig,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return rawModel{}, ErrNotFound
+	}
+	return r, err
+}
+
+func (s *Service) resolveByID(ctx context.Context, id uuid.UUID, modelType string) (ResolvedModel, error) {
 	raw, err := s.getRaw(ctx, id)
 	if err != nil {
 		return ResolvedModel{}, err
@@ -458,6 +770,10 @@ func (s *Service) resolveByID(ctx context.Context, id uuid.UUID) (ResolvedModel,
 	if raw.embeddingDim != nil {
 		dim = *raw.embeddingDim
 	}
+	epType := modelType
+	if epType == "" && len(raw.modelTypes) > 0 {
+		epType = raw.modelTypes[0]
+	}
 	return ResolvedModel{
 		ID:           raw.id,
 		EmbeddingDim: dim,
@@ -466,7 +782,7 @@ func (s *Service) resolveByID(ctx context.Context, id uuid.UUID) (ResolvedModel,
 			BaseURL:         raw.baseURL,
 			ModelIdentifier: raw.modelIdentifier,
 			APIKey:          apiKey,
-			ModelType:       raw.modelType,
+			ModelType:       epType,
 			IsLocal:         raw.isLocal,
 		},
 	}, nil
@@ -479,15 +795,25 @@ type scanner interface {
 func scanPublicModel(row scanner) (PublicModel, error) {
 	var m PublicModel
 	err := row.Scan(
-		&m.ID, &m.Name, &m.ModelType, &m.Provider, &m.BaseURL, &m.ModelIdentifier,
-		&m.HasAPIKey, &m.EmbeddingDim, &m.IsLocal, &m.IsDefault, &m.ExtraConfig, &m.CreatedAt,
+		&m.ID, &m.Name, &m.ModelTypes, &m.DefaultFor, &m.Provider, &m.BaseURL, &m.ModelIdentifier,
+		&m.HasAPIKey, &m.EmbeddingDim, &m.IsLocal, &m.ExtraConfig, &m.CreatedAt,
 	)
 	if err != nil {
 		return PublicModel{}, err
 	}
+	if m.ModelTypes == nil {
+		m.ModelTypes = []string{}
+	}
+	if m.DefaultFor == nil {
+		m.DefaultFor = []string{}
+	}
+	if len(m.ModelTypes) > 0 {
+		m.ModelType = m.ModelTypes[0]
+	}
+	m.IsDefault = len(m.DefaultFor) > 0
 	if len(m.ExtraConfig) == 0 {
 		m.ExtraConfig = json.RawMessage(`{}`)
 	}
-	m.DimWarning = DimWarning(m.ModelType, m.EmbeddingDim)
+	m.DimWarning = DimWarningForTypes(m.ModelTypes, m.EmbeddingDim)
 	return m, nil
 }

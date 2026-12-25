@@ -1,17 +1,20 @@
 CREATE TABLE ai_models (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name              TEXT NOT NULL,
-    model_type        TEXT NOT NULL CHECK (model_type IN ('chat', 'embedding', 'rerank', 'vlm')),
+    model_types       TEXT[] NOT NULL DEFAULT '{}'::text[]
+                      CHECK (cardinality(model_types) > 0 AND model_types <@ ARRAY['chat', 'embedding', 'rerank', 'vlm']::text[]),
+    default_for       TEXT[] NOT NULL DEFAULT '{}'::text[],
     provider          TEXT NOT NULL,
     base_url          TEXT NOT NULL,
     model_identifier  TEXT NOT NULL,
     api_key_encrypted BYTEA,
     embedding_dim     INTEGER,
     is_local          BOOLEAN NOT NULL DEFAULT false,
-    is_default        BOOLEAN NOT NULL DEFAULT false,
     extra_config      JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (default_for <@ model_types)
 );
+CREATE INDEX idx_ai_models_model_types ON ai_models USING GIN (model_types);
 
 CREATE TABLE document_chunks (
     id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),

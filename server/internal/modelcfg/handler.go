@@ -3,8 +3,10 @@ package modelcfg
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -85,14 +87,25 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// Test 探活模型连通性与延迟（Admin）。
+// Test 探活模型连通性与延迟（Admin）；可选 model_type 参数指定探测单个协议。
 func (h *Handler) Test(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "模型标识无效")
 		return
 	}
-	result, err := h.svc.Test(r.Context(), id)
+	targetType := strings.TrimSpace(r.URL.Query().Get("model_type"))
+	if targetType == "" && r.Body != nil && r.ContentLength != 0 {
+		var body struct {
+			ModelType string `json:"model_type"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+			return
+		}
+		targetType = strings.TrimSpace(body.ModelType)
+	}
+	result, err := h.svc.Test(r.Context(), id, targetType)
 	if err != nil {
 		writeErr(w, r, err)
 		return

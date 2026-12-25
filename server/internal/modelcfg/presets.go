@@ -11,6 +11,7 @@ type Preset struct {
 	DefaultEmbed    string `json:"default_embed"`
 	DefaultEmbedDim int    `json:"default_embed_dim,omitempty"`
 	DefaultRerank   string `json:"default_rerank,omitempty"`
+	DefaultVLM      string `json:"default_vlm,omitempty"`
 }
 
 // Presets 返回内置主流云端与本地私有推理预设列表。
@@ -25,6 +26,7 @@ func Presets() []Preset {
 			DefaultChat:     "gpt-4o-mini",
 			DefaultEmbed:    "text-embedding-3-small",
 			DefaultEmbedDim: 1536,
+			DefaultVLM:      "gpt-4o-mini",
 		},
 		{
 			ID:          "deepseek",
@@ -44,6 +46,7 @@ func Presets() []Preset {
 			DefaultEmbed:    "BAAI/bge-m3",
 			DefaultEmbedDim: 1024,
 			DefaultRerank:   "BAAI/bge-reranker-v2-m3",
+			DefaultVLM:      "Qwen/Qwen2.5-VL-7B-Instruct",
 		},
 		{
 			ID:              "qwen",
@@ -54,6 +57,7 @@ func Presets() []Preset {
 			DefaultChat:     "qwen-plus",
 			DefaultEmbed:    "text-embedding-v3",
 			DefaultEmbedDim: 1024,
+			DefaultVLM:      "qwen-vl-plus",
 		},
 		{
 			ID:              "ollama",
@@ -64,6 +68,7 @@ func Presets() []Preset {
 			DefaultChat:     "qwen2.5-coder:7b",
 			DefaultEmbed:    "bge-m3",
 			DefaultEmbedDim: 1024,
+			DefaultVLM:      "qwen2.5vl:7b",
 		},
 		{
 			ID:              "lmstudio",
