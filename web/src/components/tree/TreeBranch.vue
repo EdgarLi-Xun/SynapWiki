@@ -198,14 +198,25 @@ function openMore(event: MouseEvent) {
   gap: 5px;
   align-items: center;
   padding: 5px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   font-size: 12px;
   color: var(--text-secondary);
   border: 1px solid transparent;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 .node:hover { background: var(--bg-elevated); color: var(--text-primary); }
 .node.active { background: var(--accent-soft); color: var(--accent-primary); font-weight: 600; }
+.node.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent-primary);
+}
 .node.active .node-icon { color: var(--accent-primary); }
 .node.drop-inside { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 14%, transparent); }
 .node.drop-before::before,

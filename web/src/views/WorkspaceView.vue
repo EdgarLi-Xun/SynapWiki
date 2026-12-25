@@ -2,10 +2,10 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { BookOpen, Bot, Download, FileCode2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Plus, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
+import { Bot, ChevronDown, Download, FileCode2, FilePlus2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Newspaper, Plus, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
-import { useThemeStore, type ThemePreset } from '../stores/theme'
+import { PRESET_ACCENT, useThemeStore, type ThemePreset } from '../stores/theme'
 import { api, ApiClientError } from '../lib/api'
 import { extractToc, splitFrontmatter } from '../lib/markdown'
 import DocTree, { type MovePayload, type TreeNode } from '../components/tree/DocTree.vue'
@@ -71,6 +71,9 @@ const exportMenuStyle = ref<{ top: string; left: string }>({ top: '0px', left: '
 const mobileMoreOpen = ref(false)
 const mobileMoreBtnRef = ref<HTMLButtonElement | null>(null)
 const mobileMoreStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' })
+const userMenuOpen = ref(false)
+const userMenuBtnRef = ref<HTMLButtonElement | null>(null)
+const userMenuStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' })
 const scanModalOpen = ref(false)
 const scanModalResult = ref<SecretScanResult | null>(null)
 const scanModalTitle = ref('')
@@ -126,12 +129,14 @@ const editorRef = ref<InstanceType<typeof DocEditor> | null>(null)
 const presets: ThemePreset[] = ['midnight', 'emerald', 'slate', 'paper']
 
 const views = [
-  { id: 'rfc', label: '技术方案 RFC / ADR', icon: BookOpen },
-  { id: 'tech_doc', label: '工程手册 Tech Docs', icon: FolderTree },
-  { id: 'faq', label: '排障 FAQ / Troubleshooting', icon: HelpCircle },
-  { id: 'blog', label: '技术博客 Blog', icon: BookOpen },
-  { id: 'roadmap', label: '学习路线图 Roadmap & 打卡', icon: Map },
+  { id: 'rfc', label: '技术方案 RFC / ADR', short: '技术方案', icon: FileCode2 },
+  { id: 'tech_doc', label: '工程手册 Tech Docs', short: '工程手册', icon: FolderTree },
+  { id: 'faq', label: '排障 FAQ / Troubleshooting', short: '排障 FAQ', icon: HelpCircle },
+  { id: 'blog', label: '技术博客 Blog', short: '技术博客', icon: Newspaper },
+  { id: 'roadmap', label: '学习路线图 Roadmap', short: '学习路线图', icon: Map },
 ]
+
+const currentViewMeta = computed(() => views.find((item) => item.id === view.value) ?? views[1])
 
 const currentName = computed(() => spaces.current?.name ?? '未选择空间')
 const hasActiveDoc = computed(() => view.value !== 'roadmap' && Boolean(current.value && !current.value.is_folder))
@@ -248,6 +253,7 @@ function computePopoverPosition(anchor: HTMLElement | null, menuWidth: number, e
 function toggleExportMenu() {
   const next = !exportMenuOpen.value
   mobileMoreOpen.value = false
+  userMenuOpen.value = false
   if (next) {
     exportMenuStyle.value = computePopoverPosition(exportBtnRef.value, 220, hasActiveDoc.value ? 260 : 60)
   }
@@ -257,10 +263,21 @@ function toggleExportMenu() {
 function toggleMobileMore() {
   const next = !mobileMoreOpen.value
   exportMenuOpen.value = false
+  userMenuOpen.value = false
   if (next) {
     mobileMoreStyle.value = computePopoverPosition(mobileMoreBtnRef.value, 228, 360)
   }
   mobileMoreOpen.value = next
+}
+
+function toggleUserMenu() {
+  const next = !userMenuOpen.value
+  exportMenuOpen.value = false
+  mobileMoreOpen.value = false
+  if (next) {
+    userMenuStyle.value = computePopoverPosition(userMenuBtnRef.value, 232, 240)
+  }
+  userMenuOpen.value = next
 }
 
 function openMobileAction(action: () => void) {
@@ -270,6 +287,7 @@ function openMobileAction(action: () => void) {
 
 useEscapeLayer(() => exportMenuOpen.value, () => { exportMenuOpen.value = false }, 65)
 useEscapeLayer(() => mobileMoreOpen.value, () => { mobileMoreOpen.value = false }, 65)
+useEscapeLayer(() => userMenuOpen.value, () => { userMenuOpen.value = false }, 65)
 useEscapeLayer(() => mobileSidebarOpen.value || mobileQaOpen.value, closeMobileDrawers, 55)
 
 async function onSavedNote(docId: string) {
@@ -372,11 +390,15 @@ function onDocClick(event: MouseEvent) {
   if (mobileMoreOpen.value && target && !target.closest('.mobile-more-wrap') && !target.closest('.mobile-more-menu')) {
     mobileMoreOpen.value = false
   }
+  if (userMenuOpen.value && target && !target.closest('.user-menu-wrap') && !target.closest('.user-menu')) {
+    userMenuOpen.value = false
+  }
 }
 
 function onViewportChange() {
   exportMenuOpen.value = false
   mobileMoreOpen.value = false
+  userMenuOpen.value = false
   if (window.innerWidth > 960) {
     mobileSidebarOpen.value = false
     mobileQaOpen.value = false
@@ -435,11 +457,12 @@ async function loadTree() {
 const latestBackup = ref<{ status: string; created_at: string } | null>(null)
 const spaceDocCount = computed(() => nodes.value.filter((n) => !n.is_folder).length)
 const userInitial = computed(() => (auth.user?.display_name || auth.user?.username || 'U').slice(0, 1).toUpperCase())
-const presetColors: Record<ThemePreset, string> = {
-  midnight: '#3b82f6',
-  emerald: '#10b981',
-  slate: '#64748b',
-  paper: '#d97706',
+const presetColors: Record<ThemePreset, string> = PRESET_ACCENT
+const presetLabels: Record<ThemePreset, string> = {
+  midnight: '午夜蓝',
+  emerald: '翡翠绿',
+  slate: '岩灰',
+  paper: '暖纸',
 }
 
 async function loadLatestBackup() {
@@ -869,34 +892,24 @@ async function createInvite() {
         <kbd class="kbd">⌘K</kbd>
       </button>
       <div class="top-actions">
-        <button type="button" class="icon-ghost desktop-nav-item" title="闪念收集箱" @click="inboxOpen = true">
-          <Inbox :size="15" />
-        </button>
-        <RouterLink to="/app/snippets" class="icon-ghost desktop-nav-item" title="命令与代码片段库">
-          <Terminal :size="15" />
-        </RouterLink>
-        <RouterLink to="/app/database" class="icon-ghost desktop-nav-item" title="Frontmatter 数据库与看板视图">
-          <Table2 :size="15" />
-        </RouterLink>
-        <RouterLink to="/app/requests" class="icon-ghost desktop-nav-item" title="求补档与知识洞察">
-          <FileQuestion :size="15" />
-        </RouterLink>
+        <div class="nav-group desktop-nav-item" role="navigation" aria-label="快捷工具">
+          <button type="button" class="icon-ghost" title="闪念收集箱" @click="inboxOpen = true">
+            <Inbox :size="15" />
+          </button>
+          <RouterLink to="/app/snippets" class="icon-ghost" title="命令与代码片段库">
+            <Terminal :size="15" />
+          </RouterLink>
+          <RouterLink to="/app/database" class="icon-ghost" title="Frontmatter 数据库与看板视图">
+            <Table2 :size="15" />
+          </RouterLink>
+          <RouterLink to="/app/requests" class="icon-ghost" title="求补档与知识洞察">
+            <FileQuestion :size="15" />
+          </RouterLink>
+        </div>
         <RouterLink to="/app/settings" class="model-pill desktop-nav-item" :class="modelBadge.cls" :title="modelBadge.label">
           <span class="status-dot" />
           <span class="model-label">{{ modelBadge.label }}</span>
         </RouterLink>
-        <div class="preset-dots" title="切换预设主题色">
-          <button
-            v-for="preset in presets"
-            :key="preset"
-            type="button"
-            class="preset-dot"
-            :class="{ active: theme.preset === preset }"
-            :style="{ background: presetColors[preset] }"
-            :title="preset"
-            @click="changePreset(preset)"
-          />
-        </div>
         <button type="button" class="icon-ghost mobile-qa-btn" :class="{ active: mobileQaOpen }" title="AI 问答" aria-label="AI 问答" @click="toggleMobileQa">
           <Bot :size="15" />
         </button>
@@ -907,11 +920,22 @@ async function createInvite() {
         <RouterLink to="/app/settings" class="icon-ghost desktop-nav-item" title="系统设置">
           <Settings :size="15" />
         </RouterLink>
-        <span class="user-chip desktop-nav-item" :title="auth.user?.display_name || ''">
-          <span class="app-avatar">{{ userInitial }}</span>
-          <span class="user-name">{{ auth.user?.display_name }}</span>
-        </span>
-        <button type="button" class="ghost-btn desktop-nav-item" @click="logout">退出</button>
+        <div class="user-menu-wrap desktop-nav-item">
+          <button
+            ref="userMenuBtnRef"
+            type="button"
+            class="user-menu-btn"
+            :class="{ active: userMenuOpen }"
+            :aria-expanded="userMenuOpen"
+            aria-haspopup="menu"
+            :title="auth.user?.display_name || '账户与主题'"
+            @click.stop="toggleUserMenu"
+          >
+            <span class="app-avatar">{{ userInitial }}</span>
+            <span class="user-name">{{ auth.user?.display_name }}</span>
+            <ChevronDown :size="13" class="user-chevron" />
+          </button>
+        </div>
         <div class="mobile-more-wrap">
           <button ref="mobileMoreBtnRef" type="button" class="icon-ghost" title="更多菜单" aria-label="更多菜单" @click.stop="toggleMobileMore">
             <MoreVertical :size="16" />
@@ -923,7 +947,7 @@ async function createInvite() {
     <div class="crumb">
       <div class="crumb-path">
         <span class="muted crumb-space">{{ currentName }}</span>
-        <span class="muted">›</span>
+        <span class="crumb-sep">›</span>
         <strong class="crumb-current">{{ view === 'roadmap' ? '学习路线图' : current?.title || '工作台' }}</strong>
       </div>
       <div class="crumb-actions">
@@ -936,6 +960,7 @@ async function createInvite() {
           <History :size="13" />
           版本
         </button>
+        <span v-if="spaces.currentId" class="crumb-divider" aria-hidden="true" />
         <button v-if="spaces.currentId" type="button" class="ghost-btn" @click="importOpen = true">
           <Upload :size="13" />
           导入
@@ -946,6 +971,7 @@ async function createInvite() {
             导出
           </button>
         </div>
+        <span v-if="spaces.currentId" class="crumb-divider" aria-hidden="true" />
         <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="openShare('document')">
           <Share2 :size="13" />
           分享
@@ -960,6 +986,7 @@ async function createInvite() {
         </button>
         <button v-if="auth.isAdmin" type="button" class="ghost-btn" @click="createInvite">邀请</button>
         <span v-if="inviteUrl" class="invite" :title="inviteUrl">已生成邀请</span>
+        <span v-if="hasActiveDoc" class="crumb-divider" aria-hidden="true" />
         <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="saveDraft">保存</button>
         <button v-if="hasActiveDoc" type="button" class="btn-primary-sm" @click="publishDoc()">发布</button>
       </div>
@@ -992,8 +1019,9 @@ async function createInvite() {
                 <option v-for="item in spaces.team" :key="item.id" :value="item.id">{{ item.name }}（团队）</option>
               </optgroup>
             </select>
+            <ChevronDown :size="14" class="space-picker-caret" aria-hidden="true" />
           </div>
-          <p class="section-label">知识视图 (Views)</p>
+          <p class="section-label">知识视图</p>
           <button
             v-for="item in views"
             :key="item.id"
@@ -1002,11 +1030,11 @@ async function createInvite() {
             :class="{ active: view === item.id }"
             @click="view = item.id"
           >
-            <component :is="item.icon" :size="14" />
-            {{ item.label }}
+            <component :is="item.icon" :size="14" class="view-icon" />
+            <span class="view-label">{{ item.label }}</span>
           </button>
           <div class="tree-header">
-            <p class="section-label">目录树 (Directory)</p>
+            <p class="section-label">目录树</p>
             <div class="tree-mini-actions">
               <button type="button" class="icon-mini" title="新建文件夹" @click="createNode({ is_folder: true })"><FolderPlus :size="13" /></button>
               <button type="button" class="icon-mini" title="新建文档" @click="createNode({ is_folder: false })"><Plus :size="13" /></button>
@@ -1120,8 +1148,66 @@ async function createInvite() {
           </aside>
         </div>
         <div v-else class="empty-workspace">
-          <h2>选择或新建一篇文档</h2>
-          <p class="muted">支持块级 Tiptap、源码分屏对照、Shiki 高亮/Diff/代码 Tab、Mermaid 图表与 LaTeX 公式。</p>
+          <div class="welcome-card">
+            <div class="welcome-badge">
+              <img src="/synapwiki-icon.png" alt="SynapWiki" width="28" height="28" />
+            </div>
+            <span class="welcome-eyebrow">{{ currentName }} · {{ currentViewMeta.short }}</span>
+            <h2>选择或新建一篇文档</h2>
+            <p class="welcome-desc">支持块级 Tiptap、源码分屏对照、Shiki 高亮与 Diff、Mermaid 图表与 LaTeX 公式。</p>
+            <div class="welcome-actions">
+              <button
+                type="button"
+                class="wa-card primary"
+                :disabled="!spaces.currentId"
+                @click="createNode({ is_folder: false })"
+              >
+                <span class="wa-icon"><FilePlus2 :size="17" /></span>
+                <span class="wa-text">
+                  <strong>新建文档</strong>
+                  <small>在「{{ currentViewMeta.short }}」下开始写作</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="wa-card"
+                :disabled="!spaces.currentId"
+                @click="templatesOpen = true"
+              >
+                <span class="wa-icon"><FileCode2 :size="17" /></span>
+                <span class="wa-text">
+                  <strong>从模板创建</strong>
+                  <small>RFC、排障 FAQ、Runbook 模板</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="wa-card"
+                :disabled="!spaces.currentId"
+                @click="importOpen = true"
+              >
+                <span class="wa-icon"><Upload :size="17" /></span>
+                <span class="wa-text">
+                  <strong>导入 Markdown</strong>
+                  <small>批量迁入本地文档与资源</small>
+                </span>
+              </button>
+              <button type="button" class="wa-card" @click="paletteOpen = true">
+                <span class="wa-icon"><Search :size="17" /></span>
+                <span class="wa-text">
+                  <strong>全局混合检索</strong>
+                  <small>语义与词法联合定位</small>
+                </span>
+                <kbd class="kbd">⌘K</kbd>
+              </button>
+            </div>
+            <div class="welcome-hints">
+              <span><kbd class="kbd">⌘K</kbd> 全局搜索</span>
+              <span><kbd class="kbd">⌘S</kbd> 保存草稿</span>
+              <span><kbd class="kbd">⌘⇧M</kbd> 源码分屏</span>
+              <span><kbd class="kbd">[[...]]</kbd> 双链引用</span>
+            </div>
+          </div>
         </div>
       </main>
 
@@ -1130,6 +1216,7 @@ async function createInvite() {
           compact
           :current-space-id="spaces.currentId"
           :current-doc-id="current && !current.is_folder ? current.id : undefined"
+          :current-view="view"
           :initial-question="pendingQuestion"
           @open-doc="openDoc"
           @saved-note="onSavedNote"
@@ -1155,6 +1242,42 @@ async function createInvite() {
           <div class="export-divider" />
         </template>
         <button type="button" role="menuitem" @click="exportSpace">导出整个空间 (.zip)</button>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div v-if="userMenuOpen" class="user-menu" :style="userMenuStyle" role="menu" @click.stop>
+        <div class="mm-user">
+          <span class="app-avatar">{{ userInitial }}</span>
+          <div class="mm-user-meta">
+            <strong>{{ auth.user?.display_name || auth.user?.username }}</strong>
+            <span class="um-sub">{{ auth.isAdmin ? '管理员' : '成员' }}{{ auth.user?.username ? ` · @${auth.user.username}` : '' }}</span>
+          </div>
+        </div>
+        <div class="export-divider" />
+        <div class="um-section-title">主题配色</div>
+        <div class="um-presets">
+          <button
+            v-for="preset in presets"
+            :key="preset"
+            type="button"
+            class="um-preset-btn"
+            :class="{ active: theme.preset === preset }"
+            @click="changePreset(preset)"
+          >
+            <span class="um-swatch" :style="{ background: presetColors[preset] }" />
+            <span>{{ presetLabels[preset] }}</span>
+          </button>
+        </div>
+        <div class="export-divider" />
+        <RouterLink to="/app/settings" role="menuitem" @click="userMenuOpen = false">
+          <Settings :size="15" />
+          外观与系统设置
+        </RouterLink>
+        <button type="button" role="menuitem" class="mm-logout" @click="userMenuOpen = false; logout()">
+          <LogOut :size="15" />
+          退出登录
+        </button>
       </div>
     </Teleport>
 
@@ -1265,50 +1388,63 @@ async function createInvite() {
 
 <style scoped>
 .shell { height: 100vh; display: grid; grid-template-rows: 52px 38px minmax(0, 1fr); background: var(--bg-canvas); color: var(--text-primary); }
-.topbar { display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); min-width: 0; }
-.crumb { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-surface) 75%, var(--bg-canvas)); font-size: 12px; min-width: 0; min-height: 38px; }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-chrome); min-width: 0; }
+.crumb { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-surface) 82%, var(--bg-canvas)); font-size: 12px; min-width: 0; min-height: 38px; }
 .crumb-path { display: flex; align-items: center; gap: 6px; min-width: 0; flex-shrink: 0; white-space: nowrap; max-width: 42%; overflow: hidden; }
 .crumb-space { flex-shrink: 0; }
+.crumb-sep { color: var(--border-strong); font-size: 13px; }
 .crumb-current { color: var(--text-primary); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.crumb-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.crumb-actions { margin-left: auto; display: flex; align-items: center; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .crumb-actions::-webkit-scrollbar { display: none; }
 .crumb-actions > * { flex-shrink: 0; }
+.crumb-divider { width: 1px; height: 14px; background: var(--border-subtle); margin: 0 5px; }
 .brand { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.brand-mark { width: 26px; height: 26px; display: block; object-fit: contain; flex-shrink: 0; }
-.logo { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
-.search { flex: 1; max-width: 440px; height: 34px; display: flex; align-items: center; gap: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 0 10px 0 12px; min-width: 0; overflow: hidden; color: var(--text-muted); cursor: pointer; text-align: left; transition: border-color 0.14s ease; }
-.search:hover { border-color: var(--accent-primary); color: var(--text-secondary); }
+.brand-mark { width: 26px; height: 26px; display: block; object-fit: contain; flex-shrink: 0; border-radius: var(--radius-xs); }
+.logo { font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
+.search { flex: 1; max-width: 420px; height: 32px; display: flex; align-items: center; gap: 8px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0 8px 0 11px; min-width: 0; overflow: hidden; color: var(--text-muted); cursor: pointer; text-align: left; box-shadow: var(--shadow-xs); transition: border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease; }
+.search:hover { border-color: var(--accent-primary); color: var(--text-secondary); box-shadow: 0 0 0 3px var(--accent-soft); }
 .search-icon { flex-shrink: 0; }
 .search-placeholder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
-.kbd { flex-shrink: 0; padding: 1px 5px; border-radius: 4px; font-size: 10px; font-family: "JetBrains Mono", monospace; background: var(--bg-code); border: 1px solid var(--border-subtle); color: var(--text-muted); }
-.top-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.kbd { flex-shrink: 0; padding: 1px 5px; border-radius: var(--radius-xs); font-size: 10px; font-family: var(--font-mono); background: var(--bg-code); border: 1px solid var(--border-subtle); color: var(--text-muted); }
+.top-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.nav-group { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: var(--radius-sm); background: var(--bg-elevated); border: 1px solid var(--border-subtle); }
+.nav-group .icon-ghost { width: 26px; height: 24px; border-radius: var(--radius-xs); }
+.nav-group .icon-ghost:hover { background: var(--bg-surface); border-color: transparent; box-shadow: var(--shadow-xs); }
 .icon-ghost, .ghost-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid transparent;
+  height: 28px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid transparent;
   background: transparent; color: var(--text-muted); cursor: pointer; font-size: 12px;
   text-decoration: none; white-space: nowrap; flex-shrink: 0; transition: all 0.14s ease;
 }
 .icon-ghost { width: 28px; padding: 0; }
 .icon-ghost:hover, .ghost-btn:hover, .icon-ghost.active { background: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary); }
 .btn-primary-sm {
-  height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--accent-primary);
+  height: 26px; padding: 0 10px; border-radius: var(--radius-xs); border: 1px solid var(--accent-primary);
   background: var(--accent-primary); color: #fff; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
 }
 .btn-primary-sm:hover { filter: brightness(1.08); }
 .model-pill {
   display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
   border-radius: 99px; font-size: 11px; font-weight: 500; text-decoration: none; white-space: nowrap;
-  border: 1px solid var(--border-subtle); margin: 0 4px;
+  border: 1px solid var(--border-subtle); margin: 0 2px; transition: border-color 0.14s ease, filter 0.14s ease;
 }
+.model-pill:hover { border-color: var(--border-strong); filter: brightness(0.98); }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; }
 .preset-dots { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 99px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); margin: 0 2px; }
 .preset-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; transition: transform 0.12s ease; }
 .preset-dot:hover { transform: scale(1.18); }
 .preset-dot.active { border-color: var(--text-primary); box-shadow: 0 0 0 1px var(--bg-canvas); }
-.user-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 2px 0 6px; }
-.app-avatar { width: 26px; height: 26px; border-radius: 50%; background: linear-gradient(135deg, #3b82f6, #8b5cf6); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex-shrink: 0; }
+.user-menu-wrap { position: relative; display: inline-flex; }
+.user-menu-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 2px 8px 2px 3px;
+  border-radius: 99px; border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+  cursor: pointer; transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.user-menu-btn:hover, .user-menu-btn.active { background: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary); }
+.user-chevron { color: var(--text-muted); flex-shrink: 0; }
+.app-avatar { width: 24px; height: 24px; border-radius: 50%; background: linear-gradient(135deg, var(--accent-primary), color-mix(in srgb, var(--accent-primary) 72%, #0f172a)); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex-shrink: 0; }
 .user-name { font-size: 12px; color: var(--text-secondary); max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.save-pill { font-size: 11px; color: var(--accent-success); margin-right: 4px; white-space: nowrap; }
+.save-pill { font-size: 11px; color: var(--accent-success); margin-right: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .badge { display: inline-flex; align-items: center; border-radius: 99px; padding: 2px 8px; font-size: 11px; font-weight: 500; white-space: nowrap; border: 1px solid transparent; }
 .badge-ok { background: var(--accent-success-soft); color: var(--accent-success); border-color: color-mix(in srgb, var(--accent-success) 35%, transparent); }
 .badge-warn { background: var(--accent-warning-soft); color: var(--accent-warning); border-color: color-mix(in srgb, var(--accent-warning) 35%, transparent); }
@@ -1330,32 +1466,65 @@ async function createInvite() {
 
 .body { display: grid; grid-template-columns: 256px minmax(0, 1fr) 364px; min-height: 0; position: relative; }
 .body.qa-collapsed { grid-template-columns: 256px minmax(0, 1fr) 40px; }
-.sidebar { background: var(--bg-surface); border-right: 1px solid var(--border-subtle); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.sidebar { background: var(--bg-chrome); border-right: 1px solid var(--border-subtle); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
-.space-picker-wrap { margin-bottom: 10px; }
-.space-picker { width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-primary); font-size: 12.5px; font-weight: 600; cursor: pointer; outline: none; }
-.space-picker:focus { border-color: var(--accent-primary); }
-.section-label { color: var(--text-muted); font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin: 10px 6px 4px; }
-.view { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--text-secondary); font-size: 12.5px; cursor: pointer; text-align: left; }
+.space-picker-wrap { position: relative; margin-bottom: 10px; }
+.space-picker {
+  width: 100%; height: 36px; padding: 0 30px 0 11px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary);
+  font-size: 12.5px; font-weight: 600; cursor: pointer; outline: none;
+  appearance: none; -webkit-appearance: none; box-shadow: var(--shadow-xs);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.space-picker:hover { border-color: var(--border-strong); }
+.space-picker:focus { border-color: var(--accent-primary); box-shadow: 0 0 0 3px var(--accent-soft); }
+.space-picker-caret { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; }
+.section-label { color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; margin: 12px 8px 5px; }
+.view {
+  position: relative; width: 100%; display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: var(--radius-sm); border: 0;
+  background: transparent; color: var(--text-secondary); font-size: 12.5px;
+  cursor: pointer; text-align: left; transition: background-color 0.12s ease, color 0.12s ease;
+}
 .view:hover { background: var(--bg-elevated); color: var(--text-primary); }
-.view.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent); color: var(--accent-primary); font-weight: 600; }
+.view.active { background: var(--accent-soft); color: var(--accent-primary); font-weight: 600; }
+.view.active::before {
+  content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--accent-primary);
+}
+.view-icon { flex-shrink: 0; opacity: 0.85; }
+.view.active .view-icon { opacity: 1; }
+.view-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-header { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding-right: 2px; }
-.tree-header .section-label { margin: 4px 6px; }
+.tree-header .section-label { margin: 4px 8px; }
 .tree-mini-actions { display: inline-flex; gap: 2px; }
-.icon-mini { width: 22px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.icon-mini { width: 22px; height: 22px; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background-color 0.12s ease, color 0.12s ease; }
 .icon-mini:hover { background: var(--bg-elevated); color: var(--text-primary); }
-.sidebar-foot { flex-shrink: 0; padding: 10px 12px; border-top: 1px solid var(--border-subtle); background: var(--bg-code); display: grid; gap: 5px; font-size: 11px; color: var(--text-muted); }
+.sidebar-foot { flex-shrink: 0; padding: 12px 14px; border-top: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-code) 72%, var(--bg-chrome)); display: grid; gap: 7px; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .sf-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .sf-row strong { color: var(--text-secondary); font-weight: 600; }
-.sf-link { color: var(--accent-primary); text-decoration: none; }
-.sf-storage { display: grid; gap: 4px; }
-.sf-track { height: 5px; border-radius: 999px; background: var(--bg-elevated); overflow: hidden; }
-.sf-fill { height: 100%; background: var(--accent-primary); transition: width 0.2s; }
+.sf-link { color: var(--accent-primary); text-decoration: none; font-weight: 500; }
+.sf-link:hover { text-decoration: underline; }
+.sf-storage { display: grid; gap: 5px; }
+.sf-track { height: 5px; border-radius: 999px; background: var(--bg-elevated); border: 1px solid var(--border-subtle); overflow: hidden; }
+.sf-fill { height: 100%; background: var(--accent-primary); transition: width 0.2s; border-radius: 999px; }
 
-.main { overflow-y: auto; padding: 20px 28px 48px; min-width: 0; background: var(--bg-canvas); }
-.ws-doc-scroll { display: grid; grid-template-columns: minmax(0, 1fr) 172px; gap: 24px; align-items: start; max-width: 1020px; margin: 0 auto; }
-.ws-doc-scroll.no-toc { grid-template-columns: minmax(0, 1fr); max-width: 820px; }
-.doc-article { min-width: 0; max-width: 820px; width: 100%; }
+.main {
+  overflow-y: auto; padding: 24px 32px 48px; min-width: 0;
+  background-color: var(--bg-canvas);
+  background-image: var(--canvas-pattern);
+  background-size: var(--canvas-pattern-size);
+}
+.ws-doc-scroll { display: grid; grid-template-columns: minmax(0, 1fr) 172px; gap: 24px; align-items: start; max-width: 1080px; margin: 0 auto; }
+.ws-doc-scroll.no-toc { grid-template-columns: minmax(0, 1fr); max-width: 860px; }
+.doc-article {
+  min-width: 0; max-width: 860px; width: 100%;
+  background: var(--article-bg);
+  border: 1px solid var(--article-border);
+  border-radius: var(--article-radius);
+  padding: var(--article-pad);
+  box-shadow: var(--article-shadow);
+}
 .doc-title-input { width: 100%; border: 0; background: transparent; color: var(--text-primary); font-size: 24px; font-weight: 700; letter-spacing: -0.02em; padding: 0 0 8px; outline: none; }
 .doc-toc { position: sticky; top: 0; border-left: 1px solid var(--border-subtle); padding-left: 12px; display: grid; gap: 2px; font-size: 11.5px; }
 .doc-toc-title { font-weight: 700; font-size: 10.5px; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
@@ -1369,17 +1538,77 @@ async function createInvite() {
 .qa-toggle:hover { color: var(--accent-primary); background: var(--accent-soft); }
 
 .muted { color: var(--text-muted); font-size: 12.5px; }
-.empty-workspace { max-width: 560px; margin: 72px auto; text-align: center; }
+.empty-workspace {
+  min-height: 100%; display: grid; place-items: center;
+  padding: 20px 0 40px;
+}
+.welcome-card {
+  width: 100%; max-width: 640px; display: grid; justify-items: center; text-align: center; gap: 10px;
+  padding: 36px 32px 28px;
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(6px);
+}
+.welcome-badge {
+  width: 52px; height: 52px; border-radius: var(--radius-md);
+  display: grid; place-items: center;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 22%, transparent);
+  box-shadow: var(--shadow-xs);
+  margin-bottom: 4px;
+}
+.welcome-badge img { width: 28px; height: 28px; object-fit: contain; border-radius: var(--radius-xs); }
+.welcome-eyebrow {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.03em; color: var(--accent-primary);
+  background: var(--accent-soft); padding: 3px 10px; border-radius: 99px;
+}
+.welcome-card h2 { margin: 2px 0 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); }
+.welcome-desc { margin: 0 0 8px; max-width: 440px; color: var(--text-muted); font-size: 13px; line-height: 1.6; text-wrap: balance; }
+.welcome-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 6px; }
+.wa-card {
+  display: flex; align-items: center; gap: 12px; text-align: left;
+  padding: 13px 14px; border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle); background: var(--bg-canvas);
+  color: var(--text-primary); cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+.wa-card:hover:not(:disabled) {
+  background: var(--bg-surface);
+  border-color: var(--accent-primary);
+  box-shadow: var(--shadow-xs), 0 0 0 3px var(--accent-soft);
+  transform: translateY(-1px);
+}
+.wa-card:disabled { opacity: 0.45; cursor: not-allowed; }
+.wa-icon {
+  width: 34px; height: 34px; border-radius: var(--radius-sm); flex-shrink: 0;
+  display: grid; place-items: center;
+  background: var(--bg-elevated); color: var(--text-secondary);
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.wa-card.primary .wa-icon { background: var(--accent-soft); color: var(--accent-primary); }
+.wa-card:hover:not(:disabled) .wa-icon { background: var(--accent-soft); color: var(--accent-primary); }
+.wa-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.wa-text strong { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.wa-text small { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcome-hints {
+  margin-top: 10px; padding-top: 14px; width: 100%;
+  border-top: 1px solid var(--border-subtle);
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 16px;
+  font-size: 11.5px; color: var(--text-muted);
+}
+.welcome-hints span { display: inline-flex; align-items: center; gap: 5px; }
 .action-error { color: var(--accent-danger); background: var(--accent-danger-soft); border: 1px solid color-mix(in srgb, var(--accent-danger) 40%, transparent); border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
 .invite { font-size: 11px; color: var(--accent-success); }
 .export-wrap { position: relative; }
-.export-menu, .mobile-more-menu {
+.export-menu, .mobile-more-menu, .user-menu {
   position: fixed;
   width: 220px;
   max-width: calc(100vw - 16px);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   padding: 6px;
   display: grid;
   gap: 2px;
@@ -1387,9 +1616,12 @@ async function createInvite() {
   box-shadow: var(--shadow-md);
 }
 .mobile-more-menu { width: 228px; }
+.user-menu { width: 232px; }
 .export-menu button,
 .mobile-more-menu button,
-.mobile-more-menu a {
+.mobile-more-menu a,
+.user-menu > button,
+.user-menu > a {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1398,16 +1630,30 @@ async function createInvite() {
   color: var(--text-primary);
   text-align: left;
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   font-size: 13px;
   text-decoration: none;
   cursor: pointer;
 }
 .export-menu button:hover,
 .mobile-more-menu button:hover,
-.mobile-more-menu a:hover { background: var(--bg-elevated); }
-.mobile-more-menu .mm-logout { color: var(--accent-danger); }
-.mobile-more-menu .mm-logout:hover { background: var(--accent-danger-soft); color: var(--accent-danger); }
+.mobile-more-menu a:hover,
+.user-menu > button:hover,
+.user-menu > a:hover { background: var(--bg-elevated); }
+.mobile-more-menu .mm-logout, .user-menu .mm-logout { color: var(--accent-danger); }
+.mobile-more-menu .mm-logout:hover, .user-menu .mm-logout:hover { background: var(--accent-danger-soft); color: var(--accent-danger); }
+.um-sub { font-size: 11px; color: var(--text-muted); }
+.um-section-title { padding: 4px 10px 2px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.um-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 2px 6px 4px; }
+.um-preset-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
+  background: var(--bg-canvas); color: var(--text-secondary); font-size: 12px;
+  cursor: pointer; transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.um-preset-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.um-preset-btn.active { border-color: var(--accent-primary); background: var(--accent-soft); color: var(--accent-primary); font-weight: 600; }
+.um-swatch { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(0, 0, 0, 0.12); }
 .mm-user { display: flex; align-items: center; gap: 10px; padding: 6px 8px; }
 .mm-user-meta { min-width: 0; display: grid; gap: 2px; font-size: 12.5px; }
 .mm-user-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1503,6 +1749,8 @@ async function createInvite() {
   .crumb-actions .ghost-btn { height: 28px; padding: 0 8px; font-size: 12px; }
   .main { padding: 14px 12px 36px; }
   .doc-title-input { font-size: 20px; }
-  .empty-workspace { margin: 40px auto; padding: 0 12px; }
+  .empty-workspace { min-height: auto; padding: 12px 0 24px; }
+  .welcome-card { padding: 24px 18px 20px; }
+  .welcome-actions { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

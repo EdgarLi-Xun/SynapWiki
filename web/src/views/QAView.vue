@@ -40,8 +40,20 @@ function openDoc(docId: string) {
 
 <style scoped>
 .qa-page { height: 100vh; display: grid; grid-template-rows: 52px minmax(0, 1fr); background: var(--bg-canvas); color: var(--text-primary); }
-.qa-top { display: flex; align-items: center; gap: 16px; padding: 0 20px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
+.qa-top { display: flex; align-items: center; gap: 16px; padding: 0 20px; background: var(--bg-chrome); border-bottom: 1px solid var(--border-subtle); }
 .back, .settings-link { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-primary); text-decoration: none; font-size: 13px; }
 .settings-link { margin-left: auto; color: var(--text-muted); }
-.qa-body { min-height: 0; padding: 16px; }
+.qa-body {
+  min-height: 0; padding: 16px;
+  background-color: var(--bg-canvas);
+  background-image: var(--canvas-pattern);
+  background-size: var(--canvas-pattern-size);
+}
+.qa-body :deep(.qa-shell) {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
 </style>

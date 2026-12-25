@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { FilePlus2, FolderPlus, PencilLine, Trash2 } from 'lucide-vue-next'
+import { FilePlus2, FolderOpen, FolderPlus, PencilLine, Trash2 } from 'lucide-vue-next'
 import TreeBranch from './TreeBranch.vue'
 import { useEscapeLayer } from '../ui/dialog'
 
@@ -135,10 +135,17 @@ onBeforeUnmount(() => {
 <template>
   <div class="tree" @dragover.prevent @drop="onRootDrop">
     <div v-if="!nodes.length" class="empty">
+      <div class="empty-icon"><FolderOpen :size="18" /></div>
       <p>当前视图暂无文档</p>
       <div class="empty-actions">
-        <button type="button" @click="emit('create', { is_folder: true })">新建文件夹</button>
-        <button type="button" @click="emit('create', { is_folder: false })">新建文档</button>
+        <button type="button" class="empty-btn primary" @click="emit('create', { is_folder: false })">
+          <FilePlus2 :size="13" />
+          新建文档
+        </button>
+        <button type="button" class="empty-btn" @click="emit('create', { is_folder: true })">
+          <FolderPlus :size="13" />
+          文件夹
+        </button>
       </div>
     </div>
     <TreeBranch
@@ -191,10 +198,33 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .tree { display: grid; gap: 2px; min-height: 120px; align-content: start; }
-.empty { color: var(--text-muted); font-size: 13px; padding: 12px 8px; border: 1px dashed var(--border-subtle); border-radius: 8px; display: grid; gap: 8px; }
-.empty p { margin: 0; }
-.empty-actions { display: flex; gap: 8px; }
-.empty button { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--accent-primary); border-radius: 6px; padding: 4px 8px; cursor: pointer; font-size: 12px; }
+.empty {
+  color: var(--text-muted); font-size: 12.5px; padding: 18px 12px; margin-top: 4px;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-surface) 65%, transparent);
+  display: grid; gap: 8px; justify-items: center; text-align: center;
+}
+.empty-icon {
+  width: 34px; height: 34px; border-radius: var(--radius-sm);
+  display: grid; place-items: center;
+  background: var(--bg-elevated); color: var(--text-muted);
+}
+.empty p { margin: 0; font-size: 12px; }
+.empty-actions { display: flex; gap: 6px; width: 100%; justify-content: center; margin-top: 2px; }
+.empty-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-secondary);
+  border-radius: var(--radius-xs); padding: 5px 10px; cursor: pointer; font-size: 12px; font-weight: 500;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.empty-btn:hover { background: var(--bg-elevated); color: var(--text-primary); border-color: var(--border-strong); }
+.empty-btn.primary {
+  border-color: color-mix(in srgb, var(--accent-primary) 30%, transparent);
+  background: var(--accent-soft); color: var(--accent-primary);
+}
+.empty-btn.primary:hover {
+  background: var(--accent-primary); border-color: var(--accent-primary); color: #fff;
+}
 .context-menu {
   position: fixed;
   z-index: 60;
