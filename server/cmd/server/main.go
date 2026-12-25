@@ -89,6 +89,7 @@ func main() {
 		slog.Error("init storage", "err", err)
 		os.Exit(1)
 	}
+	authHandler.SetStore(store)
 	assetHandler := asset.NewHandler(runtime, spaceSvc, store)
 	retrieverSvc := ragretriever.NewService(runtime, modelSvc)
 	patSvc := pat.NewService(runtime, spaceSvc)

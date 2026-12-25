@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
@@ -30,11 +34,26 @@ var (
 	ErrUserNotFound          = errors.New("user not found")
 	ErrLastAdmin             = errors.New("cannot demote last admin")
 	ErrInvalidUserInput      = errors.New("invalid user input")
+	ErrInvalidProfile        = errors.New("invalid profile input")
+	ErrInvalidPassword       = errors.New("invalid password input")
+	ErrWrongPassword         = errors.New("wrong current password")
+	ErrPasswordNotSet        = errors.New("password not set")
+	ErrAvatarNotFound        = errors.New("avatar not found")
+	ErrInvalidAvatar         = errors.New("invalid avatar")
 	ErrConflict              = errors.New("conflict")
 	ErrRuntimeNotReady       = errors.New("runtime not ready")
 )
 
-const MaxInviteTTL = 30 * 24 * time.Hour
+const (
+	MaxInviteTTL     = 30 * 24 * time.Hour
+	MaxAvatarBytes   = 2 << 20
+	MaxPasswordBytes = 128
+)
+
+var (
+	reUsername  = regexp.MustCompile(`^[a-zA-Z0-9._-]{3,64}$`)
+	reAvatarKey = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|gif|webp)$`)
+)
 
 // ManagedUser 是管理员用户管理接口返回的基础用户信息（不含密码与偏好）。
 type ManagedUser struct {
@@ -149,8 +168,107 @@ type PublicUser struct {
 	Email       string          `json:"email"`
 	Username    string          `json:"username"`
 	DisplayName string          `json:"display_name"`
+	AvatarURL   *string         `json:"avatar_url"`
 	GlobalRole  string          `json:"global_role"`
 	Preferences json.RawMessage `json:"preferences"`
+}
+
+// UpdateProfileInput 是当前用户自助更新基础信息的请求。
+type UpdateProfileInput struct {
+	DisplayName *string `json:"display_name"`
+	Username    *string `json:"username"`
+	Email       *string `json:"email"`
+}
+
+// ChangePasswordInput 是当前用户自助修改密码的请求。
+type ChangePasswordInput struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+// ValidateProfileUpdate 校验当前用户自助修改的基础信息字段。
+func ValidateProfileUpdate(input UpdateProfileInput) (displayName, username, email *string, err error) {
+	if input.DisplayName == nil && input.Username == nil && input.Email == nil {
+		return nil, nil, nil, ErrInvalidProfile
+	}
+	if input.DisplayName != nil {
+		trimmed := strings.TrimSpace(*input.DisplayName)
+		if trimmed == "" || utf8.RuneCountInString(trimmed) > 80 {
+			return nil, nil, nil, ErrInvalidProfile
+		}
+		displayName = &trimmed
+	}
+	if input.Username != nil {
+		trimmed := strings.TrimSpace(*input.Username)
+		if !reUsername.MatchString(trimmed) {
+			return nil, nil, nil, ErrInvalidProfile
+		}
+		username = &trimmed
+	}
+	if input.Email != nil {
+		trimmed := strings.TrimSpace(*input.Email)
+		if trimmed == "" || len(trimmed) > 254 {
+			return nil, nil, nil, ErrInvalidProfile
+		}
+		addr, parseErr := mail.ParseAddress(trimmed)
+		if parseErr != nil || addr.Address != trimmed || !strings.Contains(addr.Address, "@") {
+			return nil, nil, nil, ErrInvalidProfile
+		}
+		email = &trimmed
+	}
+	return displayName, username, email, nil
+}
+
+// ValidatePasswordChange 校验修改密码的边界条件。
+func ValidatePasswordChange(currentPassword, newPassword string) error {
+	if currentPassword == "" {
+		return ErrInvalidPassword
+	}
+	if len(newPassword) < 8 || len(newPassword) > MaxPasswordBytes {
+		return ErrInvalidPassword
+	}
+	if newPassword == currentPassword {
+		return ErrInvalidPassword
+	}
+	return nil
+}
+
+// BuildAvatarURL 生成指向鉴权头像读取接口的地址，附带存储键用于防缓存。
+func BuildAvatarURL(userID uuid.UUID, storageKey string) string {
+	return "/api/v1/users/" + userID.String() + "/avatar?v=" + storageKey
+}
+
+// ExtractAvatarKey 从用户数据库保存的 avatar_url 解析本地存储键，并严格校验归属与格式。
+func ExtractAvatarKey(userID uuid.UUID, rawURL string) (string, bool) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" {
+		return "", false
+	}
+	expectedPath := "/api/v1/users/" + userID.String() + "/avatar"
+	if parsed.Path != expectedPath {
+		return "", false
+	}
+	key := parsed.Query().Get("v")
+	if !reAvatarKey.MatchString(key) {
+		return "", false
+	}
+	return key, true
+}
+
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "duplicate") || strings.Contains(msg, "unique")
 }
 
 // SetupInitInput 是首次初始化请求。
@@ -350,6 +468,197 @@ func (s *Service) UpdatePreferences(ctx context.Context, userID uuid.UUID, prefe
 		return PublicUser{}, err
 	}
 	return toPublicUser(user), nil
+}
+
+// UpdateProfile 更新当前用户基础信息（display_name / username / email）。
+func (s *Service) UpdateProfile(ctx context.Context, userID uuid.UUID, input UpdateProfileInput) (PublicUser, error) {
+	if err := s.ensureReady(); err != nil {
+		return PublicUser{}, err
+	}
+	displayName, username, email, err := ValidateProfileUpdate(input)
+	if err != nil {
+		return PublicUser{}, err
+	}
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return PublicUser{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var current dbgen.User
+	err = tx.QueryRow(ctx, `
+		SELECT id, email, username, display_name, password_hash, avatar_url, global_role, preferences, created_at, updated_at
+		FROM users
+		WHERE id = $1
+		FOR UPDATE
+	`, userID).Scan(
+		&current.ID, &current.Email, &current.Username, &current.DisplayName,
+		&current.PasswordHash, &current.AvatarUrl, &current.GlobalRole,
+		&current.Preferences, &current.CreatedAt, &current.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return PublicUser{}, ErrUserNotFound
+		}
+		return PublicUser{}, err
+	}
+	if displayName != nil {
+		current.DisplayName = *displayName
+	}
+	if username != nil {
+		current.Username = *username
+	}
+	if email != nil {
+		current.Email = *email
+	}
+
+	var updated dbgen.User
+	err = tx.QueryRow(ctx, `
+		UPDATE users
+		SET display_name = $2, username = $3, email = $4, updated_at = now()
+		WHERE id = $1
+		RETURNING id, email, username, display_name, password_hash, avatar_url, global_role, preferences, created_at, updated_at
+	`, userID, current.DisplayName, current.Username, current.Email).Scan(
+		&updated.ID, &updated.Email, &updated.Username, &updated.DisplayName,
+		&updated.PasswordHash, &updated.AvatarUrl, &updated.GlobalRole,
+		&updated.Preferences, &updated.CreatedAt, &updated.UpdatedAt,
+	)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return PublicUser{}, ErrConflict
+		}
+		return PublicUser{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PublicUser{}, err
+	}
+	return toPublicUser(updated), nil
+}
+
+// ChangePassword 校验当前密码后更新为新密码，并重新签发会话。
+func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, input ChangePasswordInput) (Session, error) {
+	if err := s.ensureReady(); err != nil {
+		return Session{}, err
+	}
+	if err := ValidatePasswordChange(input.CurrentPassword, input.NewPassword); err != nil {
+		return Session{}, err
+	}
+	user, err := s.q().GetUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Session{}, ErrUserNotFound
+		}
+		return Session{}, err
+	}
+	if !user.PasswordHash.Valid || strings.TrimSpace(user.PasswordHash.String) == "" {
+		return Session{}, ErrPasswordNotSet
+	}
+	if !crypto.VerifyPassword(input.CurrentPassword, user.PasswordHash.String) {
+		return Session{}, ErrWrongPassword
+	}
+	hash, err := crypto.HashPassword(input.NewPassword)
+	if err != nil {
+		return Session{}, err
+	}
+	var updated dbgen.User
+	err = s.rt.Pool().QueryRow(ctx, `
+		UPDATE users
+		SET password_hash = $2, updated_at = now()
+		WHERE id = $1
+		RETURNING id, email, username, display_name, password_hash, avatar_url, global_role, preferences, created_at, updated_at
+	`, userID, hash).Scan(
+		&updated.ID, &updated.Email, &updated.Username, &updated.DisplayName,
+		&updated.PasswordHash, &updated.AvatarUrl, &updated.GlobalRole,
+		&updated.Preferences, &updated.CreatedAt, &updated.UpdatedAt,
+	)
+	if err != nil {
+		return Session{}, err
+	}
+	return s.issueSession(updated)
+}
+
+// UpdateAvatar 将新上传的头像存储键写入 users.avatar_url，并返回待清理的旧头像键。
+func (s *Service) UpdateAvatar(ctx context.Context, userID uuid.UUID, storageKey string) (PublicUser, string, error) {
+	if err := s.ensureReady(); err != nil {
+		return PublicUser{}, "", err
+	}
+	if !reAvatarKey.MatchString(storageKey) {
+		return PublicUser{}, "", ErrInvalidAvatar
+	}
+	return s.setAvatarURL(ctx, userID, pgtype.Text{String: BuildAvatarURL(userID, storageKey), Valid: true}, storageKey)
+}
+
+// ClearAvatar 清空当前用户头像，并返回待清理的旧头像键。
+func (s *Service) ClearAvatar(ctx context.Context, userID uuid.UUID) (PublicUser, string, error) {
+	if err := s.ensureReady(); err != nil {
+		return PublicUser{}, "", err
+	}
+	return s.setAvatarURL(ctx, userID, pgtype.Text{}, "")
+}
+
+func (s *Service) setAvatarURL(ctx context.Context, userID uuid.UUID, next pgtype.Text, nextKey string) (PublicUser, string, error) {
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return PublicUser{}, "", err
+	}
+	defer tx.Rollback(ctx)
+
+	var prevURL pgtype.Text
+	if err := tx.QueryRow(ctx, `SELECT avatar_url FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&prevURL); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return PublicUser{}, "", ErrUserNotFound
+		}
+		return PublicUser{}, "", err
+	}
+
+	var updated dbgen.User
+	err = tx.QueryRow(ctx, `
+		UPDATE users
+		SET avatar_url = $2, updated_at = now()
+		WHERE id = $1
+		RETURNING id, email, username, display_name, password_hash, avatar_url, global_role, preferences, created_at, updated_at
+	`, userID, next).Scan(
+		&updated.ID, &updated.Email, &updated.Username, &updated.DisplayName,
+		&updated.PasswordHash, &updated.AvatarUrl, &updated.GlobalRole,
+		&updated.Preferences, &updated.CreatedAt, &updated.UpdatedAt,
+	)
+	if err != nil {
+		return PublicUser{}, "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PublicUser{}, "", err
+	}
+
+	var oldKey string
+	if prevURL.Valid {
+		if k, ok := ExtractAvatarKey(userID, prevURL.String); ok && k != nextKey {
+			oldKey = k
+		}
+	}
+	return toPublicUser(updated), oldKey, nil
+}
+
+// GetAvatarKey 解析指定用户保存在数据库中的本地头像存储键。
+func (s *Service) GetAvatarKey(ctx context.Context, userID uuid.UUID) (string, error) {
+	if err := s.ensureReady(); err != nil {
+		return "", err
+	}
+	var raw pgtype.Text
+	err := s.rt.Pool().QueryRow(ctx, `SELECT avatar_url FROM users WHERE id = $1`, userID).Scan(&raw)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrAvatarNotFound
+		}
+		return "", err
+	}
+	if !raw.Valid {
+		return "", ErrAvatarNotFound
+	}
+	key, ok := ExtractAvatarKey(userID, raw.String)
+	if !ok {
+		return "", ErrAvatarNotFound
+	}
+	return key, nil
 }
 
 // CreateInvite 由管理员签发一次性邀请码。
@@ -712,7 +1021,7 @@ func createUser(ctx context.Context, q *dbgen.Queries, input AdminInput, role st
 		Preferences:  []byte(`{"theme":{"mode":"dark","preset":"midnight"}}`),
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique") {
+		if isUniqueViolation(err) {
 			return dbgen.User{}, ErrConflict
 		}
 		return dbgen.User{}, err
@@ -735,11 +1044,17 @@ func toPublicUser(user dbgen.User) PublicUser {
 	if len(prefs) == 0 {
 		prefs = json.RawMessage(`{}`)
 	}
+	var avatarURL *string
+	if user.AvatarUrl.Valid && strings.TrimSpace(user.AvatarUrl.String) != "" {
+		v := user.AvatarUrl.String
+		avatarURL = &v
+	}
 	return PublicUser{
 		ID:          user.ID,
 		Email:       user.Email,
 		Username:    user.Username,
 		DisplayName: user.DisplayName,
+		AvatarURL:   avatarURL,
 		GlobalRole:  user.GlobalRole,
 		Preferences: prefs,
 	}

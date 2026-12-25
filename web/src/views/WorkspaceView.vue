@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { Activity, Bot, ChevronDown, Cpu, Download, FileCode2, FilePlus2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, KeyRound, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Newspaper, PanelRightClose, Plus, RefreshCw, Search, SearchCheck, Settings, Share2, ShieldAlert, Sparkles, Sun, Table2, Terminal, Upload, UserCog, Users, X } from 'lucide-vue-next'
+import { Activity, Bot, ChevronDown, Cpu, Download, FileCode2, FilePlus2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, KeyRound, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Newspaper, PanelRightClose, Plus, RefreshCw, Search, SearchCheck, Settings, Share2, ShieldAlert, Sparkles, Sun, Table2, Terminal, Upload, User, UserCog, Users, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { PRESET_ACCENT, useThemeStore, type ThemePreset } from '../stores/theme'
@@ -487,6 +487,12 @@ async function loadTree() {
 const latestBackup = ref<{ status: string; created_at: string } | null>(null)
 const spaceDocCount = computed(() => nodes.value.filter((n) => !n.is_folder).length)
 const userInitial = computed(() => (auth.user?.display_name || auth.user?.username || 'U').slice(0, 1).toUpperCase())
+const avatarFailed = ref(false)
+const hasAvatar = computed(() => Boolean(auth.user?.avatar_url) && !avatarFailed.value)
+watch(
+  () => auth.user?.avatar_url,
+  () => { avatarFailed.value = false },
+)
 const presetColors: Record<ThemePreset, string> = PRESET_ACCENT
 const presetLabels: Record<ThemePreset, string> = {
   midnight: '午夜蓝',
@@ -961,7 +967,10 @@ async function changePreset(preset: ThemePreset) {
             :title="auth.user?.display_name || '账户与主题'"
             @click.stop="toggleUserMenu"
           >
-            <span class="app-avatar">{{ userInitial }}</span>
+            <span class="app-avatar">
+              <img v-if="hasAvatar" class="app-avatar-img" :src="auth.user!.avatar_url!" :alt="auth.user?.display_name || auth.user?.username || '头像'" @error="avatarFailed = true" />
+              <template v-else>{{ userInitial }}</template>
+            </span>
             <span class="user-name">{{ auth.user?.display_name }}</span>
             <ChevronDown :size="13" class="user-chevron" />
           </button>
@@ -1351,7 +1360,10 @@ async function changePreset(preset: ThemePreset) {
     <Teleport to="body">
       <div v-if="userMenuOpen" class="user-menu" :style="userMenuStyle" role="menu" @click.stop>
         <div class="mm-user">
-          <span class="app-avatar">{{ userInitial }}</span>
+          <span class="app-avatar">
+            <img v-if="hasAvatar" class="app-avatar-img" :src="auth.user!.avatar_url!" :alt="auth.user?.display_name || auth.user?.username || '头像'" @error="avatarFailed = true" />
+            <template v-else>{{ userInitial }}</template>
+          </span>
           <div class="mm-user-meta">
             <strong>{{ auth.user?.display_name || auth.user?.username }}</strong>
             <span class="um-sub">{{ auth.isAdmin ? '管理员' : '成员' }}{{ auth.user?.username ? ` · @${auth.user.username}` : '' }}</span>
@@ -1373,6 +1385,10 @@ async function changePreset(preset: ThemePreset) {
           </button>
         </div>
         <div class="export-divider" />
+        <RouterLink to="/app/settings?section=profile" role="menuitem" @click="userMenuOpen = false">
+          <User :size="15" />
+          个人资料与密码
+        </RouterLink>
         <RouterLink to="/app/settings?section=teams" role="menuitem" @click="userMenuOpen = false">
           <Users :size="15" />
           团队与空间管理
@@ -1395,7 +1411,10 @@ async function changePreset(preset: ThemePreset) {
     <Teleport to="body">
       <div v-if="mobileMoreOpen" class="mobile-more-menu" :style="mobileMoreStyle" role="menu" @click.stop>
         <div class="mm-user">
-          <span class="app-avatar">{{ userInitial }}</span>
+          <span class="app-avatar">
+            <img v-if="hasAvatar" class="app-avatar-img" :src="auth.user!.avatar_url!" :alt="auth.user?.display_name || auth.user?.username || '头像'" @error="avatarFailed = true" />
+            <template v-else>{{ userInitial }}</template>
+          </span>
           <div class="mm-user-meta">
             <strong>{{ auth.user?.display_name || auth.user?.username }}</strong>
             <span class="mm-model" :class="modelBadge.cls"><span class="status-dot" />{{ modelBadge.label }}</span>
@@ -1439,6 +1458,10 @@ async function changePreset(preset: ThemePreset) {
         <RouterLink to="/app/requests" role="menuitem" @click="mobileMoreOpen = false">
           <FileQuestion :size="15" />
           求补档与知识洞察
+        </RouterLink>
+        <RouterLink to="/app/settings?section=profile" role="menuitem" @click="mobileMoreOpen = false">
+          <User :size="15" />
+          个人资料与密码
         </RouterLink>
         <RouterLink to="/app/settings?section=teams" role="menuitem" @click="mobileMoreOpen = false">
           <Users :size="15" />
@@ -1598,7 +1621,8 @@ async function changePreset(preset: ThemePreset) {
 }
 .user-menu-btn:hover, .user-menu-btn.active { background: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary); }
 .user-chevron { color: var(--text-muted); flex-shrink: 0; }
-.app-avatar { width: 24px; height: 24px; border-radius: 50%; background: linear-gradient(135deg, var(--accent-primary), color-mix(in srgb, var(--accent-primary) 72%, #0f172a)); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex-shrink: 0; }
+.app-avatar { width: 24px; height: 24px; border-radius: 50%; overflow: hidden; background: linear-gradient(135deg, var(--accent-primary), color-mix(in srgb, var(--accent-primary) 72%, #0f172a)); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex-shrink: 0; }
+.app-avatar-img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .user-name { font-size: 12px; color: var(--text-secondary); max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .save-pill { font-size: 11px; color: var(--accent-success); margin-right: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .badge { display: inline-flex; align-items: center; border-radius: 99px; padding: 2px 8px; font-size: 11px; font-weight: 500; white-space: nowrap; border: 1px solid transparent; }

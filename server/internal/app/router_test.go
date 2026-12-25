@@ -50,6 +50,7 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 	if err != nil {
 		t.Fatalf("storage: %v", err)
 	}
+	handler.SetStore(store)
 	docSvc := doc.NewService(rt, spaceSvc)
 	modelSvc := modelcfg.NewService(rt, cfg)
 	retrieverSvc := retriever.NewService(rt, modelSvc)
@@ -246,6 +247,30 @@ func TestUsersAndInvitesRoutesRequireAdmin(t *testing.T) {
 		router.ServeHTTP(rec2, req2)
 		if rec2.Code != http.StatusForbidden {
 			t.Fatalf("member %s %s status = %d, want 403", tc.method, tc.path, rec2.Code)
+		}
+	}
+}
+
+func TestSelfProfileRoutesRequireAuth(t *testing.T) {
+	router, rt := testRouter(t)
+	rt.MarkReadyForTest()
+	cases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPatch, "/api/v1/users/me", `{"display_name":"Alice"}`},
+		{http.MethodPost, "/api/v1/users/me/password", `{"current_password":"old","new_password":"new-password"}`},
+		{http.MethodPost, "/api/v1/users/me/avatar", ""},
+		{http.MethodDelete, "/api/v1/users/me/avatar", ""},
+		{http.MethodGet, "/api/v1/users/22222222-2222-2222-2222-222222222222/avatar", ""},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unauth %s %s status = %d, want 401", tc.method, tc.path, rec.Code)
 		}
 	}
 }

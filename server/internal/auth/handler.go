@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,12 +17,14 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/platform/db"
 	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
+	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 )
 
 // Handler 暴露初始化与认证 HTTP 接口。
 type Handler struct {
 	svc          *Service
 	rt           *rt.Runtime
+	store        storage.Store
 	cookieSecure bool
 	accessTTL    time.Duration
 	refreshTTL   time.Duration
@@ -30,6 +33,11 @@ type Handler struct {
 // NewHandler 创建认证处理器。
 func NewHandler(svc *Service, runtime *rt.Runtime, cookieSecure bool, accessTTL, refreshTTL time.Duration) *Handler {
 	return &Handler{svc: svc, rt: runtime, cookieSecure: cookieSecure, accessTTL: accessTTL, refreshTTL: refreshTTL}
+}
+
+// SetStore 注入头像文件存储。
+func (h *Handler) SetStore(store storage.Store) {
+	h.store = store
 }
 
 // SetupStatus 返回数据库与系统初始化状态。
@@ -319,6 +327,139 @@ func (h *Handler) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusOK, profile)
 }
 
+// UpdateProfile 更新当前用户基础信息（显示名、用户名、邮箱）。
+func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.UserFrom(r.Context())
+	var input UpdateProfileInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	profile, err := h.svc.UpdateProfile(r.Context(), user.ID, input)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, profile)
+}
+
+// ChangePassword 校验当前密码并修改为新密码，同时刷新会话 Cookie。
+func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.UserFrom(r.Context())
+	var input ChangePasswordInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	session, err := h.svc.ChangePassword(r.Context(), user.ID, input)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	h.writeSession(w, session)
+}
+
+// UploadAvatar 上传当前用户头像（PNG/JPEG/GIF/WebP，不超过 2MB）。
+func (h *Handler) UploadAvatar(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		httpx.Error(w, r, http.StatusServiceUnavailable, "STORAGE_UNAVAILABLE", "头像存储未初始化")
+		return
+	}
+	user, _ := middleware.UserFrom(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, MaxAvatarBytes+(1<<20))
+	if err := r.ParseMultipartForm(MaxAvatarBytes + (512 << 10)); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_AVATAR", "无法解析头像上传内容（大小不超过 2MB）")
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_AVATAR", "缺少头像文件")
+		return
+	}
+	defer file.Close()
+
+	data, err := io.ReadAll(io.LimitReader(file, MaxAvatarBytes+1))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_AVATAR", "读取头像文件失败")
+		return
+	}
+	if len(data) == 0 {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_AVATAR", "头像文件不能为空")
+		return
+	}
+	if len(data) > MaxAvatarBytes {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_AVATAR", "头像图片不能超过 2MB")
+		return
+	}
+
+	key, _, _, err := h.store.Save(r.Context(), bytes.NewReader(data), header.Filename, header.Header.Get("Content-Type"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_AVATAR", "仅支持 PNG/JPEG/GIF/WebP 图片且不超过 2MB")
+		return
+	}
+	profile, oldKey, err := h.svc.UpdateAvatar(r.Context(), user.ID, key)
+	if err != nil {
+		_ = h.store.Delete(key)
+		writeAuthError(w, r, err)
+		return
+	}
+	if oldKey != "" {
+		if delErr := h.store.Delete(oldKey); delErr != nil {
+			slog.Warn("delete old avatar failed", "user_id", user.ID, "key", oldKey, "err", delErr)
+		}
+	}
+	httpx.Data(w, http.StatusOK, profile)
+}
+
+// DeleteAvatar 移除当前用户头像并恢复默认首字母显示。
+func (h *Handler) DeleteAvatar(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.UserFrom(r.Context())
+	profile, oldKey, err := h.svc.ClearAvatar(r.Context(), user.ID)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	if oldKey != "" && h.store != nil {
+		if delErr := h.store.Delete(oldKey); delErr != nil {
+			slog.Warn("delete avatar file failed", "user_id", user.ID, "key", oldKey, "err", delErr)
+		}
+	}
+	httpx.Data(w, http.StatusOK, profile)
+}
+
+// GetAvatar 鉴权读取指定用户的本地头像文件。
+func (h *Handler) GetAvatar(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		httpx.Error(w, r, http.StatusNotFound, "AVATAR_NOT_FOUND", "头像不存在")
+		return
+	}
+	targetID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "用户标识无效")
+		return
+	}
+	key, err := h.svc.GetAvatarKey(r.Context(), targetID)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	file, contentType, err := h.store.Open(key)
+	if err != nil {
+		httpx.Error(w, r, http.StatusNotFound, "AVATAR_NOT_FOUND", "头像不存在")
+		return
+	}
+	defer file.Close()
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", "inline")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Vary", "Cookie, Authorization")
+	_, _ = io.Copy(w, file)
+}
+
 func (h *Handler) writeSession(w http.ResponseWriter, session Session) {
 	http.SetCookie(w, cookie(middleware.CookieAccess, session.AccessToken, h.accessTTL, h.cookieSecure))
 	http.SetCookie(w, cookie(middleware.CookieRefresh, session.RefreshToken, h.refreshTTL, h.cookieSecure))
@@ -365,6 +506,18 @@ func writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, r, http.StatusConflict, "LAST_ADMIN", "系统至少需保留一名管理员")
 	case errors.Is(err, ErrInvalidUserInput):
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_USER", "显示名或角色取值无效")
+	case errors.Is(err, ErrInvalidProfile):
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_PROFILE", "基础信息格式无效（显示名 1~80 字，用户名 3~64 位字母/数字/._-，邮箱需合法）")
+	case errors.Is(err, ErrInvalidPassword):
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_PASSWORD", "密码输入无效（需填写当前密码，新密码 8~128 位且不同于当前密码）")
+	case errors.Is(err, ErrWrongPassword):
+		httpx.Error(w, r, http.StatusBadRequest, "WRONG_PASSWORD", "当前密码错误")
+	case errors.Is(err, ErrPasswordNotSet):
+		httpx.Error(w, r, http.StatusBadRequest, "PASSWORD_NOT_SET", "当前账号未设置本地密码")
+	case errors.Is(err, ErrAvatarNotFound):
+		httpx.Error(w, r, http.StatusNotFound, "AVATAR_NOT_FOUND", "头像不存在")
+	case errors.Is(err, ErrInvalidAvatar):
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_AVATAR", "仅支持 PNG/JPEG/GIF/WebP 图片且不超过 2MB")
 	case errors.Is(err, ErrRuntimeNotReady):
 		httpx.Error(w, r, http.StatusServiceUnavailable, "RUNTIME_NOT_READY", "请先完成数据库配置")
 	case errors.Is(err, ErrConflict):

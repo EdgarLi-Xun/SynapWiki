@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, GitBranch, KeyRound, Loader2, Plus, ShieldCheck, Star, Trash2, UserCog, Users, XCircle, Zap } from 'lucide-vue-next'
+import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, GitBranch, KeyRound, Loader2, Plus, ShieldCheck, Star, Trash2, User, UserCog, Users, XCircle, Zap } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import TokensPanel from '../components/settings/TokensPanel.vue'
@@ -11,6 +11,7 @@ import AppearanceUsagePanel from '../components/settings/AppearanceUsagePanel.vu
 import GitSyncPanel from '../components/settings/GitSyncPanel.vue'
 import TeamsPanel from '../components/settings/TeamsPanel.vue'
 import UsersPanel from '../components/settings/UsersPanel.vue'
+import ProfilePanel from '../components/settings/ProfilePanel.vue'
 import ModelConfigForm, { type ModelFormInitial, type ModelPreset, type ModelType } from '../components/settings/ModelConfigForm.vue'
 import { confirmDialog } from '../components/ui/dialog'
 
@@ -42,7 +43,7 @@ type TestResult = ProtocolTestResult & {
   results?: Partial<Record<ModelType, ProtocolTestResult>>
 }
 
-const validSections = ['models', 'tokens', 'teams', 'users', 'backups', 'security', 'gitsync', 'usage'] as const
+const validSections = ['models', 'tokens', 'teams', 'users', 'backups', 'security', 'gitsync', 'profile', 'usage'] as const
 type SettingsSection = (typeof validSections)[number]
 
 function parseSection(raw: unknown): SettingsSection {
@@ -375,6 +376,10 @@ onMounted(() => void loadAll())
           Git 自动同步
         </button>
         <p class="nav-group">偏好与统计</p>
+        <button type="button" class="nav-item" :class="{ active: section === 'profile' }" @click="selectSection('profile')">
+          <User :size="15" />
+          个人资料
+        </button>
         <button type="button" class="nav-item" :class="{ active: section === 'usage' }" @click="selectSection('usage')">
           <Activity :size="15" />
           用量与外观
@@ -388,6 +393,7 @@ onMounted(() => void loadAll())
         <BackupsPanel v-else-if="section === 'backups'" />
         <SecurityPanel v-else-if="section === 'security'" />
         <GitSyncPanel v-else-if="section === 'gitsync'" />
+        <ProfilePanel v-else-if="section === 'profile'" />
         <AppearanceUsagePanel v-else-if="section === 'usage'" />
         <template v-else>
           <div class="head-row">

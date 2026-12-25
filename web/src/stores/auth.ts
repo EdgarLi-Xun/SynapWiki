@@ -8,6 +8,7 @@ export type AuthUser = {
   email: string
   username: string
   display_name: string
+  avatar_url?: string | null
   global_role: string
   preferences: Record<string, unknown>
 }
@@ -106,6 +107,10 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
   }
 
+  function setUser(next: AuthUser) {
+    user.value = next
+  }
+
   return {
     user,
     initialized,
@@ -120,6 +125,7 @@ export const useAuthStore = defineStore('auth', () => {
     bootstrap,
     loadSetupStatus,
     fetchMe,
+    setUser,
     login,
     register,
     setupInit,
