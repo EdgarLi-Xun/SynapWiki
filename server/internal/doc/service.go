@@ -22,15 +22,27 @@ var (
 	ErrInvalid   = errors.New("invalid document")
 )
 
+// Indexer 抽象向量化任务入队与分块清理，避免 doc 包直接依赖 River Worker。
+type Indexer interface {
+	EnqueueTx(ctx context.Context, tx pgx.Tx, docID uuid.UUID, force bool) error
+	ClearChunksTx(ctx context.Context, tx pgx.Tx, docID uuid.UUID) error
+}
+
 // Service 处理目录树与文档草稿。
 type Service struct {
-	rt     *runtime.Runtime
-	spaces *space.Service
+	rt      *runtime.Runtime
+	spaces  *space.Service
+	indexer Indexer
 }
 
 // NewService 创建文档服务。
 func NewService(rt *runtime.Runtime, spaces *space.Service) *Service {
 	return &Service{rt: rt, spaces: spaces}
+}
+
+// SetIndexer 注入向量化入队适配器。
+func (s *Service) SetIndexer(indexer Indexer) {
+	s.indexer = indexer
 }
 
 // TreeNode 是目录树轻量节点。
@@ -60,8 +72,10 @@ type Document struct {
 	Tags        []string        `json:"tags"`
 	Status      string          `json:"status"`
 	Visibility  *string         `json:"visibility"`
-	OwnerID     uuid.UUID       `json:"owner_id"`
-	IndexStatus string          `json:"index_status"`
+	OwnerID       uuid.UUID       `json:"owner_id"`
+	ExcludeFromAI bool            `json:"exclude_from_ai"`
+	IndexStatus   string          `json:"index_status"`
+	IndexError    *string         `json:"index_error"`
 }
 
 // CreateInput 是新建文档或文件夹请求。
@@ -80,8 +94,9 @@ type UpdateInput struct {
 	ContentMd   *string         `json:"content_md"`
 	Frontmatter json.RawMessage `json:"frontmatter"`
 	Tags        []string        `json:"tags"`
-	Visibility  *string         `json:"visibility"`
-	ParentID    *uuid.UUID      `json:"parent_id"`
+	Visibility    *string         `json:"visibility"`
+	ExcludeFromAI *bool           `json:"exclude_from_ai"`
+	ParentID      *uuid.UUID      `json:"parent_id"`
 	SortOrder   *int32          `json:"sort_order"`
 	Move        bool            `json:"move"`
 }
@@ -247,7 +262,51 @@ func (s *Service) Update(ctx context.Context, actor space.Actor, id uuid.UUID, i
 	if err != nil {
 		return Document{}, err
 	}
+	if input.ExcludeFromAI != nil && *input.ExcludeFromAI != current.ExcludeFromAi {
+		updated, err = s.setExcludeFromAI(ctx, actor, updated, *input.ExcludeFromAI)
+		if err != nil {
+			return Document{}, err
+		}
+	}
 	return toDocument(updated), nil
+}
+
+func (s *Service) setExcludeFromAI(ctx context.Context, actor space.Actor, current dbgen.Document, exclude bool) (dbgen.Document, error) {
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return dbgen.Document{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	status := "pending"
+	if exclude {
+		status = "excluded"
+		if s.indexer != nil {
+			if err := s.indexer.ClearChunksTx(ctx, tx, current.ID); err != nil {
+				return dbgen.Document{}, err
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `DELETE FROM document_chunks WHERE document_id = $1`, current.ID); err != nil {
+				return dbgen.Document{}, err
+			}
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE documents
+		SET exclude_from_ai = $2, index_status = $3, index_error = NULL, updated_by = $4, updated_at = now()
+		WHERE id = $1
+	`, current.ID, exclude, status, actor.ID); err != nil {
+		return dbgen.Document{}, err
+	}
+	if !exclude && current.Status == "published" && s.indexer != nil {
+		if err := s.indexer.EnqueueTx(ctx, tx, current.ID, true); err != nil {
+			return dbgen.Document{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbgen.Document{}, err
+	}
+	return s.rt.Queries().GetDocumentByID(ctx, current.ID)
 }
 
 // Delete 软删除节点及其子树。
@@ -263,13 +322,20 @@ func (s *Service) Delete(ctx context.Context, actor space.Actor, id uuid.UUID) e
 	})
 }
 
-// Publish 发布文档并写入 content_hash，索引队列留给 Phase 1.3。
+// Publish 发布文档并在同一事务内写入 content_hash 与异步索引任务。
 func (s *Service) Publish(ctx context.Context, actor space.Actor, id uuid.UUID) (Document, error) {
 	current, err := s.loadWritable(ctx, actor, id)
 	if err != nil {
 		return Document{}, err
 	}
-	published, err := s.rt.Queries().PublishDocument(ctx, dbgen.PublishDocumentParams{
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return Document{}, err
+	}
+	defer tx.Rollback(ctx)
+	q := s.rt.Queries().WithTx(tx)
+
+	published, err := q.PublishDocument(ctx, dbgen.PublishDocumentParams{
 		ID:          current.ID,
 		ContentHash: pgtype.Text{String: crypto.SHA256Hex(current.ContentMd), Valid: true},
 		UpdatedBy:   actor.ID,
@@ -277,7 +343,54 @@ func (s *Service) Publish(ctx context.Context, actor space.Actor, id uuid.UUID) 
 	if err != nil {
 		return Document{}, err
 	}
+	indexStatus := "pending"
+	if published.ExcludeFromAi || published.IsFolder {
+		indexStatus = "excluded"
+	}
+	if _, err := tx.Exec(ctx, `UPDATE documents SET index_status = $2, index_error = NULL WHERE id = $1`, published.ID, indexStatus); err != nil {
+		return Document{}, err
+	}
+	if indexStatus == "pending" && s.indexer != nil {
+		if err := s.indexer.EnqueueTx(ctx, tx, published.ID, false); err != nil {
+			return Document{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Document{}, err
+	}
+	published.IndexStatus = indexStatus
+	published.IndexError = pgtype.Text{}
 	return toDocument(published), nil
+}
+
+// Reindex 手动重试文档向量化（Force=true 忽略哈希判重）。
+func (s *Service) Reindex(ctx context.Context, actor space.Actor, id uuid.UUID) (Document, error) {
+	current, err := s.loadWritable(ctx, actor, id)
+	if err != nil {
+		return Document{}, err
+	}
+	if current.IsFolder || current.ExcludeFromAi {
+		return Document{}, ErrInvalid
+	}
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return Document{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE documents SET index_status = 'pending', index_error = NULL, updated_by = $2, updated_at = now() WHERE id = $1`, current.ID, actor.ID); err != nil {
+		return Document{}, err
+	}
+	if s.indexer != nil {
+		if err := s.indexer.EnqueueTx(ctx, tx, current.ID, true); err != nil {
+			return Document{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Document{}, err
+	}
+	current.IndexStatus = "pending"
+	current.IndexError = pgtype.Text{}
+	return toDocument(current), nil
 }
 
 func (s *Service) move(ctx context.Context, actor space.Actor, current dbgen.Document, input UpdateInput) error {
@@ -388,21 +501,27 @@ func toDocument(doc dbgen.Document) Document {
 	if len(frontmatter) == 0 {
 		frontmatter = json.RawMessage(`{}`)
 	}
+	var indexError *string
+	if doc.IndexError.Valid {
+		indexError = &doc.IndexError.String
+	}
 	return Document{
-		ID:          doc.ID,
-		SpaceID:     doc.SpaceID,
-		ParentID:    uuidPtr(doc.ParentID),
-		Title:       doc.Title,
-		Slug:        doc.Slug,
-		DocType:     doc.DocType,
-		IsFolder:    doc.IsFolder,
-		ContentMd:   doc.ContentMd,
-		Frontmatter: frontmatter,
-		Tags:        doc.Tags,
-		Status:      doc.Status,
-		Visibility:  visibility,
-		OwnerID:     doc.OwnerID,
-		IndexStatus: doc.IndexStatus,
+		ID:            doc.ID,
+		SpaceID:       doc.SpaceID,
+		ParentID:      uuidPtr(doc.ParentID),
+		Title:         doc.Title,
+		Slug:          doc.Slug,
+		DocType:       doc.DocType,
+		IsFolder:      doc.IsFolder,
+		ContentMd:     doc.ContentMd,
+		Frontmatter:   frontmatter,
+		Tags:          doc.Tags,
+		Status:        doc.Status,
+		Visibility:    visibility,
+		OwnerID:       doc.OwnerID,
+		ExcludeFromAI: doc.ExcludeFromAi,
+		IndexStatus:   doc.IndexStatus,
+		IndexError:    indexError,
 	}
 }
 

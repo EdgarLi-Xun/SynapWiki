@@ -16,8 +16,10 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
+	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
+	ragworker "github.com/synapwiki/synapwiki/server/internal/rag/worker"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -36,6 +38,10 @@ func main() {
 	runtime := rt.New(cfg)
 	defer runtime.Close()
 
+	modelSvc := modelcfg.NewService(runtime, cfg)
+	indexWorker := ragworker.NewIndexDocWorker(runtime, modelSvc)
+	runtime.RegisterWorkers(indexWorker.Register)
+
 	if cfg.HasDatabaseConfig() {
 		if err := runtime.Activate(ctx, cfg.DatabaseURL); err != nil {
 			slog.Error("activate runtime", "err", err)
@@ -48,17 +54,20 @@ func main() {
 	authHandler := auth.NewHandler(auth.NewService(runtime, cfg), runtime, cfg.CookieSecure, cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
 	spaceSvc := space.NewService(runtime)
 	spaceHandler := space.NewHandler(spaceSvc)
-	docHandler := doc.NewHandler(doc.NewService(runtime, spaceSvc))
+	docSvc := doc.NewService(runtime, spaceSvc)
+	docSvc.SetIndexer(ragworker.NewIndexer(runtime))
+	docHandler := doc.NewHandler(docSvc)
 	store, err := storage.NewLocalDisk(filepath.Join(cfg.DataDir, "assets"))
 	if err != nil {
 		slog.Error("init storage", "err", err)
 		os.Exit(1)
 	}
 	assetHandler := asset.NewHandler(runtime, spaceSvc, store)
+	modelHandler := modelcfg.NewHandler(modelSvc)
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           app.NewRouter(cfg, runtime, authHandler, spaceHandler, docHandler, assetHandler),
+		Handler:           app.NewRouter(cfg, runtime, authHandler, spaceHandler, docHandler, assetHandler, modelHandler),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

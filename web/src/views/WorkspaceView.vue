@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { BookOpen, Bot, FolderTree, HelpCircle, ListTree, Map, Menu, Moon, Search, Sun, X } from 'lucide-vue-next'
+import { RouterLink, useRouter } from 'vue-router'
+import { BookOpen, Bot, FolderTree, HelpCircle, ListTree, Map, Menu, Moon, RefreshCw, Search, Settings, Sun, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
@@ -19,6 +19,15 @@ type DocumentDetail = {
   visibility: string | null
   owner_id: string
   is_folder: boolean
+  exclude_from_ai: boolean
+  index_status: 'pending' | 'indexing' | 'ready' | 'failed' | 'excluded'
+  index_error: string | null
+}
+
+type ModelSummary = {
+  id: string
+  model_type: string
+  is_default: boolean
 }
 
 const auth = useAuthStore()
@@ -37,6 +46,7 @@ const draft = ref('')
 const saveState = ref<'已保存' | '保存中' | '未保存'>('已保存')
 const actionError = ref('')
 const activeHeadingId = ref('')
+const modelList = ref<ModelSummary[]>([])
 const mainRef = ref<HTMLElement | null>(null)
 const editorRef = ref<InstanceType<typeof DocEditor> | null>(null)
 const presets: ThemePreset[] = ['midnight', 'emerald', 'slate', 'paper']
@@ -51,9 +61,33 @@ const views = [
 
 const currentName = computed(() => spaces.current?.name ?? '未选择空间')
 const toc = computed(() => extractToc(splitFrontmatter(draft.value).body))
+const modelBadge = computed(() => {
+  const hasChat = modelList.value.some((m) => m.model_type === 'chat')
+  const hasEmbed = modelList.value.some((m) => m.model_type === 'embedding')
+  if (hasChat && hasEmbed) return { label: 'Chat + Embedding 已配置', cls: 'badge-ok' }
+  if (hasChat) return { label: '待配置 Embedding', cls: 'badge-warn' }
+  if (hasEmbed) return { label: '待配置 Chat', cls: 'badge-warn' }
+  return { label: '模型待配置', cls: 'badge-muted' }
+})
+
+const indexStatusMap: Record<string, { label: string; cls: string }> = {
+  ready: { label: '已索引', cls: 'badge-ok' },
+  indexing: { label: '索引中', cls: 'badge-warn' },
+  pending: { label: '待索引', cls: 'badge-muted' },
+  failed: { label: '索引失败', cls: 'badge-err' },
+  excluded: { label: '已排除 AI', cls: 'badge-muted' },
+}
+
+async function loadModelSummary() {
+  try {
+    modelList.value = await api<ModelSummary[]>('/api/v1/models')
+  } catch {
+    modelList.value = []
+  }
+}
 
 onMounted(async () => {
-  await spaces.load()
+  await Promise.all([spaces.load(), loadModelSummary()])
   await loadTree()
   window.addEventListener('keydown', onKey)
 })
@@ -207,6 +241,29 @@ async function publishDoc() {
   }
 }
 
+async function reindexDoc() {
+  if (!current.value) return
+  actionError.value = ''
+  try {
+    current.value = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}/reindex`, { method: 'POST' })
+  } catch (err) {
+    reportError(err, '重试索引失败')
+  }
+}
+
+async function toggleExcludeAI() {
+  if (!current.value) return
+  actionError.value = ''
+  try {
+    current.value = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ exclude_from_ai: !current.value.exclude_from_ai }),
+    })
+  } catch (err) {
+    reportError(err, '更新 AI 索引策略失败')
+  }
+}
+
 async function onPaste(event: ClipboardEvent) {
   const target = event.target as HTMLElement | null
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
@@ -328,7 +385,10 @@ async function createInvite() {
         <input placeholder="全局搜索与混合检索 (Ctrl + K)" disabled />
       </label>
       <div class="top-actions">
-        <span class="badge">模型待配置</span>
+        <RouterLink to="/app/settings" class="badge badge-link" :class="modelBadge.cls">{{ modelBadge.label }}</RouterLink>
+        <RouterLink to="/app/settings" class="icon" title="系统设置与模型管理">
+          <Settings :size="16" />
+        </RouterLink>
         <button type="button" class="icon" title="切换亮/暗模式" @click="toggleMode">
           <Sun v-if="theme.resolvedMode === 'dark'" :size="16" />
           <Moon v-else :size="16" />
@@ -425,11 +485,27 @@ async function createInvite() {
             @blur="saveDraft"
           />
           <div class="meta">
-            <span class="badge">{{ current.status }}</span>
+            <span class="badge badge-ok">{{ current.status }}</span>
+            <span class="badge" :class="indexStatusMap[current.index_status]?.cls || 'badge-muted'" :title="current.index_error || ''">
+              AI: {{ indexStatusMap[current.index_status]?.label || current.index_status }}
+            </span>
+            <button
+              v-if="!current.exclude_from_ai && (current.index_status === 'failed' || current.index_status === 'pending')"
+              type="button"
+              class="meta-btn"
+              @click="reindexDoc"
+            >
+              <RefreshCw :size="12" />
+              重试索引
+            </button>
+            <button type="button" class="meta-btn" @click="toggleExcludeAI">
+              {{ current.exclude_from_ai ? '恢复 AI 索引' : '排除 AI' }}
+            </button>
             <span class="muted">Owner {{ current.owner_id.slice(0, 8) }}</span>
             <span class="muted">{{ current.visibility || '继承空间' }}</span>
             <span v-for="tag in current.tags || []" :key="tag" class="tag">#{{ tag }}</span>
           </div>
+          <p v-if="current.index_error" class="index-error">索引提示：{{ current.index_error }}</p>
           <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" />
         </template>
         <div v-else class="empty-workspace">
@@ -476,6 +552,13 @@ async function createInvite() {
 .tree-actions, .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .meta { margin-bottom: 12px; }
 .badge { background: color-mix(in srgb, var(--accent-success) 20%, transparent); color: var(--accent-success); border-radius: 999px; padding: 3px 10px; font-size: 12px; white-space: nowrap; }
+.badge-link { text-decoration: none; }
+.badge-ok { background: color-mix(in srgb, var(--accent-success) 20%, transparent); color: var(--accent-success); }
+.badge-warn { background: color-mix(in srgb, var(--accent-warning) 20%, transparent); color: var(--accent-warning); }
+.badge-err { background: color-mix(in srgb, #f87171 20%, transparent); color: #f87171; }
+.badge-muted { background: var(--bg-elevated); color: var(--text-muted); }
+.meta-btn { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 999px; padding: 2px 8px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.index-error { margin: 0 0 10px; font-size: 12px; color: var(--accent-warning); background: color-mix(in srgb, var(--accent-warning) 10%, transparent); border-radius: 6px; padding: 6px 10px; }
 .tag { background: var(--bg-elevated); color: var(--accent-primary); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
 .body { display: grid; grid-template-columns: 272px minmax(0, 1fr) 300px; min-height: 0; position: relative; }
 .body.toc-visible { grid-template-columns: 272px minmax(0, 1fr) 200px 300px; }

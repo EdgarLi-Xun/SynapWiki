@@ -36,15 +36,16 @@ type ProbeFunc func(ctx context.Context, databaseURL string) (db.ProbeResult, er
 
 // Runtime 管理 unconfigured → initializing → ready 生命周期。
 type Runtime struct {
-	mu         sync.Mutex
-	cfg        config.Config
-	state      string
-	setupToken string
-	pool       *pgxpool.Pool
-	queries    *dbgen.Queries
-	river      *river.Client[pgx.Tx]
-	probe      ProbeFunc
-	activateFn func(ctx context.Context, databaseURL string) error
+	mu             sync.Mutex
+	cfg            config.Config
+	state          string
+	setupToken     string
+	pool           *pgxpool.Pool
+	queries        *dbgen.Queries
+	river          *river.Client[pgx.Tx]
+	workerRegFns   []func(*river.Workers) error
+	probe          ProbeFunc
+	activateFn     func(ctx context.Context, databaseURL string) error
 }
 
 // New 创建运行时；未配置数据库时生成一次性 Setup Token。
@@ -118,6 +119,20 @@ func (r *Runtime) Pool() *pgxpool.Pool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.pool
+}
+
+// River 返回异步任务队列客户端。
+func (r *Runtime) River() *river.Client[pgx.Tx] {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.river
+}
+
+// RegisterWorkers 在 Activate 前注册业务 Worker（如文档向量化 IndexDocWorker）。
+func (r *Runtime) RegisterWorkers(fn func(*river.Workers) error) {
+	r.mu.Lock()
+	r.workerRegFns = append(r.workerRegFns, fn)
+	r.mu.Unlock()
 }
 
 // Queries 返回 sqlc 查询对象。
@@ -252,7 +267,10 @@ func (r *Runtime) activateLocked(ctx context.Context, databaseURL string) error 
 		pool.Close()
 		return err
 	}
-	workers, err := newWorkers()
+	r.mu.Lock()
+	regFns := append([]func(*river.Workers) error(nil), r.workerRegFns...)
+	r.mu.Unlock()
+	workers, err := newWorkers(regFns...)
 	if err != nil {
 		pool.Close()
 		return err
@@ -321,10 +339,18 @@ func (w *placeholderWorker) Work(context.Context, *river.Job[placeholderArgs]) e
 	return nil
 }
 
-func newWorkers() (*river.Workers, error) {
+func newWorkers(regFns ...func(*river.Workers) error) (*river.Workers, error) {
 	workers := river.NewWorkers()
 	if err := river.AddWorkerSafely(workers, &placeholderWorker{}); err != nil {
 		return nil, err
+	}
+	for _, fn := range regFns {
+		if fn == nil {
+			continue
+		}
+		if err := fn(workers); err != nil {
+			return nil, err
+		}
 	}
 	return workers, nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
+	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 	"github.com/synapwiki/synapwiki/server/internal/space"
@@ -31,7 +32,8 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 	if err != nil {
 		t.Fatalf("storage: %v", err)
 	}
-	return NewRouter(cfg, rt, handler, space.NewHandler(spaceSvc), doc.NewHandler(doc.NewService(rt, spaceSvc)), asset.NewHandler(rt, spaceSvc, store)), rt
+	modelHandler := modelcfg.NewHandler(modelcfg.NewService(rt, cfg))
+	return NewRouter(cfg, rt, handler, space.NewHandler(spaceSvc), doc.NewHandler(doc.NewService(rt, spaceSvc)), asset.NewHandler(rt, spaceSvc, store), modelHandler), rt
 }
 
 func TestHealthz(t *testing.T) {
@@ -102,5 +104,21 @@ func TestMCPPlaceholder(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotImplemented {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotImplemented)
+	}
+}
+
+func TestModelsWriteRequiresAdmin(t *testing.T) {
+	router, rt := testRouter(t)
+	rt.MarkReadyForTest()
+	token, err := auth.IssueToken("0123456789abcdef0123456789abcdef", "11111111-1111-1111-1111-111111111111", "member", auth.TokenTypeAccess, 10*60*1e9)
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/models", bytes.NewBufferString(`{"name":"x"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("member POST /models status = %d, want 403", rec.Code)
 	}
 }

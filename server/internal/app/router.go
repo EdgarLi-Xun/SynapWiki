@@ -17,13 +17,14 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
+	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 	"github.com/synapwiki/synapwiki/server/internal/webui"
 )
 
 // NewRouter 组装 API、MCP 占位与内嵌 SPA。
-func NewRouter(cfg config.Config, rt *runtime.Runtime, authHandler *auth.Handler, spaceHandler *space.Handler, docHandler *doc.Handler, assetHandler *asset.Handler) http.Handler {
+func NewRouter(cfg config.Config, rt *runtime.Runtime, authHandler *auth.Handler, spaceHandler *space.Handler, docHandler *doc.Handler, assetHandler *asset.Handler, modelHandler *modelcfg.Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(chimw.RealIP)
@@ -61,8 +62,18 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, authHandler *auth.Handler
 			r.Patch("/api/v1/documents/{id}", docHandler.Update)
 			r.Delete("/api/v1/documents/{id}", docHandler.Delete)
 			r.Post("/api/v1/documents/{id}/publish", docHandler.Publish)
+			r.Post("/api/v1/documents/{id}/reindex", docHandler.Reindex)
 			r.Post("/api/v1/assets", assetHandler.Upload)
 			r.Get("/api/v1/assets/{id}", assetHandler.Get)
+			r.Get("/api/v1/models", modelHandler.List)
+			r.Get("/api/v1/models/presets", modelHandler.Presets)
+			r.Group(func(r chi.Router) {
+				r.Use(middleware.RequireAdmin)
+				r.Post("/api/v1/models", modelHandler.Create)
+				r.Patch("/api/v1/models/{id}", modelHandler.Update)
+				r.Delete("/api/v1/models/{id}", modelHandler.Delete)
+				r.Post("/api/v1/models/{id}/test", modelHandler.Test)
+			})
 		})
 	})
 

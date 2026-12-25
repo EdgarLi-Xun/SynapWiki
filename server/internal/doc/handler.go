@@ -122,6 +122,21 @@ func (h *Handler) Publish(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusOK, doc)
 }
 
+// Reindex 手动重试文档向量化。
+func (h *Handler) Reindex(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "文档标识无效")
+		return
+	}
+	doc, err := h.svc.Reindex(r.Context(), actorFrom(r), id)
+	if err != nil {
+		writeDocError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, doc)
+}
+
 func actorFrom(r *http.Request) space.Actor {
 	user, _ := middleware.UserFrom(r.Context())
 	return space.Actor{ID: user.ID, GlobalRole: user.Role}

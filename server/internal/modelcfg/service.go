@@ -1,0 +1,474 @@
+package modelcfg
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/synapwiki/synapwiki/server/internal/config"
+	"github.com/synapwiki/synapwiki/server/internal/platform/crypto"
+	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
+	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
+)
+
+var (
+	ErrNotFound = errors.New("model not found")
+	ErrInvalid  = errors.New("invalid model configuration")
+)
+
+var indexedEmbedDims = map[int]bool{
+	768:  true,
+	1024: true,
+	1536: true,
+}
+
+// PublicModel 对外返回脱敏模型配置，永不暴露 api_key_encrypted 或明文 Key。
+type PublicModel struct {
+	ID              uuid.UUID       `json:"id"`
+	Name            string          `json:"name"`
+	ModelType       string          `json:"model_type"`
+	Provider        string          `json:"provider"`
+	BaseURL         string          `json:"base_url"`
+	ModelIdentifier string          `json:"model_identifier"`
+	HasAPIKey       bool            `json:"has_api_key"`
+	EmbeddingDim    *int            `json:"embedding_dim"`
+	DimWarning      string          `json:"dim_warning,omitempty"`
+	IsLocal         bool            `json:"is_local"`
+	IsDefault       bool            `json:"is_default"`
+	ExtraConfig     json.RawMessage `json:"extra_config"`
+	CreatedAt       time.Time       `json:"created_at"`
+}
+
+// CreateInput 新建模型请求。
+type CreateInput struct {
+	Name            string          `json:"name"`
+	ModelType       string          `json:"model_type"`
+	Provider        string          `json:"provider"`
+	BaseURL         string          `json:"base_url"`
+	ModelIdentifier string          `json:"model_identifier"`
+	APIKey          string          `json:"api_key"`
+	EmbeddingDim    *int            `json:"embedding_dim"`
+	IsLocal         bool            `json:"is_local"`
+	IsDefault       bool            `json:"is_default"`
+	ExtraConfig     json.RawMessage `json:"extra_config"`
+}
+
+// UpdateInput 更新模型请求；APIKey 为 nil 时保留原密文，为空串时清空。
+type UpdateInput struct {
+	Name            *string         `json:"name"`
+	ModelType       *string         `json:"model_type"`
+	Provider        *string         `json:"provider"`
+	BaseURL         *string         `json:"base_url"`
+	ModelIdentifier *string         `json:"model_identifier"`
+	APIKey          *string         `json:"api_key"`
+	EmbeddingDim    *int            `json:"embedding_dim"`
+	IsLocal         *bool           `json:"is_local"`
+	IsDefault       *bool           `json:"is_default"`
+	ExtraConfig     json.RawMessage `json:"extra_config"`
+}
+
+// TestResult 模型探活返回结构。
+type TestResult struct {
+	OK          bool   `json:"ok"`
+	LatencyMs   int64  `json:"latency_ms"`
+	DetectedDim int    `json:"detected_dim,omitempty"`
+	DimWarning  string `json:"dim_warning,omitempty"`
+	Message     string `json:"message,omitempty"`
+}
+
+// ResolvedModel 仅在服务端内部使用，含解密后 API Key。
+type ResolvedModel struct {
+	ID           uuid.UUID
+	EmbeddingDim int
+	Endpoint     llm.Endpoint
+}
+
+// Service 管理 ai_models 表与连通性探活。
+type Service struct {
+	rt     *runtime.Runtime
+	cfg    config.Config
+	client *llm.Client
+}
+
+// NewService 创建模型配置服务。
+func NewService(rt *runtime.Runtime, cfg config.Config) *Service {
+	return &Service{
+		rt:     rt,
+		cfg:    cfg,
+		client: llm.NewClient(20 * time.Second),
+	}
+}
+
+// DimWarning 对非 768/1024/1536 维度的 Embedding 模型给出告警（对应 D-09）。
+func DimWarning(modelType string, dim *int) string {
+	if modelType != "embedding" || dim == nil || *dim <= 0 {
+		return ""
+	}
+	if indexedEmbedDims[*dim] {
+		return ""
+	}
+	return fmt.Sprintf("当前维度 %d 未预建 halfvec HNSW 部分索引（预建维度：768/1024/1536），检索性能可能受影响。", *dim)
+}
+
+func isValidModelType(v string) bool {
+	return v == "chat" || v == "embedding" || v == "rerank" || v == "vlm"
+}
+
+func validateBaseURL(raw string) error {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// List 返回脱敏后的模型列表。
+func (s *Service) List(ctx context.Context, modelType string) ([]PublicModel, error) {
+	query := `
+		SELECT id, name, model_type, provider, base_url, model_identifier,
+		       (api_key_encrypted IS NOT NULL AND octet_length(api_key_encrypted) > 0),
+		       embedding_dim, is_local, is_default, extra_config, created_at
+		FROM ai_models`
+	var args []any
+	if modelType != "" {
+		if !isValidModelType(modelType) {
+			return nil, ErrInvalid
+		}
+		query += ` WHERE model_type = $1`
+		args = append(args, modelType)
+	}
+	query += ` ORDER BY model_type, is_default DESC, created_at DESC`
+
+	rows, err := s.rt.Pool().Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []PublicModel{}
+	for rows.Next() {
+		item, err := scanPublicModel(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// Create 新增模型配置；设为默认时同事务取消同类型其他默认标记。
+func (s *Service) Create(ctx context.Context, input CreateInput) (PublicModel, error) {
+	name := strings.TrimSpace(input.Name)
+	provider := strings.TrimSpace(input.Provider)
+	baseURL := llm.NormalizeBaseURL(input.BaseURL)
+	identifier := strings.TrimSpace(input.ModelIdentifier)
+	modelType := strings.TrimSpace(input.ModelType)
+	if name == "" || provider == "" || identifier == "" || !isValidModelType(modelType) || validateBaseURL(baseURL) != nil {
+		return PublicModel{}, ErrInvalid
+	}
+	if input.EmbeddingDim != nil && *input.EmbeddingDim <= 0 {
+		return PublicModel{}, ErrInvalid
+	}
+	extra := input.ExtraConfig
+	if len(extra) == 0 {
+		extra = json.RawMessage(`{}`)
+	}
+	if !json.Valid(extra) {
+		return PublicModel{}, ErrInvalid
+	}
+	var encrypted []byte
+	if strings.TrimSpace(input.APIKey) != "" {
+		var err error
+		encrypted, err = crypto.EncryptAESGCM(s.cfg.EncryptionKey, []byte(strings.TrimSpace(input.APIKey)))
+		if err != nil {
+			return PublicModel{}, err
+		}
+	}
+
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return PublicModel{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	if input.IsDefault {
+		if _, err := tx.Exec(ctx, `UPDATE ai_models SET is_default = false WHERE model_type = $1`, modelType); err != nil {
+			return PublicModel{}, err
+		}
+	}
+
+	row := tx.QueryRow(ctx, `
+		INSERT INTO ai_models (
+			name, model_type, provider, base_url, model_identifier,
+			api_key_encrypted, embedding_dim, is_local, is_default, extra_config
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		RETURNING id, name, model_type, provider, base_url, model_identifier,
+		          (api_key_encrypted IS NOT NULL AND octet_length(api_key_encrypted) > 0),
+		          embedding_dim, is_local, is_default, extra_config, created_at
+	`, name, modelType, provider, baseURL, identifier, encrypted, input.EmbeddingDim, input.IsLocal, input.IsDefault, extra)
+
+	item, err := scanPublicModel(row)
+	if err != nil {
+		return PublicModel{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PublicModel{}, err
+	}
+	return item, nil
+}
+
+// Update 更新模型配置。
+func (s *Service) Update(ctx context.Context, id uuid.UUID, input UpdateInput) (PublicModel, error) {
+	raw, err := s.getRaw(ctx, id)
+	if err != nil {
+		return PublicModel{}, err
+	}
+	name := raw.name
+	if input.Name != nil {
+		name = strings.TrimSpace(*input.Name)
+	}
+	modelType := raw.modelType
+	if input.ModelType != nil {
+		modelType = strings.TrimSpace(*input.ModelType)
+	}
+	provider := raw.provider
+	if input.Provider != nil {
+		provider = strings.TrimSpace(*input.Provider)
+	}
+	baseURL := raw.baseURL
+	if input.BaseURL != nil {
+		baseURL = llm.NormalizeBaseURL(*input.BaseURL)
+	}
+	identifier := raw.modelIdentifier
+	if input.ModelIdentifier != nil {
+		identifier = strings.TrimSpace(*input.ModelIdentifier)
+	}
+	if name == "" || provider == "" || identifier == "" || !isValidModelType(modelType) || validateBaseURL(baseURL) != nil {
+		return PublicModel{}, ErrInvalid
+	}
+	encrypted := raw.apiKeyEncrypted
+	if input.APIKey != nil {
+		trimmed := strings.TrimSpace(*input.APIKey)
+		if trimmed == "" {
+			encrypted = nil
+		} else {
+			encrypted, err = crypto.EncryptAESGCM(s.cfg.EncryptionKey, []byte(trimmed))
+			if err != nil {
+				return PublicModel{}, err
+			}
+		}
+	}
+	dim := raw.embeddingDim
+	if input.EmbeddingDim != nil {
+		if *input.EmbeddingDim <= 0 {
+			return PublicModel{}, ErrInvalid
+		}
+		v := *input.EmbeddingDim
+		dim = &v
+	}
+	isLocal := raw.isLocal
+	if input.IsLocal != nil {
+		isLocal = *input.IsLocal
+	}
+	isDefault := raw.isDefault
+	if input.IsDefault != nil {
+		isDefault = *input.IsDefault
+	}
+	extra := raw.extraConfig
+	if len(input.ExtraConfig) > 0 {
+		if !json.Valid(input.ExtraConfig) {
+			return PublicModel{}, ErrInvalid
+		}
+		extra = input.ExtraConfig
+	}
+
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return PublicModel{}, err
+	}
+	defer tx.Rollback(ctx)
+	if isDefault {
+		if _, err := tx.Exec(ctx, `UPDATE ai_models SET is_default = false WHERE model_type = $1 AND id <> $2`, modelType, id); err != nil {
+			return PublicModel{}, err
+		}
+	}
+
+	row := tx.QueryRow(ctx, `
+		UPDATE ai_models
+		SET name = $2, model_type = $3, provider = $4, base_url = $5,
+		    model_identifier = $6, api_key_encrypted = $7, embedding_dim = $8,
+		    is_local = $9, is_default = $10, extra_config = $11
+		WHERE id = $1
+		RETURNING id, name, model_type, provider, base_url, model_identifier,
+		          (api_key_encrypted IS NOT NULL AND octet_length(api_key_encrypted) > 0),
+		          embedding_dim, is_local, is_default, extra_config, created_at
+	`, id, name, modelType, provider, baseURL, identifier, encrypted, dim, isLocal, isDefault, extra)
+
+	item, err := scanPublicModel(row)
+	if err != nil {
+		return PublicModel{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PublicModel{}, err
+	}
+	return item, nil
+}
+
+// Delete 删除模型配置。
+func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+	tag, err := s.rt.Pool().Exec(ctx, `DELETE FROM ai_models WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Test 实际发起轻量探活，并返回延迟与 Embedding 维度检测告警。
+func (s *Service) Test(ctx context.Context, id uuid.UUID) (TestResult, error) {
+	resolved, err := s.resolveByID(ctx, id)
+	if err != nil {
+		return TestResult{}, err
+	}
+	switch resolved.Endpoint.ModelType {
+	case "embedding":
+		latency, dim, err := s.client.TestEmbedding(ctx, resolved.Endpoint)
+		if err != nil {
+			return TestResult{OK: false, Message: err.Error()}, nil
+		}
+		// 若数据库尚未记录维度则自动回填探测值。
+		if resolved.EmbeddingDim == 0 && dim > 0 {
+			_, _ = s.rt.Pool().Exec(ctx, `UPDATE ai_models SET embedding_dim = $2 WHERE id = $1`, id, dim)
+		}
+		return TestResult{
+			OK:          true,
+			LatencyMs:   latency,
+			DetectedDim: dim,
+			DimWarning:  DimWarning("embedding", &dim),
+		}, nil
+	case "rerank":
+		latency, err := s.client.TestRerank(ctx, resolved.Endpoint)
+		if err != nil {
+			return TestResult{OK: false, Message: err.Error()}, nil
+		}
+		return TestResult{OK: true, LatencyMs: latency}, nil
+	default:
+		latency, err := s.client.TestChat(ctx, resolved.Endpoint)
+		if err != nil {
+			return TestResult{OK: false, Message: err.Error()}, nil
+		}
+		return TestResult{OK: true, LatencyMs: latency}, nil
+	}
+}
+
+// DefaultEmbedding 返回当前默认 Embedding 模型及其解密凭据，供后台 Worker 使用。
+func (s *Service) DefaultEmbedding(ctx context.Context) (ResolvedModel, bool, error) {
+	var id uuid.UUID
+	err := s.rt.Pool().QueryRow(ctx, `
+		SELECT id FROM ai_models
+		WHERE model_type = 'embedding'
+		ORDER BY is_default DESC, created_at DESC
+		LIMIT 1
+	`).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ResolvedModel{}, false, nil
+	}
+	if err != nil {
+		return ResolvedModel{}, false, err
+	}
+	resolved, err := s.resolveByID(ctx, id)
+	if err != nil {
+		return ResolvedModel{}, false, err
+	}
+	return resolved, true, nil
+}
+
+type rawModel struct {
+	id              uuid.UUID
+	name            string
+	modelType       string
+	provider        string
+	baseURL         string
+	modelIdentifier string
+	apiKeyEncrypted []byte
+	embeddingDim    *int
+	isLocal         bool
+	isDefault       bool
+	extraConfig     json.RawMessage
+}
+
+func (s *Service) getRaw(ctx context.Context, id uuid.UUID) (rawModel, error) {
+	var r rawModel
+	err := s.rt.Pool().QueryRow(ctx, `
+		SELECT id, name, model_type, provider, base_url, model_identifier,
+		       api_key_encrypted, embedding_dim, is_local, is_default, extra_config
+		FROM ai_models WHERE id = $1
+	`, id).Scan(
+		&r.id, &r.name, &r.modelType, &r.provider, &r.baseURL, &r.modelIdentifier,
+		&r.apiKeyEncrypted, &r.embeddingDim, &r.isLocal, &r.isDefault, &r.extraConfig,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return rawModel{}, ErrNotFound
+	}
+	return r, err
+}
+
+func (s *Service) resolveByID(ctx context.Context, id uuid.UUID) (ResolvedModel, error) {
+	raw, err := s.getRaw(ctx, id)
+	if err != nil {
+		return ResolvedModel{}, err
+	}
+	apiKey := ""
+	if len(raw.apiKeyEncrypted) > 0 {
+		plain, err := crypto.DecryptAESGCM(s.cfg.EncryptionKey, raw.apiKeyEncrypted)
+		if err != nil {
+			return ResolvedModel{}, fmt.Errorf("decrypt api key: %w", err)
+		}
+		apiKey = string(plain)
+	}
+	dim := 0
+	if raw.embeddingDim != nil {
+		dim = *raw.embeddingDim
+	}
+	return ResolvedModel{
+		ID:           raw.id,
+		EmbeddingDim: dim,
+		Endpoint: llm.Endpoint{
+			Provider:        raw.provider,
+			BaseURL:         raw.baseURL,
+			ModelIdentifier: raw.modelIdentifier,
+			APIKey:          apiKey,
+			ModelType:       raw.modelType,
+			IsLocal:         raw.isLocal,
+		},
+	}, nil
+}
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func scanPublicModel(row scanner) (PublicModel, error) {
+	var m PublicModel
+	err := row.Scan(
+		&m.ID, &m.Name, &m.ModelType, &m.Provider, &m.BaseURL, &m.ModelIdentifier,
+		&m.HasAPIKey, &m.EmbeddingDim, &m.IsLocal, &m.IsDefault, &m.ExtraConfig, &m.CreatedAt,
+	)
+	if err != nil {
+		return PublicModel{}, err
+	}
+	if len(m.ExtraConfig) == 0 {
+		m.ExtraConfig = json.RawMessage(`{}`)
+	}
+	m.DimWarning = DimWarning(m.ModelType, m.EmbeddingDim)
+	return m, nil
+}
