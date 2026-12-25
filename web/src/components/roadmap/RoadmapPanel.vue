@@ -413,70 +413,76 @@ onMounted(() => void loadList())
         <button type="button" class="primary" @click="createNode">加节点</button>
       </div>
 
-      <section v-for="st in detail.stages" :key="st.id" class="stage-card">
-        <div class="stage-head">
-          <h3>{{ st.title }}</h3>
-          <span class="stage-pct">{{ stageProgress(st).done }}/{{ stageProgress(st).total }} · {{ stageProgress(st).pct }}%</span>
-        </div>
-        <div v-for="node in st.nodes" :key="node.id" class="node-row">
-          <select :value="node.progress_status" @change="updateProgress(node.id, ($event.target as HTMLSelectElement).value)">
-            <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
-          </select>
-          <span class="diff-pill">{{ diffLabels[node.difficulty] }}</span>
-          <strong class="node-title">{{ node.title }}</strong>
-          <span v-if="node.estimated_hours" class="muted"><Clock :size="12" /> {{ node.estimated_hours }}h</span>
-          <a v-for="(res, i) in node.external_resources" :key="i" :href="res.url" target="_blank" rel="noopener noreferrer" class="ext-link">外链</a>
-          <button v-for="docId in node.linked_doc_ids" :key="docId" type="button" class="mini-btn" @click="emit('openDoc', docId)">笔记</button>
-          <button type="button" class="mini-btn" @click="openCheckin(node.id)">打卡</button>
-          <button type="button" class="mini-btn danger" @click="deleteNode(node.id)">删</button>
-        </div>
-      </section>
+      <div class="rm-split">
+        <div class="rm-split-main">
+          <section v-for="st in detail.stages" :key="st.id" class="stage-card">
+            <div class="stage-head">
+              <h3>{{ st.title }}</h3>
+              <span class="stage-pct">{{ stageProgress(st).done }}/{{ stageProgress(st).total }} · {{ stageProgress(st).pct }}%</span>
+            </div>
+            <div v-for="node in st.nodes" :key="node.id" class="node-row">
+              <select :value="node.progress_status" @change="updateProgress(node.id, ($event.target as HTMLSelectElement).value)">
+                <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
+              </select>
+              <span class="diff-pill">{{ diffLabels[node.difficulty] }}</span>
+              <strong class="node-title">{{ node.title }}</strong>
+              <span v-if="node.estimated_hours" class="muted"><Clock :size="12" /> {{ node.estimated_hours }}h</span>
+              <a v-for="(res, i) in node.external_resources" :key="i" :href="res.url" target="_blank" rel="noopener noreferrer" class="ext-link">外链</a>
+              <button v-for="docId in node.linked_doc_ids" :key="docId" type="button" class="mini-btn" @click="emit('openDoc', docId)">笔记</button>
+              <button type="button" class="mini-btn" @click="openCheckin(node.id)">打卡</button>
+              <button type="button" class="mini-btn danger" @click="deleteNode(node.id)">删</button>
+            </div>
+          </section>
 
-      <section v-if="detail.unstaged_nodes.length" class="stage-card">
-        <h3>未分阶段节点</h3>
-        <div v-for="node in detail.unstaged_nodes" :key="node.id" class="node-row">
-          <select :value="node.progress_status" @change="updateProgress(node.id, ($event.target as HTMLSelectElement).value)">
-            <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
-          </select>
-          <span class="diff-pill">{{ diffLabels[node.difficulty] }}</span>
-          <strong class="node-title">{{ node.title }}</strong>
-          <button type="button" class="mini-btn" @click="openCheckin(node.id)">打卡</button>
-          <button type="button" class="mini-btn danger" @click="deleteNode(node.id)">删</button>
+          <section v-if="detail.unstaged_nodes.length" class="stage-card">
+            <h3>未分阶段节点</h3>
+            <div v-for="node in detail.unstaged_nodes" :key="node.id" class="node-row">
+              <select :value="node.progress_status" @change="updateProgress(node.id, ($event.target as HTMLSelectElement).value)">
+                <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
+              </select>
+              <span class="diff-pill">{{ diffLabels[node.difficulty] }}</span>
+              <strong class="node-title">{{ node.title }}</strong>
+              <button type="button" class="mini-btn" @click="openCheckin(node.id)">打卡</button>
+              <button type="button" class="mini-btn danger" @click="deleteNode(node.id)">删</button>
+            </div>
+          </section>
         </div>
-      </section>
 
-      <section v-if="checkinOpen" class="stage-card">
-        <h3>提交学习打卡</h3>
-        <div class="checkin-form">
-          <label>时长（分钟）<input v-model.number="checkinMinutes" type="number" min="0" max="1440" /></label>
-          <label>实战产出链接（Commit / PR / Demo URL）<input v-model="checkinArtifact" placeholder="https://github.com/..." /></label>
-          <label>学习心得（Markdown）<textarea v-model="checkinReflection" rows="3" placeholder="记录关键收获与踩坑…" /></label>
-          <label class="save-note-chk"><input v-model="checkinSaveNote" type="checkbox" /> 同步沉淀为正式技术笔记</label>
-          <div class="rm-head-actions">
-            <button type="button" class="ghost" @click="checkinOpen = false">取消</button>
-            <button type="button" class="primary" @click="submitCheckin">提交打卡</button>
-          </div>
-        </div>
-      </section>
+        <aside class="rm-split-side">
+          <section v-if="checkinOpen" class="stage-card">
+            <h3>提交学习打卡</h3>
+            <div class="checkin-form">
+              <label>时长（分钟）<input v-model.number="checkinMinutes" type="number" min="0" max="1440" /></label>
+              <label>实战产出链接（Commit / PR / Demo URL）<input v-model="checkinArtifact" placeholder="https://github.com/..." /></label>
+              <label>学习心得（Markdown）<textarea v-model="checkinReflection" rows="3" placeholder="记录关键收获与踩坑…" /></label>
+              <label class="save-note-chk"><input v-model="checkinSaveNote" type="checkbox" /> 同步沉淀为正式技术笔记</label>
+              <div class="rm-head-actions">
+                <button type="button" class="ghost" @click="checkinOpen = false">取消</button>
+                <button type="button" class="primary" @click="submitCheckin">提交打卡</button>
+              </div>
+            </div>
+          </section>
 
-      <section v-if="teamProgress.length" class="stage-card">
-        <h3>团队共学进度看板</h3>
-        <div v-for="m in teamProgress" :key="m.user_id" class="team-row">
-          <strong>{{ m.display_name }}</strong>
-          <div class="team-track"><div class="team-fill" :style="{ width: `${m.total_nodes ? Math.round((m.mastered_count / m.total_nodes) * 100) : 0}%` }" /></div>
-          <span class="muted">已掌握 {{ m.mastered_count }}/{{ m.total_nodes }} · 学习中 {{ m.learning_count }}</span>
-        </div>
-      </section>
+          <section v-if="teamProgress.length" class="stage-card">
+            <h3>团队共学进度看板</h3>
+            <div v-for="m in teamProgress" :key="m.user_id" class="team-row">
+              <strong>{{ m.display_name }}</strong>
+              <div class="team-track"><div class="team-fill" :style="{ width: `${m.total_nodes ? Math.round((m.mastered_count / m.total_nodes) * 100) : 0}%` }" /></div>
+              <span class="muted">已掌握 {{ m.mastered_count }}/{{ m.total_nodes }} · 学习中 {{ m.learning_count }}</span>
+            </div>
+          </section>
 
-      <section class="stage-card">
-        <h3>近期打卡记录</h3>
-        <p v-if="!checkins.length" class="muted">暂无打卡记录。</p>
-        <div v-for="c in checkins" :key="c.id" class="checkin-row">
-          <strong>{{ c.checkin_date }} · {{ c.duration_minutes }} 分钟</strong>
-          <p v-if="c.reflection_md">{{ c.reflection_md }}</p>
-          <a v-for="(u, i) in c.artifact_urls" :key="i" :href="u" target="_blank" rel="noopener noreferrer" class="ext-link">{{ u }}</a>
-        </div>
-      </section>
+          <section class="stage-card">
+            <h3>近期打卡记录</h3>
+            <p v-if="!checkins.length" class="muted">暂无打卡记录。</p>
+            <div v-for="c in checkins" :key="c.id" class="checkin-row">
+              <strong>{{ c.checkin_date }} · {{ c.duration_minutes }} 分钟</strong>
+              <p v-if="c.reflection_md">{{ c.reflection_md }}</p>
+              <a v-for="(u, i) in c.artifact_urls" :key="i" :href="u" target="_blank" rel="noopener noreferrer" class="ext-link">{{ u }}</a>
+            </div>
+          </section>
+        </aside>
+      </div>
     </template>
     <p v-else class="muted">还没有学习路线图，在上方输入标题创建第一条技术栈学习路径。</p>
   </div>
@@ -492,6 +498,9 @@ onMounted(() => void loadList())
 .rm-head h2 { margin: 0; }
 .progress-bar { height: 8px; border-radius: 999px; background: var(--bg-elevated); overflow: hidden; }
 .progress-bar .fill { height: 100%; background: var(--accent-success); transition: width 0.2s; }
+.rm-split { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+.rm-split-main, .rm-split-side { display: grid; gap: 14px; min-width: 0; }
+@media (max-width: 1100px) { .rm-split { grid-template-columns: 1fr; } }
 .stage-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px; display: grid; gap: 8px; }
 .stage-card h3 { margin: 0; font-size: 15px; }
 .stage-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

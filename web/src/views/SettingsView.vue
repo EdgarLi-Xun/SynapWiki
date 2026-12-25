@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, KeyRound, Loader2, Plus, ShieldCheck, Star, Trash2, XCircle, Zap } from 'lucide-vue-next'
+import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, GitBranch, KeyRound, Loader2, Plus, ShieldCheck, Star, Trash2, XCircle, Zap } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import TokensPanel from '../components/settings/TokensPanel.vue'
 import BackupsPanel from '../components/settings/BackupsPanel.vue'
 import SecurityPanel from '../components/settings/SecurityPanel.vue'
 import AppearanceUsagePanel from '../components/settings/AppearanceUsagePanel.vue'
+import GitSyncPanel from '../components/settings/GitSyncPanel.vue'
 
 type ModelType = 'chat' | 'embedding' | 'rerank' | 'vlm'
 
@@ -46,7 +47,7 @@ type TestResult = {
 }
 
 const auth = useAuthStore()
-const section = ref<'models' | 'tokens' | 'backups' | 'security' | 'usage'>('models')
+const section = ref<'models' | 'tokens' | 'backups' | 'security' | 'gitsync' | 'usage'>('models')
 const activeType = ref<ModelType>('chat')
 const models = ref<PublicModel[]>([])
 const presets = ref<ModelPreset[]>([])
@@ -261,6 +262,10 @@ onMounted(() => void loadAll())
           <ShieldCheck :size="15" />
           安全与保鲜
         </button>
+        <button type="button" class="nav-item" :class="{ active: section === 'gitsync' }" @click="section = 'gitsync'">
+          <GitBranch :size="15" />
+          Git 自动同步
+        </button>
         <p class="nav-group">偏好与统计</p>
         <button type="button" class="nav-item" :class="{ active: section === 'usage' }" @click="section = 'usage'">
           <Activity :size="15" />
@@ -272,6 +277,7 @@ onMounted(() => void loadAll())
         <TokensPanel v-if="section === 'tokens'" />
         <BackupsPanel v-else-if="section === 'backups'" />
         <SecurityPanel v-else-if="section === 'security'" />
+        <GitSyncPanel v-else-if="section === 'gitsync'" />
         <AppearanceUsagePanel v-else-if="section === 'usage'" />
         <template v-else>
         <div class="head-row">

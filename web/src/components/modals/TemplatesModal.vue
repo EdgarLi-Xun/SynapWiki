@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { FileCode2, X } from 'lucide-vue-next'
+import { FileCode2, Plus, Trash2, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import { useAuthStore } from '../../stores/auth'
 
@@ -21,6 +21,10 @@ const branch = ref('main')
 const title = ref('')
 const err = ref('')
 const busy = ref(false)
+const createOpen = ref(false)
+const newName = ref('')
+const newDocType = ref('tech_doc')
+const newContent = ref('')
 
 async function load() {
   err.value = ''
@@ -65,6 +69,39 @@ async function applyTemplate(tpl: Template) {
   }
 }
 
+async function createTemplate() {
+  if (!newName.value.trim() || !newContent.value.trim()) return
+  err.value = ''
+  try {
+    await api('/api/v1/templates', {
+      method: 'POST',
+      body: JSON.stringify({
+        space_id: props.spaceId || null,
+        name: newName.value.trim(),
+        doc_type: newDocType.value,
+        content_md: newContent.value,
+      }),
+    })
+    newName.value = ''
+    newContent.value = ''
+    createOpen.value = false
+    await load()
+  } catch (e) {
+    err.value = e instanceof ApiClientError ? e.message : '创建模板失败'
+  }
+}
+
+async function deleteTemplate(tpl: Template) {
+  if (tpl.built_in || !window.confirm(`确认删除模板「${tpl.name}」？`)) return
+  err.value = ''
+  try {
+    await api(`/api/v1/templates/${tpl.id}`, { method: 'DELETE' })
+    await load()
+  } catch (e) {
+    err.value = e instanceof ApiClientError ? e.message : '删除模板失败（仅创建者可删）'
+  }
+}
+
 watch(() => props.open, (v) => { if (v) void load() })
 </script>
 
@@ -78,12 +115,32 @@ watch(() => props.open, (v) => { if (v) void load() })
         </header>
         <div class="row">
           <input v-model="title" placeholder="新文档标题（留空则使用模板名）" />
-          <input v-model="branch" placeholder="分支变量（默认 main）" style="max-width:160px" />
+          <input v-model="branch" placeholder="分支变量（默认 main）" style="max-width:140px" />
+          <button type="button" class="ghost" @click="createOpen = !createOpen"><Plus :size="13" />新建模板</button>
         </div>
+        <form v-if="createOpen" class="create-box" @submit.prevent="createTemplate">
+          <div class="row">
+            <input v-model="newName" required placeholder="自定义模板名" />
+            <select v-model="newDocType">
+              <option value="tech_doc">技术文档</option>
+              <option value="rfc">RFC / ADR</option>
+              <option value="faq">排障 FAQ</option>
+              <option value="blog">技术博客</option>
+            </select>
+          </div>
+          <textarea v-model="newContent" rows="4" required placeholder="支持 {{date}} / {{author}} / {{space}} / {{branch}}" />
+          <div class="row" style="justify-content:flex-end">
+            <button type="button" class="ghost" @click="createOpen = false">取消</button>
+            <button type="submit" class="primary">保存模板</button>
+          </div>
+        </form>
         <p v-if="err" class="err">{{ err }}</p>
         <div class="grid">
           <article v-for="tpl in items" :key="tpl.id" class="card">
-            <strong>{{ tpl.name }}</strong>
+            <div class="card-top">
+              <strong>{{ tpl.name }}</strong>
+              <button v-if="!tpl.built_in" type="button" class="icon danger" title="删除" @click="deleteTemplate(tpl)"><Trash2 :size="12" /></button>
+            </div>
             <span class="meta">{{ tpl.doc_type }} · {{ tpl.built_in ? '内置' : '自定义' }}</span>
             <button type="button" class="primary" :disabled="busy || !spaceId" @click="applyTemplate(tpl)">套用</button>
           </article>
@@ -98,11 +155,15 @@ watch(() => props.open, (v) => { if (v) void load() })
 .modal { width: min(620px, 94vw); max-height: 80vh; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 18px; display: grid; gap: 12px; overflow: auto; }
 header, .h-title, .row { display: flex; align-items: center; gap: 8px; }
 header { justify-content: space-between; }
-.row input { flex: 1; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
+.row input, .row select, .create-box textarea { flex: 1; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; font-family: inherit; }
+.create-box { display: grid; gap: 8px; padding: 10px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 10px; }
+.card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; }
 .card { background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 12px; display: grid; gap: 6px; }
 .meta { font-size: 11px; color: var(--text-muted); }
 .icon { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
+.icon.danger { color: #f87171; }
+.ghost { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-canvas); color: var(--text-primary); padding: 6px 10px; cursor: pointer; font-size: 12px; }
 .primary { border: 0; border-radius: 8px; background: var(--accent-primary); color: #fff; padding: 6px 10px; cursor: pointer; font-size: 12px; }
 .err { margin: 0; color: #f87171; font-size: 12px; }
 </style>

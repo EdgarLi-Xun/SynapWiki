@@ -26,6 +26,8 @@ const origin = window.location.origin
 const vis = ref(props.currentVisibility || 'private')
 const links = ref<ShareItem[]>([])
 const password = ref('')
+const expiryPreset = ref<'never' | '24h' | '7d' | '30d' | 'custom'>('never')
+const customExpiresAt = ref('')
 const err = ref('')
 const msg = ref('')
 const scanOpen = ref(false)
@@ -76,9 +78,29 @@ async function saveVisibility(bypassSecretScan = false) {
   }
 }
 
+function computeExpiresAt(): string | null {
+  if (expiryPreset.value === 'never') return null
+  if (expiryPreset.value === 'custom') {
+    if (!customExpiresAt.value) return null
+    const d = new Date(customExpiresAt.value)
+    return Number.isNaN(d.getTime()) ? null : d.toISOString()
+  }
+  const hours = expiryPreset.value === '24h' ? 24 : expiryPreset.value === '7d' ? 24 * 7 : 24 * 30
+  return new Date(Date.now() + hours * 3600 * 1000).toISOString()
+}
+
+function isExpired(iso: string | null): boolean {
+  return Boolean(iso && new Date(iso).getTime() < Date.now())
+}
+
 async function createShare(bypassSecretScan = false) {
   if (!props.targetId) return
   err.value = ''
+  const expiresAt = computeExpiresAt()
+  if (expiryPreset.value === 'custom' && !expiresAt) {
+    err.value = '请选择有效的自定义过期时间'
+    return
+  }
   try {
     await api('/api/v1/share-links', {
       method: 'POST',
@@ -86,11 +108,14 @@ async function createShare(bypassSecretScan = false) {
         target_type: props.targetType,
         target_id: props.targetId,
         password: password.value.trim(),
+        expires_at: expiresAt,
         allow_ai_qa: false,
         bypass_secret_scan: bypassSecretScan,
       }),
     })
     password.value = ''
+    expiryPreset.value = 'never'
+    customExpiresAt.value = ''
     await loadLinks()
   } catch (e) {
     if (e instanceof ApiClientError && e.code === 'SECRET_DETECTED' && e.details) {
@@ -182,16 +207,29 @@ watch(
         </div>
 
         <div class="divider" />
-        <p class="muted">生成临时/加密分享链接（默认关闭匿名 AI 问答）：</p>
+        <p class="muted">生成临时/加密分享链接（匿名 AI 问答默认关闭，待配置独立限流熔断端点后开放）：</p>
         <div class="row">
           <input v-model="password" type="password" placeholder="可选访问密码" />
+          <select v-model="expiryPreset" class="exp-sel" aria-label="分享有效期">
+            <option value="never">永久有效</option>
+            <option value="24h">24 小时</option>
+            <option value="7d">7 天</option>
+            <option value="30d">30 天</option>
+            <option value="custom">自定义时间</option>
+          </select>
           <button type="button" class="ghost" @click="createShare()">生成链接</button>
+        </div>
+        <div v-if="expiryPreset === 'custom'" class="row">
+          <input v-model="customExpiresAt" type="datetime-local" aria-label="自定义过期时间" />
         </div>
 
         <div class="links">
           <div v-for="item in links" :key="item.id" class="link-row">
             <code>{{ item.share_url }}</code>
             <span v-if="item.has_password" class="pill">加密</span>
+            <span v-if="item.expires_at" class="pill" :class="{ rev: isExpired(item.expires_at) }">
+              {{ isExpired(item.expires_at) ? '已过期' : `${new Date(item.expires_at).toLocaleDateString()} 止` }}
+            </span>
             <span v-if="item.revoked_at" class="pill rev">已撤销</span>
             <button v-if="!item.revoked_at" type="button" class="mini" @click="copyText(`${origin}${item.share_url}`)"><Copy :size="12" /></button>
             <button v-if="!item.revoked_at" type="button" class="mini danger" @click="revoke(item.id)"><Trash2 :size="12" /></button>
@@ -220,6 +258,7 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .icon { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
 .row { display: flex; gap: 8px; }
 .row select, .row input { flex: 1; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
+.row .exp-sel { flex: 0 0 auto; max-width: 120px; }
 .vis-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .vis-card { text-align: left; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 10px; padding: 10px; cursor: pointer; display: grid; gap: 4px; }
 .vis-card.active { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-canvas)); }

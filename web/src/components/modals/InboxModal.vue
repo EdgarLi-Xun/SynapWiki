@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { FolderOutput, Inbox, Plus, Trash2, X } from 'lucide-vue-next'
+import { FolderOutput, ImagePlus, Inbox, Plus, Trash2, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 
 type InboxItem = {
@@ -24,6 +24,48 @@ const useAI = ref(true)
 const err = ref('')
 const msg = ref('')
 const busy = ref(false)
+const ocrBusy = ref(false)
+const ocrInputRef = ref<HTMLInputElement | null>(null)
+const quickTags = ['oom', 'k8s', 'bug', 'sql', 'idea', 'todo']
+
+function toggleQuickTag(tag: string) {
+  const tokens = tagsInput.value
+    .split(/[,，\s]+/)
+    .map((t) => t.replace(/^#/, '').trim())
+    .filter(Boolean)
+  if (tokens.includes(tag)) {
+    tagsInput.value = tokens.filter((t) => t !== tag).join(' ')
+  } else {
+    tagsInput.value = [...tokens, tag].join(' ')
+  }
+}
+
+async function onOCRUpload(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !props.spaceId || ocrBusy.value) return
+  ocrBusy.value = true
+  err.value = ''
+  msg.value = ''
+  try {
+    const form = new FormData()
+    form.set('file', file)
+    form.set('space_id', props.spaceId)
+    const up = await api<{ id: string; url: string }>('/api/v1/assets', { method: 'POST', body: form })
+    const ocr = await api<{ extracted_text: string }>(`/api/v1/assets/${up.id}/ocr`, { method: 'POST' })
+    const prefix = content.value.trim() ? `${content.value.trim()}\n\n` : ''
+    content.value = `${prefix}${ocr.extracted_text}`
+    if (!tagsInput.value.includes('ocr')) {
+      tagsInput.value = `${tagsInput.value.trim()} ocr`.trim()
+    }
+    msg.value = '截图 OCR 提取完成，确认后点击「记录」保存'
+  } catch (e) {
+    err.value = e instanceof ApiClientError ? e.message : '截图 OCR 识别失败（请确认已配置 VLM 视觉模型）'
+  } finally {
+    ocrBusy.value = false
+  }
+}
 
 async function load() {
   err.value = ''
@@ -114,8 +156,25 @@ watch(tagFilter, () => { if (props.open) void load() })
 
         <form class="capture" @submit.prevent="addItem">
           <textarea v-model="content" rows="2" placeholder="极速记录报错碎片、灵感或命令… (Ctrl+Enter 保存)" @keydown.ctrl.enter.prevent="addItem" />
+          <div class="quick-tags">
+            <button
+              v-for="qt in quickTags"
+              :key="qt"
+              type="button"
+              class="qt-chip"
+              :class="{ active: tagsInput.split(/[,，\s]+/).map((x) => x.replace(/^#/, '')).includes(qt) }"
+              @click="toggleQuickTag(qt)"
+            >
+              #{{ qt }}
+            </button>
+          </div>
           <div class="capture-row">
             <input v-model="tagsInput" placeholder="标签（空格或逗号分隔，如 redis oom）" />
+            <input ref="ocrInputRef" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="onOCRUpload" />
+            <button type="button" class="ghost-btn" :disabled="!spaceId || ocrBusy" title="上传报错截图并 OCR 提取文字" @click="ocrInputRef?.click()">
+              <ImagePlus :size="14" />
+              {{ ocrBusy ? '识别中…' : '传图 OCR' }}
+            </button>
             <button type="submit" class="primary"><Plus :size="14" />记录</button>
           </div>
         </form>
@@ -172,6 +231,11 @@ textarea, input { border: 1px solid var(--border-subtle); background: var(--bg-c
 .icon { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
 .icon.danger { color: #f87171; }
 .primary { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 8px; background: var(--accent-primary); color: #fff; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+.ghost-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-canvas); color: var(--text-primary); padding: 6px 10px; cursor: pointer; font-size: 12px; }
+.ghost-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.quick-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.qt-chip { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-muted); border-radius: 999px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.qt-chip.active { border-color: var(--accent-primary); color: var(--accent-primary); background: var(--accent-soft); }
 .muted { color: var(--text-muted); font-size: 13px; margin: 0; }
 .err { color: #f87171; font-size: 12px; margin: 0; }
 .ok { color: var(--accent-success); font-size: 12px; margin: 0; }

@@ -158,7 +158,7 @@ onMounted(() => void load())
               {{ s }}
             </label>
           </div>
-          <small class="muted">v0.1 MCP 服务仅开放只读检索、读取文档与问答（需要 read 或 mcp 权限）。</small>
+          <small class="muted">MCP 服务暴露 6 个工具：只读工具（<code>kb_search</code> / <code>kb_read_document</code> / <code>kb_ask</code>，需 <code>read</code> 或 <code>mcp</code>）与写模式工具（<code>kb_create_doc</code> 需 <code>write</code>、<code>kb_inbox_add</code> 需 <code>inbox</code>、<code>kb_checkin</code> 需 <code>checkin</code>）。</small>
         </div>
         <div class="field">
           <span>限定空间（留空表示继承账号全部可访问空间）</span>

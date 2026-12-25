@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -78,12 +79,24 @@ type publicDoc struct {
 	PublishedAt *time.Time
 }
 
+var reBrandHex = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// sanitizeBrandAccent 仅放行严格 6 位十六进制颜色，防止 CSS 注入。
+func sanitizeBrandAccent(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if reBrandHex.MatchString(trimmed) {
+		return trimmed
+	}
+	return ""
+}
+
 type publicSpace struct {
 	ID          uuid.UUID
 	Slug        string
 	Name        string
 	Description string
 	DefaultView string
+	BrandAccent string
 }
 
 // SpaceRoutes 挂载 /p/{slug}/* 路由。
@@ -111,17 +124,19 @@ func (h *Handler) ShareRoutes() http.Handler {
 func (h *Handler) loadPublicSpace(r *http.Request, slug string) (publicSpace, bool) {
 	var sp publicSpace
 	var desc *string
+	var accent string
 	err := h.rt.Pool().QueryRow(r.Context(), `
-		SELECT id, slug, name, description, default_view
+		SELECT id, slug, name, description, default_view, COALESCE(settings->>'brand_accent', '')
 		FROM spaces
 		WHERE slug = $1 AND space_type = 'team' AND visibility = 'public'
-	`, slug).Scan(&sp.ID, &sp.Slug, &sp.Name, &desc, &sp.DefaultView)
+	`, slug).Scan(&sp.ID, &sp.Slug, &sp.Name, &desc, &sp.DefaultView, &accent)
 	if err != nil {
 		return publicSpace{}, false
 	}
 	if desc != nil {
 		sp.Description = *desc
 	}
+	sp.BrandAccent = sanitizeBrandAccent(accent)
 	return sp, true
 }
 
@@ -259,30 +274,27 @@ func (h *Handler) ServeBlogIndex(w http.ResponseWriter, r *http.Request) {
 			ReadMinutes: estimateReadMinutes(body),
 		})
 	}
-	renderTemplate(w, blogTmpl, map[string]any{"Space": sp, "Posts": posts})
+	renderTemplate(w, blogTmpl, map[string]any{"Space": sp, "Posts": posts, "AccentCSS": accentStyle(sp.BrandAccent)})
 }
 
-var blogTmpl = template.Must(template.New("blog").Parse(`<!doctype html>
-<html lang="zh-CN" data-mode="dark" data-preset="midnight">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Space.Name}} · 技术博客</title>
-<style>
-body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0b1020;color:#e5e7eb;line-height:1.7}
-main{max-width:820px;margin:0 auto;padding:36px 20px}
-a{color:#60a5fa;text-decoration:none}
-.post{background:#121a30;border:1px solid rgba(148,163,184,.2);border-radius:12px;padding:18px;margin-bottom:14px}
-.meta{color:#94a3b8;font-size:12px;margin:6px 0}
-</style></head>
-<body><main>
-<p><a href="/p/{{.Space.Slug}}">← 返回 {{.Space.Name}}</a> · <a href="/p/{{.Space.Slug}}/rss.xml">RSS</a> · <a href="/p/{{.Space.Slug}}/atom.xml">Atom</a></p>
-<h1>{{.Space.Name}} · 技术博客专栏</h1>
+func accentStyle(hexColor string) template.CSS {
+	safe := sanitizeBrandAccent(hexColor)
+	if safe == "" {
+		return ""
+	}
+	return template.CSS(":root,html[data-mode=dark],html[data-mode=light]{--accent:" + safe + "}")
+}
+
+var blogTmpl = template.Must(template.New("blog").Parse(baseStyleAndHead + `<title>{{.Space.Name}} · 技术博客</title>{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
+<header><a href="/p/{{.Space.Slug}}">← {{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/rss.xml">RSS</a><a class="pill-lite" href="/p/{{.Space.Slug}}/atom.xml">Atom</a>` + modeToggleBtn + `</header>
+<main><h1>{{.Space.Name}} · 技术博客专栏</h1>
 {{range .Posts}}
-<article class="post">
+<article class="post-card">
   <h2><a href="/p/{{$.Space.Slug}}/{{.Slug}}">{{.Title}}</a></h2>
-  <p class="meta">{{if .Date}}{{.Date}} · {{end}}约 {{.ReadMinutes}} 分钟阅读</p>
+  <p class="muted">{{if .Date}}{{.Date}} · {{end}}约 {{.ReadMinutes}} 分钟阅读</p>
   <p>{{.Excerpt}}</p>
 </article>
-{{else}}<p class="meta">暂无已发布的公开博客文章。</p>{{end}}
+{{else}}<p class="muted">暂无已发布的公开博客文章。</p>{{end}}
 </main></body></html>`))
 
 func (h *Handler) ServeLLMsFullTxt(w http.ResponseWriter, r *http.Request) {
@@ -373,10 +385,11 @@ func (h *Handler) ServeSpaceIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := map[string]any{
-		"Space": sp,
-		"Docs":  docs,
-		"FAQs":  faqs,
-		"IsFAQ": sp.DefaultView == "faq",
+		"Space":     sp,
+		"Docs":      docs,
+		"FAQs":      faqs,
+		"IsFAQ":     sp.DefaultView == "faq",
+		"AccentCSS": accentStyle(sp.BrandAccent),
 	}
 	renderTemplate(w, indexTmpl, data)
 }
@@ -405,10 +418,11 @@ func (h *Handler) ServeDoc(w http.ResponseWriter, r *http.Request) {
 	docs, _ := h.loadPublicDocs(r, sp.ID)
 	_, _, body := chunker.ParseFrontmatter(d.ContentMd)
 	data := map[string]any{
-		"Space": sp,
-		"Doc":   d,
-		"Docs":  docs,
-		"Body":  h.renderMD(body, sp.Slug),
+		"Space":     sp,
+		"Doc":       d,
+		"Docs":      docs,
+		"Body":      h.renderMD(body, sp.Slug),
+		"AccentCSS": accentStyle(sp.BrandAccent),
 	}
 	renderTemplate(w, docTmpl, data)
 }
@@ -482,7 +496,9 @@ func min(a, b int) int {
 	return b
 }
 
-const baseStyleAndHead = `<!DOCTYPE html><html lang="zh-CN" data-mode="dark" data-preset="midnight"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+const modeToggleBtn = `<button type="button" class="mode-btn" onclick="var r=document.documentElement;var n=r.dataset.mode==='light'?'dark':'light';r.dataset.mode=n;document.cookie='mode='+n+';path=/;max-age=31536000;samesite=lax'">亮/暗</button>`
+
+const baseStyleAndHead = `<!DOCTYPE html><html lang="zh-CN" data-mode="dark" data-preset="midnight"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <script>(function(){try{var c=document.cookie.match(/(?:^|; )mode=([^;]*)/);var p=document.cookie.match(/(?:^|; )preset=([^;]*)/);var m=(c&&decodeURIComponent(c[1]))||'dark';if(m==='system'){m=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'}document.documentElement.dataset.mode=m==='light'?'light':'dark';document.documentElement.dataset.preset=(p&&decodeURIComponent(p[1]))||'midnight'}catch(e){}})();</script>
 <style>
 :root,html[data-mode=dark]{--bg:#0f141e;--surface:#161d2b;--border:#2a3548;--text:#e2e8f0;--muted:#94a3b8;--accent:#3b82f6}
@@ -493,28 +509,30 @@ header a{color:var(--text);text-decoration:none;font-weight:600}
 main{max-width:900px;margin:28px auto;padding:0 20px}
 pre{background:var(--surface);border:1px solid var(--border);padding:12px;border-radius:8px;overflow-x:auto}
 table{border-collapse:collapse;display:block;overflow-x:auto}th,td{border:1px solid var(--border);padding:6px 10px}
-.list a{display:block;padding:12px;margin:8px 0;background:var(--surface);border:1px solid var(--border);border-radius:10px;color:var(--text);text-decoration:none}
-.list a:hover{border-color:var(--accent)}
+.list a,.post-card{display:block;padding:14px 16px;margin:10px 0;background:var(--surface);border:1px solid var(--border);border-radius:10px;color:var(--text);text-decoration:none}
+.list a:hover,.post-card:hover{border-color:var(--accent)}
+.post-card h2{margin:0 0 6px;font-size:18px}.post-card h2 a{color:var(--accent);text-decoration:none}
 details{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin:10px 0}
-.muted{color:var(--muted);font-size:13px}.pill{margin-left:auto;font-size:12px;color:var(--accent);text-decoration:none}
+.muted{color:var(--muted);font-size:13px}.pill{margin-left:auto;font-size:12px;color:var(--accent);text-decoration:none}.pill-lite{font-size:12px;color:var(--accent);text-decoration:none}
+.mode-btn{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}
 img{max-width:100%;border-radius:8px}
 button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
 input{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;width:100%;box-sizing:border-box}
 </style>`
 
-var indexTmpl = template.Must(template.New("index").Parse(baseStyleAndHead + `<title>{{.Space.Name}} - SynapWiki</title></head><body>
-<header><a href="/p/{{.Space.Slug}}">{{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/llms.txt">/llms.txt</a></header>
+var indexTmpl = template.Must(template.New("index").Parse(baseStyleAndHead + `<title>{{.Space.Name}} - SynapWiki</title>{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
+<header><a href="/p/{{.Space.Slug}}">{{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/blog">博客</a><a class="pill-lite" href="/p/{{.Space.Slug}}/llms.txt">/llms.txt</a>` + modeToggleBtn + `</header>
 <main><h1>{{.Space.Name}}</h1>{{if .Space.Description}}<p class="muted">{{.Space.Description}}</p>{{end}}
 {{if .IsFAQ}}{{range .FAQs}}<details><summary><strong>{{.Title}}</strong></summary>{{.Body}}</details>{{end}}
 {{else}}<div class="list">{{range .Docs}}<a href="/p/{{$.Space.Slug}}/{{.Slug}}"><strong>{{.Title}}</strong> <span class="muted">· {{.DocType}}</span></a>{{else}}<p class="muted">暂无已发布公开文档。</p>{{end}}</div>{{end}}
 </main></body></html>`))
 
-var docTmpl = template.Must(template.New("doc").Parse(baseStyleAndHead + `<title>{{.Doc.Title}} - {{.Space.Name}}</title><meta name="description" content="{{.Doc.Title}}"></head><body>
-<header><a href="/p/{{.Space.Slug}}">← {{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/llms-full.txt">/llms-full.txt</a></header>
+var docTmpl = template.Must(template.New("doc").Parse(baseStyleAndHead + `<title>{{.Doc.Title}} - {{.Space.Name}}</title><meta name="description" content="{{.Doc.Title}}">{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
+<header><a href="/p/{{.Space.Slug}}">← {{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/llms-full.txt">/llms-full.txt</a>` + modeToggleBtn + `</header>
 <main><article><h1>{{.Doc.Title}}</h1>{{.Body}}</article></main></body></html>`))
 
 var shareTmpl = template.Must(template.New("share").Parse(baseStyleAndHead + `<title>{{.Title}} - SynapWiki 分享</title></head><body>
-<header><strong>SynapWiki 分享</strong></header><main><article><h1>{{.Title}}</h1>{{.Body}}</article></main></body></html>`))
+<header><strong>SynapWiki 分享</strong><span style="margin-left:auto"></span>` + modeToggleBtn + `</header><main><article><h1>{{.Title}}</h1>{{.Body}}</article></main></body></html>`))
 
 var passwordTmpl = template.Must(template.New("pwd").Parse(baseStyleAndHead + `<title>需要访问密码 - SynapWiki</title></head><body>
 <header><strong>SynapWiki 加密分享</strong></header>

@@ -226,7 +226,10 @@ async function submitRestore() {
 <template>
   <main class="page">
     <section class="card">
-      <p class="eyebrow">初始化</p>
+      <div class="brand">
+        <img class="brand-icon" src="/synapwiki-icon.png" alt="SynapWiki" width="32" height="32" />
+        <p class="eyebrow">初始化</p>
+      </div>
       <h1>欢迎使用 SynapWiki</h1>
       <div class="tabs">
         <button type="button" :class="{ active: tab === 'init' }" @click="tab = 'init'">从零开始</button>
@@ -331,7 +334,9 @@ async function submitRestore() {
     var(--bg-canvas);
 }
 .card { width: min(720px, 100%); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 28px; box-shadow: var(--shadow-lg); }
-.eyebrow { color: var(--accent-primary); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.brand-icon { width: 32px; height: 32px; display: block; object-fit: contain; flex-shrink: 0; }
+.eyebrow { margin: 0; color: var(--accent-primary); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; }
 h1 { margin: 8px 0 16px; }
 .tabs, .actions { display: flex; gap: 8px; margin-bottom: 16px; }
 .form { display: grid; gap: 12px; }

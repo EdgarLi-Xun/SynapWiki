@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { BookOpen, Bot, Download, FileCode2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, ListTree, Map, Menu, Moon, Plus, RefreshCw, Search, Settings, Share2, ShieldAlert, Sparkles, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
+import { BookOpen, Bot, Download, FileCode2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, ListTree, Map, Menu, Moon, Plus, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Table2, Terminal, Upload, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
@@ -102,6 +102,12 @@ const shareTargetVisibility = computed(() =>
   shareTarget.value === 'document' ? current.value?.visibility : spaces.current?.visibility,
 )
 const toc = computed(() => extractToc(splitFrontmatter(draft.value).body))
+const fmEntries = computed(() => {
+  const fm = splitFrontmatter(draft.value).frontmatter
+  return Object.entries(fm)
+    .filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '' && !(Array.isArray(v) && v.length === 0))
+    .map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : String(v)] as [string, string])
+})
 const modelBadge = computed(() => {
   const hasChat = modelList.value.some((m) => m.model_type === 'chat')
   const hasEmbed = modelList.value.some((m) => m.model_type === 'embedding')
@@ -672,7 +678,7 @@ async function createInvite() {
         <Menu v-else :size="16" />
       </button>
       <div class="brand">
-        <span class="brand-mark"><Sparkles :size="14" /></span>
+        <img class="brand-mark" src="/synapwiki-icon.png" alt="SynapWiki" width="26" height="26" />
         <strong class="logo">SynapWiki</strong>
       </div>
       <button type="button" class="search" @click="paletteOpen = true">
@@ -891,6 +897,15 @@ async function createInvite() {
               <span v-else>此文档已超过复审周期（应复审 {{ current.next_review_at ? new Date(current.next_review_at).toLocaleDateString() : '' }}），请核验内容。</span>
               <button type="button" class="meta-btn" @click="verifyFreshness">验证仍有效</button>
             </div>
+            <details v-if="fmEntries.length" class="fm-preview">
+              <summary>YAML Frontmatter 属性（{{ fmEntries.length }} 项）</summary>
+              <dl class="fm-grid">
+                <template v-for="[k, v] in fmEntries" :key="k">
+                  <dt>{{ k }}</dt>
+                  <dd>{{ v }}</dd>
+                </template>
+              </dl>
+            </details>
             <p v-if="current.index_error" class="index-error">索引提示：{{ current.index_error }}</p>
             <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" :space-id="current.space_id" @wikilink="openWikiLink" />
             <DocCollabSection :doc-id="current.id" @open-doc="openDoc" />
@@ -991,7 +1006,7 @@ async function createInvite() {
 .crumb-path { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 .crumb-current { color: var(--text-primary); font-weight: 600; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brand { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.brand-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--accent-soft); color: var(--accent-primary); border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent); display: inline-flex; align-items: center; justify-content: center; }
+.brand-mark { width: 26px; height: 26px; display: block; object-fit: contain; flex-shrink: 0; }
 .logo { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
 .search { flex: 1; max-width: 440px; height: 34px; display: flex; align-items: center; gap: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 0 10px 0 12px; min-width: 0; color: var(--text-muted); cursor: pointer; text-align: left; transition: border-color 0.14s ease; }
 .search:hover { border-color: var(--accent-primary); color: var(--text-secondary); }
@@ -1038,6 +1053,11 @@ async function createInvite() {
 .index-error { margin: 0 0 10px; font-size: 12px; color: var(--accent-warning); background: var(--accent-warning-soft); border-radius: 7px; padding: 6px 10px; }
 .freshness-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; font-size: 12px; color: var(--text-primary); background: var(--accent-warning-soft); border: 1px solid color-mix(in srgb, var(--accent-warning) 35%, transparent); border-left: 3px solid var(--accent-warning); border-radius: 8px; padding: 8px 12px; }
 .tag { background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--accent-primary); border-radius: 5px; padding: 1px 7px; font-size: 11px; }
+.fm-preview { margin-bottom: 10px; border: 1px solid var(--border-subtle); background: var(--bg-surface); border-radius: 8px; padding: 8px 12px; font-size: 12px; }
+.fm-preview summary { cursor: pointer; color: var(--text-muted); font-weight: 500; user-select: none; }
+.fm-grid { margin: 8px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; }
+.fm-grid dt { color: var(--text-muted); font-family: monospace; }
+.fm-grid dd { margin: 0; color: var(--text-primary); word-break: break-word; }
 
 .body { display: grid; grid-template-columns: 256px minmax(0, 1fr) 364px; min-height: 0; position: relative; }
 .body.qa-collapsed { grid-template-columns: 256px minmax(0, 1fr) 40px; }

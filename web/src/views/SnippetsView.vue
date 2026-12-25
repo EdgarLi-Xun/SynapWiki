@@ -187,7 +187,13 @@ onMounted(() => void load())
               <input :value="varValues[sn.id]?.[v.name] ?? v.default" @input="setVar(sn.id, v.name, ($event.target as HTMLInputElement).value)" />
             </label>
           </div>
-          <pre><code>{{ rendered(sn) }}</code></pre>
+          <div class="cmd-preview">
+            <div class="cmd-preview-head">
+              <span>实时拼装命令预览</span>
+              <button type="button" class="cmd-copy" @click="copySnippet(sn)"><Copy :size="12" />一键复制</button>
+            </div>
+            <pre><code>{{ rendered(sn) }}</code></pre>
+          </div>
         </article>
       </div>
     </main>
@@ -210,7 +216,10 @@ input, select, textarea { border: 1px solid var(--border-subtle); background: va
 .card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 14px; display: grid; gap: 8px; }
 .grid { display: grid; gap: 12px; }
 .pill { margin-left: 6px; font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--bg-elevated); color: var(--text-muted); }
-pre { margin: 0; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px; overflow: auto; font-size: 13px; }
+.cmd-preview { border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, var(--border-subtle)); background: var(--bg-canvas); border-radius: 10px; overflow: hidden; }
+.cmd-preview-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--accent-primary) 8%, var(--bg-surface)); font-size: 11px; color: var(--text-muted); }
+.cmd-copy { display: inline-flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, var(--accent-primary) 40%, transparent); background: transparent; color: var(--accent-primary); border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.cmd-preview pre { margin: 0; border: 0; border-radius: 0; background: transparent; padding: 10px 12px; overflow: auto; font-size: 13px; }
 .primary, .ghost { display: inline-flex; align-items: center; gap: 5px; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; }
 .primary { border: 0; background: var(--accent-primary); color: #fff; }
 .ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); }

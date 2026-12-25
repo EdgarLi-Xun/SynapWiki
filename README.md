@@ -90,7 +90,7 @@ go run ./cmd/seed
 }
 ```
 
-当前暴露 3 个只读工具：`kb_search`、`kb_read_document`、`kb_ask`，严格遵守用户权限与 PAT `allowed_spaces` 边界。
+当前暴露 6 个工具：3 个只读工具（`kb_search`、`kb_read_document`、`kb_ask`）以及 3 个受 PAT `scopes` 管控的写模式工具（`kb_create_doc` 需 `write`、`kb_inbox_add` 需 `inbox`、`kb_checkin` 需 `checkin`），严格遵守用户权限与 PAT `allowed_spaces` 边界。
 
 ## 备份与恢复
 

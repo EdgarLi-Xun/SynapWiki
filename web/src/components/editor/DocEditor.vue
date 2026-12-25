@@ -39,8 +39,37 @@ const aiStreaming = ref(false)
 const aiResult = ref('')
 const aiError = ref('')
 const aiSelection = ref('')
+const aiActionChoice = ref('')
+const ocrInputRef = ref<HTMLInputElement | null>(null)
+const ocrBusy = ref(false)
 let aiRange: { from: number; to: number } | null = null
 let aiAbort: AbortController | null = null
+
+type AssistAction =
+  | 'polish'
+  | 'explain_code'
+  | 'summarize'
+  | 'to_faq'
+  | 'to_runbook'
+  | 'translate_en'
+  | 'translate_zh'
+  | 'gen_code'
+  | 'to_blog'
+  | 'gen_roadmap'
+  | 'quiz'
+  | 'review_report'
+
+const extraAIActions: { id: AssistAction; label: string }[] = [
+  { id: 'to_faq', label: '转排障 FAQ' },
+  { id: 'to_runbook', label: '转 Runbook 手册' },
+  { id: 'translate_en', label: '译为英文' },
+  { id: 'translate_zh', label: '译为中文' },
+  { id: 'gen_code', label: '生成示例代码' },
+  { id: 'to_blog', label: '脱敏转博客' },
+  { id: 'gen_roadmap', label: '生成学习路线图' },
+  { id: 'quiz', label: '出技术自测题' },
+  { id: 'review_report', label: '生成复盘报告' },
+]
 let sourceView: EditorView | null = null
 let syncing = false
 const themeCompartment = new Compartment()
@@ -327,7 +356,7 @@ function captureSelection(): string {
   return ''
 }
 
-async function runAssist(action: 'polish' | 'explain_code' | 'summarize') {
+async function runAssist(action: AssistAction) {
   const selected = captureSelection()
   if (!selected.trim()) {
     aiError.value = '请先在编辑器中选中需要处理的文字或代码块'
@@ -363,6 +392,40 @@ async function runAssist(action: 'polish' | 'explain_code' | 'summarize') {
   } finally {
     aiStreaming.value = false
     aiAbort = null
+  }
+}
+
+function onExtraAIChange() {
+  const act = aiActionChoice.value as AssistAction | ''
+  aiActionChoice.value = ''
+  if (act) void runAssist(act)
+}
+
+async function onOCRFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !props.spaceId || ocrBusy.value) return
+  ocrBusy.value = true
+  aiOpen.value = true
+  aiError.value = ''
+  aiResult.value = ''
+  try {
+    const form = new FormData()
+    form.set('file', file)
+    form.set('space_id', props.spaceId)
+    if (props.docId) form.set('document_id', props.docId)
+    const uploaded = await api<{ id: string; url: string }>('/api/v1/assets', { method: 'POST', body: form })
+    insertImage(uploaded.url)
+    const ocr = await api<{ extracted_text: string; indexed: boolean }>(`/api/v1/assets/${uploaded.id}/ocr`, { method: 'POST' })
+    const note = ocr.indexed ? '（已写入文档向量检索）' : '（识别完成）'
+    const block = `> **截图 OCR 提取**${note}\n>\n> ${ocr.extracted_text.split('\n').join('\n> ')}`
+    setBody(`${body.value}\n\n${block}\n`)
+    aiResult.value = ocr.extracted_text
+  } catch (err) {
+    aiError.value = err instanceof ApiClientError ? err.message : '图片上传或 VLM OCR 识别失败'
+  } finally {
+    ocrBusy.value = false
   }
 }
 
@@ -457,6 +520,20 @@ onBeforeUnmount(() => {
         <button type="button" class="ghost" title="选中内容后润色" @click="runAssist('polish')">AI 润色</button>
         <button type="button" class="ghost" title="选中代码或报错后解释" @click="runAssist('explain_code')">解释代码</button>
         <button type="button" class="ghost" title="选中内容后提炼摘要" @click="runAssist('summarize')">摘要</button>
+        <select v-model="aiActionChoice" class="ai-more" title="更多 AI 创作与伴学动作" @change="onExtraAIChange">
+          <option value="">更多 AI ▾</option>
+          <option v-for="a in extraAIActions" :key="a.id" :value="a.id">{{ a.label }}</option>
+        </select>
+        <input ref="ocrInputRef" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="onOCRFileChange" />
+        <button
+          type="button"
+          class="ghost"
+          :disabled="!spaceId || ocrBusy"
+          title="上传截图并调用 VLM 识别文字"
+          @click="ocrInputRef?.click()"
+        >
+          {{ ocrBusy ? 'OCR 中…' : '传图 OCR' }}
+        </button>
       </div>
       <span class="hint">Ctrl/Cmd+S 保存 · Ctrl/Cmd+Shift+M 切模式</span>
     </div>
@@ -571,7 +648,8 @@ onBeforeUnmount(() => {
 .slash { position: absolute; left: 16px; bottom: 16px; z-index: 5; display: grid; gap: 4px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 6px; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3); }
 .slash button { border: 0; background: transparent; color: var(--text-primary); text-align: left; padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
 .slash button:hover { background: var(--bg-elevated); }
-.ai-bar { display: inline-flex; gap: 4px; }
+.ai-bar { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.ai-more { border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-muted); border-radius: 6px; padding: 3px 6px; font-size: 11.5px; cursor: pointer; }
 .ai-popover { border: 1px solid color-mix(in srgb, var(--accent-primary) 45%, transparent); background: var(--bg-surface); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
 .ai-popover-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
 .ai-body { max-height: 260px; overflow: auto; }

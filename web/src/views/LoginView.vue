@@ -29,7 +29,7 @@ async function submit() {
 <template>
   <main class="page">
     <form class="card" @submit.prevent="submit">
-      <div class="brand"><strong>SynapWiki</strong><span class="badge">自托管 AI 知识库</span></div>
+      <div class="brand"><img class="brand-icon" src="/synapwiki-icon.png" alt="SynapWiki" width="28" height="28" /><strong>SynapWiki</strong><span class="badge">自托管 AI 知识库</span></div>
       <div class="auth-tabs">
         <RouterLink class="tab active" to="/login">账号登录</RouterLink>
         <RouterLink class="tab" to="/register">邀请注册</RouterLink>
@@ -59,6 +59,7 @@ async function submit() {
 }
 .card { width: min(440px, 100%); display: grid; gap: 12px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 28px; box-shadow: var(--shadow-lg); }
 .brand { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.brand-icon { width: 28px; height: 28px; display: block; object-fit: contain; flex-shrink: 0; }
 .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg-elevated); color: var(--text-muted); }
 .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; border-radius: 10px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); }
 .tab { text-align: center; text-decoration: none; font-size: 13px; color: var(--text-muted); padding: 7px; border-radius: 7px; }

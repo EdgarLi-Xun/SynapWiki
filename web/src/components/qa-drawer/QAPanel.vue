@@ -83,6 +83,7 @@ const conversations = ref<Conversation[]>([])
 const activeConvId = ref<string | null>(null)
 const messages = ref<MessageItem[]>([])
 const rightTab = ref<'chat' | 'inspector'>('chat')
+const inspectorExpanded = ref(false)
 const latestTrace = computed<DebugTrace | null>(() => {
   for (let i = messages.value.length - 1; i >= 0; i--) {
     const t = messages.value[i].debug_trace
@@ -380,7 +381,14 @@ onMounted(() => void loadConversations())
         </div>
       </div>
 
-      <div v-if="rightTab === 'inspector'" class="inspector">
+      <div v-if="rightTab === 'inspector'" class="inspector" :class="{ 'inspector-wide': inspectorExpanded }">
+        <div class="insp-head">
+          <strong>RAG 检索透视</strong>
+          <button type="button" class="insp-toggle" @click="inspectorExpanded = !inspectorExpanded">
+            <Maximize2 :size="12" />
+            {{ inspectorExpanded ? '收起全宽' : '展开全宽' }}
+          </button>
+        </div>
         <p v-if="!latestTrace" class="qa-empty">发起一次提问后，此处将展示 Query 召回模式、阈值截断统计与各候选分块的向量 / 词法 / RRF / Rerank 分数条。</p>
         <template v-else>
           <div class="insp-meta">
@@ -540,6 +548,9 @@ onMounted(() => void loadConversations())
 .win-btn { width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; text-decoration: none; }
 .win-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
 .inspector { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px; }
+.inspector.inspector-wide { position: fixed; inset: 48px 24px 24px 24px; z-index: 95; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 14px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5); padding: 20px; }
+.insp-head { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; }
+.insp-toggle { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 6px; padding: 3px 8px; font-size: 11px; cursor: pointer; }
 .insp-meta, .insp-card { background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: 9px; padding: 10px; display: grid; gap: 6px; font-size: 12px; }
 .insp-link { border: 0; background: transparent; color: var(--accent-primary); text-align: left; padding: 0; font-weight: 600; cursor: pointer; font-size: 12px; }
 .muted-small { font-size: 11px; color: var(--text-muted); }

@@ -61,7 +61,7 @@ Create a Personal Access Token (`sw_pat_...`) under **Settings → PAT Access To
 }
 ```
 
-Read-only tools exposed: `kb_search`, `kb_read_document`, `kb_ask`. All queries enforce user permissions and optional PAT `allowed_spaces`.
+Tools exposed: 3 read-only tools (`kb_search`, `kb_read_document`, `kb_ask`) and 3 scope-gated write tools (`kb_create_doc` requiring `write`, `kb_inbox_add` requiring `inbox`, `kb_checkin` requiring `checkin`). All calls enforce user permissions and optional PAT `allowed_spaces`.
 
 ## Backup & Restore
 
