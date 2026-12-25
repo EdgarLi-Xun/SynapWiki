@@ -114,7 +114,50 @@ const teamProgress = ref<TeamProgressItem[]>([])
 const heatmap = ref<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number } | null>(null)
 const displayMode = ref<'list' | 'graph' | 'timeline'>('list')
 const weeklyGoalMin = ref<number>(Number(localStorage.getItem('roadmap_weekly_goal_min') || 180) || 180)
+type HeatRangeWeeks = 12 | 26 | 52
+
+type HeatCell = {
+  date: string
+  weekday: string
+  level: 0 | 1 | 2 | 3 | 4
+  minutes: number
+  count: number
+  isFuture: boolean
+  isToday: boolean
+}
+
+type HeatWeek = {
+  index: number
+  monthLabel: string
+  cells: HeatCell[]
+}
+
+const heatRangeOptions: { weeks: HeatRangeWeeks; label: string }[] = [
+  { weeks: 12, label: '12周' },
+  { weeks: 26, label: '26周' },
+  { weeks: 52, label: '52周' },
+]
+
+const weekdayShortLabels = ['一', '', '三', '', '五', '', '']
+const weekdayNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+const heatLevelTitles: Record<0 | 1 | 2 | 3 | 4, string> = {
+  0: '0 分钟',
+  1: '1–29 分钟',
+  2: '30–59 分钟',
+  3: '60–119 分钟',
+  4: '120+ 分钟',
+}
+
+function formatLocalDate(dt: Date): string {
+  const y = dt.getFullYear()
+  const m = String(dt.getMonth() + 1).padStart(2, '0')
+  const d = String(dt.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
 const heatmapOpen = ref(false)
+const heatmapWeeks = ref<HeatRangeWeeks>(52)
+const hoveredHeatCell = ref<HeatCell | null>(null)
 const searchQuery = ref('')
 const statusFilter = ref<RoadmapStatusKey>('all')
 const createOpen = ref(false)
@@ -246,7 +289,7 @@ const thisWeekMinutes = computed(() => {
   const days = heatmap.value?.days ?? []
   const cutoff = new Date()
   cutoff.setDate(cutoff.getDate() - 6)
-  const cutKey = cutoff.toISOString().slice(0, 10)
+  const cutKey = formatLocalDate(cutoff)
   return days.filter((d) => d.date >= cutKey).reduce((acc, d) => acc + d.minutes, 0)
 })
 
@@ -311,19 +354,76 @@ const nodeSections = computed<NodeSectionGroup[]>(() => {
   return list
 })
 
-const heatCells = computed(() => {
-  const map = new Map((heatmap.value?.days ?? []).map((d) => [d.date, d.minutes]))
-  const cells: { date: string; level: number; minutes: number }[] = []
+const heatWeekGrid = computed<HeatWeek[]>(() => {
+  const map = new Map((heatmap.value?.days ?? []).map((d) => [d.date, d]))
   const now = new Date()
-  for (let i = 363; i >= 0; i--) {
-    const dt = new Date(now)
-    dt.setDate(now.getDate() - i)
-    const key = dt.toISOString().slice(0, 10)
-    const min = map.get(key) || 0
-    const level = min === 0 ? 0 : min < 30 ? 1 : min < 60 ? 2 : min < 120 ? 3 : 4
-    cells.push({ date: key, level, minutes: min })
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const todayKey = formatLocalDate(today)
+  const offsetFromMonday = (today.getDay() + 6) % 7
+  const currentMonday = new Date(today)
+  currentMonday.setDate(today.getDate() - offsetFromMonday)
+
+  const totalWeeks = heatmapWeeks.value
+  const startMonday = new Date(currentMonday)
+  startMonday.setDate(currentMonday.getDate() - (totalWeeks - 1) * 7)
+
+  const weeks: HeatWeek[] = []
+  let prevMonth = -1
+  let lastLabeledIdx = -99
+
+  for (let w = 0; w < totalWeeks; w++) {
+    const weekMonday = new Date(startMonday)
+    weekMonday.setDate(startMonday.getDate() + w * 7)
+    const month = weekMonday.getMonth()
+    let monthLabel = ''
+    if (month !== prevMonth) {
+      const nextMonday = new Date(weekMonday)
+      nextMonday.setDate(weekMonday.getDate() + 7)
+      const isEdgeOverlap = w === 0 && nextMonday.getMonth() !== month
+      if (!isEdgeOverlap && w - lastLabeledIdx >= 2) {
+        monthLabel = `${month + 1}月`
+        lastLabeledIdx = w
+      }
+      prevMonth = month
+    }
+
+    const cells: HeatCell[] = []
+    for (let d = 0; d < 7; d++) {
+      const dt = new Date(weekMonday)
+      dt.setDate(weekMonday.getDate() + d)
+      const key = formatLocalDate(dt)
+      const entry = map.get(key)
+      const minutes = entry?.minutes || 0
+      const count = entry?.count || 0
+      const level: 0 | 1 | 2 | 3 | 4 = minutes === 0 ? 0 : minutes < 30 ? 1 : minutes < 60 ? 2 : minutes < 120 ? 3 : 4
+      cells.push({
+        date: key,
+        weekday: weekdayNames[d],
+        level,
+        minutes,
+        count,
+        isFuture: dt > today,
+        isToday: key === todayKey,
+      })
+    }
+    weeks.push({ index: w, monthLabel, cells })
   }
-  return cells
+  return weeks
+})
+
+const heatmapStats = computed(() => {
+  let totalMinutes = 0
+  let activeDays = 0
+  let maxMinutes = 0
+  for (const w of heatWeekGrid.value) {
+    for (const c of w.cells) {
+      if (c.isFuture) continue
+      totalMinutes += c.minutes
+      if (c.minutes > 0 || c.count > 0) activeDays++
+      if (c.minutes > maxMinutes) maxMinutes = c.minutes
+    }
+  }
+  return { totalMinutes, activeDays, maxMinutes }
 })
 
 function sectionProgress(nodes: NodeView[]) {
@@ -739,30 +839,87 @@ onMounted(() => void loadList())
             </div>
           </div>
           <button type="button" class="rm-hm-toggle" @click="heatmapOpen = !heatmapOpen">
-            <span>{{ heatmapOpen ? '收起热力图' : '52 周热力图' }}</span>
+            <span>{{ heatmapOpen ? '收起热力图' : `${heatmapWeeks} 周热力图` }}</span>
             <ChevronDown :size="14" class="rm-hm-caret" :class="{ open: heatmapOpen }" />
           </button>
         </div>
         <div v-if="heatmapOpen" class="rm-hm-drawer">
-          <div class="rm-hm-scroll">
-            <div class="rm-hm-grid">
-              <div
-                v-for="c in heatCells"
-                :key="c.date"
-                class="rm-hm-cell"
-                :class="`lv-${c.level}`"
-                :title="`${c.date}: ${c.minutes} 分钟`"
-              />
+          <div class="rm-hm-head">
+            <div class="rm-hm-summary">
+              <span>近 {{ heatmapWeeks }} 周活跃 <strong>{{ heatmapStats.activeDays }}</strong> 天</span>
+              <span class="rm-stat-sep" />
+              <span>累计 <strong>{{ heatmapStats.totalMinutes }}</strong> 分钟</span>
+              <span class="rm-stat-sep" />
+              <span>单日最高 <strong>{{ heatmapStats.maxMinutes }}</strong> 分钟</span>
+            </div>
+            <div class="rm-seg" role="tablist" aria-label="热力图时间范围">
+              <button
+                v-for="opt in heatRangeOptions"
+                :key="opt.weeks"
+                type="button"
+                role="tab"
+                :aria-selected="heatmapWeeks === opt.weeks"
+                :class="{ active: heatmapWeeks === opt.weeks }"
+                @click="heatmapWeeks = opt.weeks; hoveredHeatCell = null"
+              >
+                {{ opt.label }}
+              </button>
             </div>
           </div>
-          <div class="rm-hm-legend">
-            <span>少</span>
-            <i class="rm-hm-cell lv-0" />
-            <i class="rm-hm-cell lv-1" />
-            <i class="rm-hm-cell lv-2" />
-            <i class="rm-hm-cell lv-3" />
-            <i class="rm-hm-cell lv-4" />
-            <span>多</span>
+
+          <div class="rm-hm-scroll" @mouseleave="hoveredHeatCell = null">
+            <div class="rm-hm-layout" :style="{ '--hm-weeks': heatmapWeeks }">
+              <div class="rm-hm-corner" aria-hidden="true" />
+              <div class="rm-hm-months" aria-hidden="true">
+                <span v-for="w in heatWeekGrid" :key="`m-${w.index}`" class="rm-hm-month">
+                  {{ w.monthLabel }}
+                </span>
+              </div>
+              <div class="rm-hm-weekdays" aria-hidden="true">
+                <span v-for="(lb, i) in weekdayShortLabels" :key="i">{{ lb }}</span>
+              </div>
+              <div class="rm-hm-weeks">
+                <div v-for="w in heatWeekGrid" :key="`w-${w.index}`" class="rm-hm-week">
+                  <button
+                    v-for="c in w.cells"
+                    :key="c.date"
+                    type="button"
+                    class="rm-hm-cell"
+                    :class="[`lv-${c.level}`, { 'is-future': c.isFuture, 'is-today': c.isToday }]"
+                    :tabindex="c.isFuture ? -1 : 0"
+                    :aria-hidden="c.isFuture ? 'true' : undefined"
+                    :aria-label="c.isFuture ? undefined : `${c.date} ${c.weekday} ${c.minutes} 分钟`"
+                    @mouseenter="!c.isFuture && (hoveredHeatCell = c)"
+                    @focus="!c.isFuture && (hoveredHeatCell = c)"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rm-hm-foot">
+            <span class="rm-hm-hover" :class="{ active: Boolean(hoveredHeatCell) }">
+              <template v-if="hoveredHeatCell">
+                <strong>{{ hoveredHeatCell.date }}</strong>（{{ hoveredHeatCell.weekday }}）·
+                <template v-if="hoveredHeatCell.minutes > 0">
+                  <span class="rm-hm-hover-val">{{ hoveredHeatCell.minutes }} 分钟</span>
+                  <template v-if="hoveredHeatCell.count > 1"> · {{ hoveredHeatCell.count }} 次打卡</template>
+                </template>
+                <template v-else>无打卡记录</template>
+              </template>
+              <template v-else>悬停或聚焦格子查看当日详情</template>
+            </span>
+            <div class="rm-hm-legend">
+              <span>少</span>
+              <i
+                v-for="lv in ([0, 1, 2, 3, 4] as const)"
+                :key="lv"
+                class="rm-hm-legend-cell"
+                :class="`lv-${lv}`"
+                :title="heatLevelTitles[lv]"
+              />
+              <span>多</span>
+            </div>
           </div>
         </div>
       </section>
@@ -1610,63 +1767,220 @@ onMounted(() => void loadList())
 }
 
 .rm-hm-drawer {
-  padding-top: 12px;
+  padding-top: 14px;
   border-top: 1px solid var(--border-subtle);
   display: grid;
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
+}
+
+.rm-hm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.rm-hm-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rm-hm-summary strong {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .rm-hm-scroll {
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding: 2px 2px 4px;
 }
 
-.rm-hm-grid {
+.rm-hm-layout {
   display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(7, 11px);
-  grid-auto-columns: 11px;
-  gap: 3px;
-  width: max-content;
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 6px;
+  align-items: start;
+  width: 100%;
+  max-width: calc(var(--hm-weeks) * 23px + 28px);
+  min-width: calc(var(--hm-weeks) * 13px + 28px);
+}
+
+.rm-hm-corner {
+  grid-column: 1;
+  grid-row: 1;
+  height: 15px;
+}
+
+.rm-hm-months {
+  grid-column: 2;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: repeat(var(--hm-weeks), minmax(0, 1fr));
+  column-gap: 3px;
+  height: 15px;
+  align-items: end;
+}
+
+.rm-hm-month {
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: visible;
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-hm-weekdays {
+  grid-column: 1;
+  grid-row: 2;
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  row-gap: 3px;
+  align-self: stretch;
+  align-items: center;
+  justify-items: end;
+  padding-right: 1px;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.rm-hm-weeks {
+  grid-column: 2;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: repeat(var(--hm-weeks), minmax(0, 1fr));
+  column-gap: 3px;
+}
+
+.rm-hm-week {
+  display: grid;
+  grid-template-rows: repeat(7, auto);
+  row-gap: 3px;
+  min-width: 0;
 }
 
 .rm-hm-cell {
+  position: relative;
   display: block;
-  width: 11px;
-  height: 11px;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--border-subtle) 42%, var(--bg-canvas));
-  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+  background: var(--bg-elevated);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 5%, transparent);
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 
-.rm-hm-cell.lv-1 {
-  background: color-mix(in srgb, var(--accent-success) 32%, var(--bg-surface));
-  border-color: color-mix(in srgb, var(--accent-success) 38%, transparent);
+.rm-hm-cell.is-future {
+  visibility: hidden;
+  pointer-events: none;
 }
 
-.rm-hm-cell.lv-2 {
-  background: color-mix(in srgb, var(--accent-success) 56%, var(--bg-surface));
-  border-color: color-mix(in srgb, var(--accent-success) 58%, transparent);
+.rm-hm-cell.is-today {
+  outline: 1.5px solid var(--accent-primary);
+  outline-offset: 0;
+  z-index: 1;
 }
 
-.rm-hm-cell.lv-3 {
-  background: color-mix(in srgb, var(--accent-success) 80%, var(--bg-surface));
-  border-color: color-mix(in srgb, var(--accent-success) 82%, transparent);
+.rm-hm-cell:not(.is-future):hover,
+.rm-hm-cell:not(.is-future):focus-visible {
+  transform: scale(1.16);
+  z-index: 2;
+  box-shadow: 0 0 0 1.5px var(--border-strong);
 }
 
-.rm-hm-cell.lv-4 {
+.rm-hm-cell.lv-1:not(.is-future):hover,
+.rm-hm-cell.lv-2:not(.is-future):hover,
+.rm-hm-cell.lv-3:not(.is-future):hover,
+.rm-hm-cell.lv-4:not(.is-future):hover,
+.rm-hm-cell.lv-1:not(.is-future):focus-visible,
+.rm-hm-cell.lv-2:not(.is-future):focus-visible,
+.rm-hm-cell.lv-3:not(.is-future):focus-visible,
+.rm-hm-cell.lv-4:not(.is-future):focus-visible {
+  box-shadow: 0 0 0 1.5px var(--accent-success);
+}
+
+.rm-hm-cell.lv-1,
+.rm-hm-legend-cell.lv-1 {
+  background: color-mix(in srgb, var(--accent-success) 26%, var(--bg-elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-success) 22%, transparent);
+}
+
+.rm-hm-cell.lv-2,
+.rm-hm-legend-cell.lv-2 {
+  background: color-mix(in srgb, var(--accent-success) 50%, var(--bg-elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-success) 32%, transparent);
+}
+
+.rm-hm-cell.lv-3,
+.rm-hm-legend-cell.lv-3 {
+  background: color-mix(in srgb, var(--accent-success) 76%, var(--bg-elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-success) 42%, transparent);
+}
+
+.rm-hm-cell.lv-4,
+.rm-hm-legend-cell.lv-4 {
   background: var(--accent-success);
-  border-color: var(--accent-success);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-success) 60%, transparent);
+}
+
+.rm-hm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.rm-hm-hover {
+  min-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-hm-hover.active {
+  color: var(--text-secondary);
+}
+
+.rm-hm-hover strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.rm-hm-hover-val {
+  color: var(--accent-success);
+  font-weight: 600;
 }
 
 .rm-hm-legend {
   display: inline-flex;
   align-items: center;
-  justify-self: end;
   gap: 4px;
   font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.rm-hm-legend-cell {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 5%, transparent);
 }
 
 /* 筛选条与分段控件 */
