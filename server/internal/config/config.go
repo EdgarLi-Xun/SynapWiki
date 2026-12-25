@@ -29,9 +29,10 @@ type Config struct {
 	SetupToken      string
 	AccessTokenTTL  time.Duration
 	RefreshTokenTTL time.Duration
-	CookieSecure    bool
-	MigrateOnStart  bool
-	WorkerConcurrency int
+	CookieSecure        bool
+	MigrateOnStart      bool
+	WorkerConcurrency   int
+	DisableRegistration bool
 }
 
 // Load 读取环境变量与可选 config.json，DATABASE_URL 不再作为启动必填项。
@@ -45,9 +46,10 @@ func Load() (Config, error) {
 		SetupToken:        strings.TrimSpace(os.Getenv("SETUP_TOKEN")),
 		AccessTokenTTL:    durationEnv("JWT_ACCESS_TTL", 15*time.Minute),
 		RefreshTokenTTL:   durationEnv("JWT_REFRESH_TTL", 7*24*time.Hour),
-		CookieSecure:      boolEnv("COOKIE_SECURE", false),
-		MigrateOnStart:    boolEnv("MIGRATE_ON_START", true),
-		WorkerConcurrency: intEnv("WORKER_CONCURRENCY", 2),
+		CookieSecure:        boolEnv("COOKIE_SECURE", false),
+		MigrateOnStart:      boolEnv("MIGRATE_ON_START", true),
+		WorkerConcurrency:   intEnv("WORKER_CONCURRENCY", 2),
+		DisableRegistration: boolEnv("DISABLE_REGISTRATION", false),
 	}
 
 	if len(cfg.JWTSecret) < 32 {

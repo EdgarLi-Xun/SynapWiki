@@ -20,6 +20,7 @@ const (
 // ExportTables 严格按外键依赖顺序列出可导出表（排除 river_job 等队列运行表）。
 var ExportTables = []string{
 	"users",
+	"system_settings",
 	"spaces",
 	"space_members",
 	"user_invites",

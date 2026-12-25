@@ -59,11 +59,24 @@ func (h *Handler) SetupStatus(w http.ResponseWriter, r *http.Request) {
 		configured = h.rt.IsReady()
 		tokenRequired = h.rt.SetupTokenRequired()
 	}
+	registrationMode := RegistrationModeInviteOnly
+	registrationLocked := false
+	if h.svc != nil {
+		mode, locked, err := h.svc.GetRegistrationStatus(r.Context())
+		if err != nil {
+			httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "无法读取注册策略")
+			return
+		}
+		registrationMode = mode
+		registrationLocked = locked
+	}
 	httpx.Data(w, http.StatusOK, map[string]any{
 		"db_configured":        configured,
 		"db_source":            source,
 		"initialized":          initialized,
 		"setup_token_required": tokenRequired,
+		"registration_mode":    registrationMode,
+		"registration_locked":  registrationLocked,
 	})
 }
 
@@ -253,6 +266,48 @@ func (h *Handler) DeleteInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// GetAuthSettings 返回注册策略配置（管理员）。
+func (h *Handler) GetAuthSettings(w http.ResponseWriter, r *http.Request) {
+	settings, err := h.svc.GetAuthSettings(r.Context())
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, settings)
+}
+
+// UpdateAuthSettings 更新注册策略配置（管理员）。
+func (h *Handler) UpdateAuthSettings(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		RegistrationMode string `json:"registration_mode"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	settings, err := h.svc.UpdateAuthSettings(r.Context(), input.RegistrationMode)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusOK, settings)
+}
+
+// CreateUser 由管理员直接创建用户（含独立个人私有空间）。
+func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
+	var input CreateUserInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体无效")
+		return
+	}
+	created, err := h.svc.CreateUserByAdmin(r.Context(), input)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	httpx.Data(w, http.StatusCreated, created)
 }
 
 // ListUsers 返回系统用户列表（管理员）。
@@ -522,6 +577,16 @@ func writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, r, http.StatusServiceUnavailable, "RUNTIME_NOT_READY", "请先完成数据库配置")
 	case errors.Is(err, ErrConflict):
 		httpx.Error(w, r, http.StatusConflict, "CONFLICT", "用户名或邮箱已存在")
+	case errors.Is(err, ErrPersonalSpaceConflict):
+		httpx.Error(w, r, http.StatusConflict, "CONFLICT", "默认个人空间标识已被占用，请更换用户名")
+	case errors.Is(err, ErrRegistrationDisabled):
+		httpx.Error(w, r, http.StatusForbidden, "REGISTRATION_DISABLED", "当前系统已禁止注册，请联系管理员创建账号")
+	case errors.Is(err, ErrRegistrationLocked):
+		httpx.Error(w, r, http.StatusConflict, "REGISTRATION_LOCKED", "当前已通过环境变量 DISABLE_REGISTRATION 锁定为禁止注册，无法在界面修改")
+	case errors.Is(err, ErrInvalidAuthSettings):
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_AUTH_SETTINGS", "注册模式取值无效（仅支持 disabled、invite_only 或 open）")
+	case errors.Is(err, ErrInvalidCreateUser):
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_USER", "用户信息无效（显示名 1~80 字，用户名 3~64 位字母/数字/._-，邮箱需合法，密码 8~128 位，角色仅支持 admin/member/viewer）")
 	default:
 		slog.Error("auth request error", "request_id", httpx.RequestIDFrom(r), "err", err)
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无效或操作失败")

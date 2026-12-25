@@ -30,9 +30,9 @@ async function submit() {
   <main class="page">
     <form class="card" @submit.prevent="submit">
       <div class="brand"><img class="brand-icon" src="/synapwiki-icon.png" alt="SynapWiki" width="28" height="28" /><strong>SynapWiki</strong><span class="badge">自托管 AI 知识库</span></div>
-      <div class="auth-tabs">
+      <div v-if="!auth.isRegistrationDisabled" class="auth-tabs">
         <RouterLink class="tab active" to="/login">账号登录</RouterLink>
-        <RouterLink class="tab" to="/register">邀请注册</RouterLink>
+        <RouterLink class="tab" to="/register">{{ auth.isOpenRegistration ? '账号注册' : '邀请注册' }}</RouterLink>
       </div>
       <h1>进入工作台</h1>
       <label>

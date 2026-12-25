@@ -124,7 +124,36 @@ func TestSetupStatusBootstrap(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	data, _ := body["data"].(map[string]any)
-	if data["db_configured"] != false || data["db_source"] != "none" || data["initialized"] != false {
+	if data["db_configured"] != false || data["db_source"] != "none" || data["initialized"] != false ||
+		data["registration_mode"] != "invite_only" || data["registration_locked"] != false {
+		t.Fatalf("payload = %#v", data)
+	}
+}
+
+func TestSetupStatusReflectsDisableRegistrationEnv(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Config{
+		JWTSecret:           "0123456789abcdef0123456789abcdef",
+		DatabaseSource:      config.SourceNone,
+		DataDir:             dir,
+		DisableRegistration: true,
+	}
+	rt := runtime.New(cfg)
+	h := auth.NewHandler(auth.NewService(rt, cfg), rt, false, 0, 0)
+	router := NewRouter(cfg, rt, Handlers{Auth: h})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/setup/status", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	data, _ := body["data"].(map[string]any)
+	if data["registration_mode"] != "disabled" || data["registration_locked"] != true {
 		t.Fatalf("payload = %#v", data)
 	}
 }
@@ -223,7 +252,10 @@ func TestUsersAndInvitesRoutesRequireAdmin(t *testing.T) {
 		body   string
 	}{
 		{http.MethodGet, "/api/v1/users", ""},
+		{http.MethodPost, "/api/v1/users", `{"email":"a@example.com","username":"alice","display_name":"Alice","password":"password123"}`},
 		{http.MethodPatch, "/api/v1/users/22222222-2222-2222-2222-222222222222", `{"global_role":"viewer"}`},
+		{http.MethodGet, "/api/v1/auth/settings", ""},
+		{http.MethodPatch, "/api/v1/auth/settings", `{"registration_mode":"disabled"}`},
 		{http.MethodGet, "/api/v1/auth/invites", ""},
 		{http.MethodDelete, "/api/v1/auth/invites/22222222-2222-2222-2222-222222222222", ""},
 	}

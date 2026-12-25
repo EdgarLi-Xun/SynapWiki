@@ -214,9 +214,12 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Get("/ai/usage", h.QA.UsageStats)
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireAdmin)
+					r.Get("/auth/settings", h.Auth.GetAuthSettings)
+					r.Patch("/auth/settings", h.Auth.UpdateAuthSettings)
 					r.Get("/auth/invites", h.Auth.ListInvites)
 					r.Delete("/auth/invites/{id}", h.Auth.DeleteInvite)
 					r.Get("/users", h.Auth.ListUsers)
+					r.Post("/users", h.Auth.CreateUser)
 					r.Patch("/users/{id}", h.Auth.UpdateUser)
 					r.Post("/models", h.Model.Create)
 					r.Patch("/models/{id}", h.Model.Update)

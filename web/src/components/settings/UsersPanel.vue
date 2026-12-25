@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Check, Copy, Link2, Pencil, RefreshCw, Search, Trash2, X } from 'lucide-vue-next'
+import { Check, Copy, Link2, Lock, Pencil, RefreshCw, Search, Trash2, UserPlus, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
-import { useAuthStore } from '../../stores/auth'
+import { useAuthStore, type RegistrationMode } from '../../stores/auth'
 import { confirmDialog } from '../ui/dialog'
 
 type ManagedUser = {
@@ -36,13 +36,32 @@ type CreatedInvite = {
   invite_url: string
 }
 
+type AuthSettings = {
+  registration_mode: RegistrationMode
+  stored_mode: RegistrationMode
+  locked_by_env: boolean
+}
+
 const auth = useAuthStore()
 
 const users = ref<ManagedUser[]>([])
 const invites = ref<InviteItem[]>([])
+const authSettings = ref<AuthSettings>({
+  registration_mode: 'invite_only',
+  stored_mode: 'invite_only',
+  locked_by_env: false,
+})
+const savingSettings = ref(false)
 const loading = ref(false)
 const err = ref('')
 const notice = ref('')
+
+const newUserEmail = ref('')
+const newUserUsername = ref('')
+const newUserDisplayName = ref('')
+const newUserPassword = ref('')
+const newUserRole = ref<'admin' | 'member' | 'viewer'>('member')
+const creatingUser = ref(false)
 
 const searchQuery = ref('')
 const inviteFilter = ref<'all' | 'active' | 'consumed' | 'expired'>('all')
@@ -68,8 +87,15 @@ const inviteStatusLabels: Record<string, string> = {
   expired: '已过期',
 }
 
+const registrationModeLabels: Record<RegistrationMode, string> = {
+  disabled: '已禁止注册',
+  invite_only: '仅邀请注册',
+  open: '允许自由注册',
+}
+
 const adminCount = computed(() => users.value.filter((u) => u.global_role === 'admin').length)
 const activeInviteCount = computed(() => invites.value.filter((i) => i.status === 'active').length)
+const registrationDisabled = computed(() => authSettings.value.registration_mode === 'disabled')
 
 const filteredUsers = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
@@ -92,12 +118,15 @@ async function loadAll() {
   loading.value = true
   err.value = ''
   try {
-    const [uList, iList] = await Promise.all([
+    const [uList, iList, settings] = await Promise.all([
       api<ManagedUser[]>('/api/v1/users'),
       api<InviteItem[]>('/api/v1/auth/invites'),
+      api<AuthSettings>('/api/v1/auth/settings'),
     ])
     users.value = uList
     invites.value = iList
+    authSettings.value = settings
+    auth.setRegistrationPolicy(settings.registration_mode, settings.locked_by_env)
   } catch (e) {
     err.value = e instanceof ApiClientError ? e.message : '加载用户与邀请数据失败'
   } finally {
@@ -124,6 +153,78 @@ async function copyText(text: string, label: string) {
     notice.value = `已复制${label}`
   } catch {
     err.value = `复制失败，请手动选中复制${label}`
+  }
+}
+
+async function updateRegistrationMode(nextMode: RegistrationMode) {
+  if (authSettings.value.locked_by_env || authSettings.value.registration_mode === nextMode) return
+  if (nextMode === 'disabled') {
+    const confirmed = await confirmDialog({
+      title: '切换为禁止注册',
+      message: '确认关闭公开与邀请注册，仅保留管理员直接创建用户？',
+      detail: '关闭后 /register 入口与注册接口将被拦截，未使用邀请链接暂不可消费；管理员仍可提前生成邀请链接并直接创建账号。',
+      confirmText: '确认禁止注册',
+      tone: 'warning',
+    })
+    if (!confirmed) return
+  } else if (nextMode === 'open') {
+    const confirmed = await confirmDialog({
+      title: '切换为允许自由注册',
+      message: '确认允许任何可访问本站点的人无需邀请码自助注册？',
+      detail: '自由注册账号默认赋予「访客（viewer）」角色并自动创建独立个人私有空间；填写有效邀请码时按邀请角色加入。',
+      confirmText: '确认开启',
+      tone: 'warning',
+    })
+    if (!confirmed) return
+  }
+  savingSettings.value = true
+  err.value = ''
+  notice.value = ''
+  try {
+    const updated = await api<AuthSettings>('/api/v1/auth/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ registration_mode: nextMode }),
+    })
+    authSettings.value = updated
+    auth.setRegistrationPolicy(updated.registration_mode, updated.locked_by_env)
+    notice.value = updated.registration_mode === 'disabled'
+      ? '已切换为禁止注册（仅管理员直接创建账号）'
+      : updated.registration_mode === 'open'
+        ? '已切换为允许自由注册（默认角色：访客 viewer）'
+        : '已切换为仅邀请注册'
+  } catch (e) {
+    err.value = e instanceof ApiClientError ? e.message : '更新注册策略失败'
+  } finally {
+    savingSettings.value = false
+  }
+}
+
+async function createUser() {
+  creatingUser.value = true
+  err.value = ''
+  notice.value = ''
+  try {
+    const created = await api<ManagedUser>('/api/v1/users', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: newUserEmail.value.trim(),
+        username: newUserUsername.value.trim(),
+        display_name: newUserDisplayName.value.trim(),
+        password: newUserPassword.value,
+        global_role: newUserRole.value,
+      }),
+    })
+    newUserEmail.value = ''
+    newUserUsername.value = ''
+    newUserDisplayName.value = ''
+    newUserPassword.value = ''
+    newUserRole.value = 'member'
+    notice.value = `已创建用户「${created.display_name}」（@${created.username}），并自动生成独立个人私有空间。`
+    users.value = await api<ManagedUser[]>('/api/v1/users')
+  } catch (e) {
+    err.value = e instanceof ApiClientError ? e.message : '创建用户失败'
+  } finally {
+    creatingUser.value = false
   }
 }
 
@@ -285,7 +386,98 @@ onMounted(() => void loadAll())
       </section>
 
       <section class="card">
+        <div class="section-head">
+          <strong>注册策略</strong>
+          <div class="title-line">
+            <span class="pill" :class="`mode-${authSettings.registration_mode}`">
+              {{ registrationModeLabels[authSettings.registration_mode] }}
+            </span>
+            <span v-if="authSettings.locked_by_env" class="pill locked">
+              <Lock :size="11" />
+              环境变量已锁定
+            </span>
+          </div>
+        </div>
+        <p class="muted">管理员可随时直接创建账号，并可在「禁止注册」「仅邀请注册」「允许自由注册」三种策略间切换。</p>
+        <p v-if="authSettings.locked_by_env" class="info-banner">
+          当前部署已通过环境变量 <code>DISABLE_REGISTRATION=true</code> 强制禁止注册，界面不可修改；如需调整请修改环境变量并重启服务。
+        </p>
+        <div class="mode-grid">
+          <button
+            type="button"
+            class="mode-card"
+            :class="{ active: authSettings.registration_mode === 'disabled' }"
+            :disabled="savingSettings || authSettings.locked_by_env"
+            @click="updateRegistrationMode('disabled')"
+          >
+            <strong>禁止注册（仅管理员创建）</strong>
+            <span>关闭 /register 入口与注册接口；仍可提前生成邀请链接，开启后恢复可用。</span>
+          </button>
+          <button
+            type="button"
+            class="mode-card"
+            :class="{ active: authSettings.registration_mode === 'invite_only' }"
+            :disabled="savingSettings || authSettings.locked_by_env"
+            @click="updateRegistrationMode('invite_only')"
+          >
+            <strong>仅邀请注册</strong>
+            <span>允许管理员直接创建账号，也允许受邀人凭有效邀请链接注册。</span>
+          </button>
+          <button
+            type="button"
+            class="mode-card"
+            :class="{ active: authSettings.registration_mode === 'open' }"
+            :disabled="savingSettings || authSettings.locked_by_env"
+            @click="updateRegistrationMode('open')"
+          >
+            <strong>允许自由注册</strong>
+            <span>无需邀请码即可自助注册，默认赋予访客（viewer）角色；填写邀请码时按邀请角色加入。</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="card">
+        <strong>直接创建用户</strong>
+        <p class="muted">无需邀请码，创建后自动分配独立个人私有空间（仅本人可见，Admin 亦不可越权访问）。</p>
+        <form class="create-user-form" @submit.prevent="createUser">
+          <label>
+            邮箱
+            <input v-model="newUserEmail" type="email" placeholder="alice@company.com" required />
+          </label>
+          <label>
+            用户名
+            <input v-model="newUserUsername" minlength="3" maxlength="64" placeholder="alice" required />
+          </label>
+          <label>
+            显示名
+            <input v-model="newUserDisplayName" maxlength="80" placeholder="Alice" required />
+          </label>
+          <label>
+            初始密码（8~128 位）
+            <input v-model="newUserPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required />
+          </label>
+          <label>
+            全局角色
+            <select v-model="newUserRole">
+              <option value="member">成员（可创建与编辑团队文档）</option>
+              <option value="viewer">访客（默认只读）</option>
+              <option value="admin">管理员（全局系统设置权限）</option>
+            </select>
+          </label>
+          <div class="form-submit-cell">
+            <button type="submit" class="primary" :disabled="creatingUser">
+              <UserPlus :size="14" />
+              {{ creatingUser ? '创建中…' : '创建用户' }}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
         <strong>邀请新成员</strong>
+        <p v-if="registrationDisabled" class="info-banner">
+          当前已禁止注册：你仍可提前生成邀请链接，但在恢复为「仅邀请注册」前受邀人暂无法完成注册。
+        </p>
         <form class="invite-form" @submit.prevent="createInvite">
           <label>
             注册后角色
@@ -435,6 +627,19 @@ h1 { margin: 0 0 6px; font-size: 22px; }
 .stat-label { font-size: 12px; color: var(--text-muted); }
 .stat-val { font-size: 22px; font-variant-numeric: tabular-nums; }
 .card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
+.mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.mode-card {
+  display: grid; gap: 4px; text-align: left;
+  border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary);
+  border-radius: 10px; padding: 12px; cursor: pointer; font-size: 13px;
+}
+.mode-card span { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+.mode-card:hover:not(:disabled) { border-color: var(--border-strong); }
+.mode-card.active { border-color: var(--accent-primary); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-primary); }
+.mode-card:disabled { opacity: 0.65; cursor: not-allowed; }
+.create-user-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: flex-end; }
+.create-user-form label { display: grid; gap: 5px; font-size: 12px; color: var(--text-muted); }
+.form-submit-cell { display: flex; align-items: flex-end; justify-content: flex-start; }
 .invite-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .invite-form label { display: grid; gap: 5px; font-size: 12px; color: var(--text-muted); min-width: 210px; flex: 1; }
 input, select {
@@ -467,6 +672,10 @@ input:focus, select:focus { outline: none; border-color: var(--accent-primary); 
 .pill.status-active { background: var(--accent-success-soft); color: var(--accent-success); font-weight: 600; }
 .pill.status-consumed { background: var(--accent-soft); color: var(--accent-primary); }
 .pill.status-expired { background: var(--bg-elevated); color: var(--text-muted); }
+.pill.status-disabled, .pill.mode-disabled { background: var(--accent-warning-soft); color: var(--accent-warning); font-weight: 600; }
+.pill.mode-invite_only { background: var(--accent-success-soft); color: var(--accent-success); font-weight: 600; }
+.pill.mode-open { background: var(--accent-soft); color: var(--accent-primary); font-weight: 600; }
+.pill.locked { display: inline-flex; align-items: center; gap: 4px; background: var(--bg-elevated); color: var(--text-primary); font-weight: 600; }
 .icon-btn { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 3px; border-radius: 5px; display: inline-flex; align-items: center; }
 .icon-btn:hover { color: var(--text-primary); background: var(--bg-elevated); }
 .info-banner, .err-banner, .ok-banner { margin: 0; border-radius: 8px; padding: 8px 12px; font-size: 13px; }
@@ -479,7 +688,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent-primary); 
 .ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); }
 .ghost.danger { color: var(--accent-danger); }
 @media (max-width: 640px) {
-  .stats-grid { grid-template-columns: 1fr; }
+  .stats-grid, .mode-grid, .create-user-form { grid-template-columns: 1fr; }
   .invite-form label { min-width: 0; width: 100%; }
   .search-box { width: 100%; min-width: 0; }
 }

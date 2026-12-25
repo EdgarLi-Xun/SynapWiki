@@ -28,6 +28,9 @@ async function submit() {
     })
     await router.push('/app')
   } catch (err) {
+    if (err instanceof ApiClientError && err.code === 'REGISTRATION_DISABLED') {
+      auth.setRegistrationPolicy('disabled', auth.registrationLocked)
+    }
     error.value = err instanceof ApiClientError ? err.message : '注册失败'
   } finally {
     submitting.value = false
@@ -39,19 +42,37 @@ async function submit() {
   <main class="page">
     <form class="card" @submit.prevent="submit">
       <div class="brand"><img class="brand-icon" src="/synapwiki-icon.png" alt="SynapWiki" width="28" height="28" /><strong>SynapWiki</strong><span class="badge">自托管 AI 知识库</span></div>
-      <div class="auth-tabs">
+      <div v-if="!auth.isRegistrationDisabled" class="auth-tabs">
         <RouterLink class="tab" to="/login">账号登录</RouterLink>
-        <RouterLink class="tab active" to="/register">邀请注册</RouterLink>
+        <RouterLink class="tab active" to="/register">{{ auth.isOpenRegistration ? '账号注册' : '邀请注册' }}</RouterLink>
       </div>
-      <h1>加入 SynapWiki</h1>
-      <p class="iso-tip">注册后将自动为你创建独立的<strong>个人私有空间</strong>（仅本人可见，Admin 亦不可越权访问或检索）。</p>
-      <label>邀请码<input v-model="invite" placeholder="粘贴管理员生成的邀请码" required /></label>
-      <label>邮箱<input v-model="email" type="email" required /></label>
-      <label>用户名<input v-model="username" required /></label>
-      <label>显示名<input v-model="displayName" required /></label>
-      <label>密码（至少 8 位）<input v-model="password" type="password" minlength="8" required /></label>
-      <p v-if="error" class="error">{{ error }}</p>
-      <button type="submit" :disabled="submitting">{{ submitting ? '注册中…' : '注册并进入工作台' }}</button>
+      <template v-if="auth.isRegistrationDisabled">
+        <h1>注册已关闭</h1>
+        <p class="disabled-tip">当前站点已禁止注册，仅允许管理员直接创建账号。如已有账号请返回登录。</p>
+        <p v-if="error" class="error">{{ error }}</p>
+        <RouterLink class="back-btn" to="/login">返回登录</RouterLink>
+      </template>
+      <template v-else>
+        <h1>加入 SynapWiki</h1>
+        <p class="iso-tip">
+          <template v-if="auth.isOpenRegistration">自由注册默认赋予<strong>访客（viewer）</strong>角色；若填写有效邀请码则按邀请角色加入。</template>
+          注册后将自动为你创建独立的<strong>个人私有空间</strong>（仅本人可见，Admin 亦不可越权访问或检索）。
+        </p>
+        <label>
+          {{ auth.isOpenRegistration ? '邀请码（选填）' : '邀请码' }}
+          <input
+            v-model="invite"
+            :placeholder="auth.isOpenRegistration ? '选填：填写管理员邀请码可按邀请角色加入' : '粘贴管理员生成的邀请码'"
+            :required="!auth.isOpenRegistration"
+          />
+        </label>
+        <label>邮箱<input v-model="email" type="email" required /></label>
+        <label>用户名<input v-model="username" minlength="3" maxlength="64" required /></label>
+        <label>显示名<input v-model="displayName" maxlength="80" required /></label>
+        <label>密码（8~128 位）<input v-model="password" type="password" minlength="8" maxlength="128" required /></label>
+        <p v-if="error" class="error">{{ error }}</p>
+        <button type="submit" :disabled="submitting">{{ submitting ? '注册中…' : '注册并进入工作台' }}</button>
+      </template>
     </form>
   </main>
 </template>
@@ -72,6 +93,8 @@ async function submit() {
 .tab { text-align: center; text-decoration: none; font-size: 13px; color: var(--text-muted); padding: 7px; border-radius: 7px; }
 .tab.active { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16); }
 .iso-tip { margin: 0; font-size: 12px; line-height: 1.5; color: var(--accent-success); background: color-mix(in srgb, var(--accent-success) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent-success) 35%, transparent); border-radius: 8px; padding: 8px 10px; }
+.disabled-tip { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-muted); background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px 12px; }
+.back-btn { display: block; text-align: center; text-decoration: none; border-radius: 8px; padding: 10px 12px; background: var(--accent-primary); color: #fff; font-weight: 600; font-size: 14px; }
 h1 { margin: 2px 0 4px; font-size: 20px; }
 label { display: grid; gap: 6px; color: var(--text-muted); font-size: 13px; }
 input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 10px 12px; }

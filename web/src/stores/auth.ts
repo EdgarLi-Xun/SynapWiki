@@ -13,11 +13,15 @@ export type AuthUser = {
   preferences: Record<string, unknown>
 }
 
+export type RegistrationMode = 'disabled' | 'invite_only' | 'open'
+
 export type SetupStatus = {
   db_configured: boolean
   db_source: 'env' | 'file' | 'none'
   initialized: boolean
   setup_token_required: boolean
+  registration_mode?: RegistrationMode
+  registration_locked?: boolean
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -26,11 +30,15 @@ export const useAuthStore = defineStore('auth', () => {
   const dbConfigured = ref<boolean | null>(null)
   const dbSource = ref<SetupStatus['db_source']>('none')
   const setupTokenRequired = ref(false)
+  const registrationMode = ref<RegistrationMode>('invite_only')
+  const registrationLocked = ref(false)
   const bootstrapError = ref('')
   const ready = ref(false)
 
   const isAuthenticated = computed(() => user.value !== null)
   const isAdmin = computed(() => user.value?.global_role === 'admin')
+  const isRegistrationDisabled = computed(() => registrationMode.value === 'disabled')
+  const isOpenRegistration = computed(() => registrationMode.value === 'open')
   const needsSetup = computed(() => !bootstrapError.value && (dbConfigured.value === false || initialized.value === false))
 
   async function loadSetupStatus() {
@@ -39,8 +47,19 @@ export const useAuthStore = defineStore('auth', () => {
     dbSource.value = data.db_source
     initialized.value = data.initialized
     setupTokenRequired.value = data.setup_token_required
+    if (data.registration_mode === 'disabled' || data.registration_mode === 'open') {
+      registrationMode.value = data.registration_mode
+    } else {
+      registrationMode.value = 'invite_only'
+    }
+    registrationLocked.value = Boolean(data.registration_locked)
     bootstrapError.value = ''
     return data
+  }
+
+  function setRegistrationPolicy(mode: RegistrationMode, locked = registrationLocked.value) {
+    registrationMode.value = mode
+    registrationLocked.value = locked
   }
 
   async function fetchMe() {
@@ -117,13 +136,18 @@ export const useAuthStore = defineStore('auth', () => {
     dbConfigured,
     dbSource,
     setupTokenRequired,
+    registrationMode,
+    registrationLocked,
     bootstrapError,
     ready,
     isAuthenticated,
     isAdmin,
+    isRegistrationDisabled,
+    isOpenRegistration,
     needsSetup,
     bootstrap,
     loadSetupStatus,
+    setRegistrationPolicy,
     fetchMe,
     setUser,
     login,

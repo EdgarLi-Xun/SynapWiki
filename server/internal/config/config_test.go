@@ -57,3 +57,30 @@ func TestWriteDatabaseURLPermissions(t *testing.T) {
 		t.Fatalf("perm = %o, want 0600", info.Mode().Perm())
 	}
 }
+
+func TestDisableRegistrationEnv(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("ENCRYPTION_KEY", "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
+	t.Setenv("DATA_DIR", dir)
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DISABLE_REGISTRATION", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load default: %v", err)
+	}
+	if cfg.DisableRegistration {
+		t.Fatal("expected DisableRegistration false by default")
+	}
+
+	t.Setenv("DISABLE_REGISTRATION", "true")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("load locked: %v", err)
+	}
+	if !cfg.DisableRegistration {
+		t.Fatal("expected DisableRegistration true when env is true")
+	}
+}

@@ -42,12 +42,21 @@ var (
 	ErrInvalidAvatar         = errors.New("invalid avatar")
 	ErrConflict              = errors.New("conflict")
 	ErrRuntimeNotReady       = errors.New("runtime not ready")
+	ErrRegistrationDisabled  = errors.New("registration disabled")
+	ErrRegistrationLocked    = errors.New("registration locked by env")
+	ErrInvalidAuthSettings   = errors.New("invalid auth settings")
+	ErrInvalidCreateUser     = errors.New("invalid create user input")
+	ErrPersonalSpaceConflict = errors.New("personal space slug conflict")
 )
 
 const (
-	MaxInviteTTL     = 30 * 24 * time.Hour
-	MaxAvatarBytes   = 2 << 20
-	MaxPasswordBytes = 128
+	MaxInviteTTL               = 30 * 24 * time.Hour
+	MaxAvatarBytes             = 2 << 20
+	MaxPasswordBytes           = 128
+	RegistrationModeInviteOnly = "invite_only"
+	RegistrationModeDisabled   = "disabled"
+	RegistrationModeOpen       = "open"
+	authSettingsKey            = "auth"
 )
 
 var (
@@ -69,6 +78,70 @@ type ManagedUser struct {
 type UpdateUserInput struct {
 	DisplayName *string `json:"display_name"`
 	GlobalRole  *string `json:"global_role"`
+}
+
+// CreateUserInput 是管理员直接创建用户的请求。
+type CreateUserInput struct {
+	Email       string `json:"email"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Password    string `json:"password"`
+	GlobalRole  string `json:"global_role"`
+}
+
+// AuthSettings 描述系统注册策略及其来源状态。
+type AuthSettings struct {
+	RegistrationMode string `json:"registration_mode"`
+	StoredMode       string `json:"stored_mode"`
+	LockedByEnv      bool   `json:"locked_by_env"`
+}
+
+// IsValidRegistrationMode 校验注册策略取值。
+func IsValidRegistrationMode(mode string) bool {
+	return mode == RegistrationModeInviteOnly || mode == RegistrationModeDisabled || mode == RegistrationModeOpen
+}
+
+// EffectiveRegistrationMode 计算受环境变量硬开关约束后的实际注册策略。
+func EffectiveRegistrationMode(storedMode string, envDisabled bool) string {
+	if envDisabled {
+		return RegistrationModeDisabled
+	}
+	if storedMode == RegistrationModeDisabled || storedMode == RegistrationModeOpen {
+		return storedMode
+	}
+	return RegistrationModeInviteOnly
+}
+
+// ValidateCreateUserInput 校验管理员直接创建用户的字段并规范化取值。
+func ValidateCreateUserInput(input CreateUserInput) (CreateUserInput, error) {
+	email := input.Email
+	username := input.Username
+	displayName := input.DisplayName
+	normName, normUsername, normEmail, err := ValidateProfileUpdate(UpdateProfileInput{
+		DisplayName: &displayName,
+		Username:    &username,
+		Email:       &email,
+	})
+	if err != nil || normName == nil || normUsername == nil || normEmail == nil {
+		return CreateUserInput{}, ErrInvalidCreateUser
+	}
+	if len(input.Password) < 8 || len(input.Password) > MaxPasswordBytes {
+		return CreateUserInput{}, ErrInvalidCreateUser
+	}
+	role := strings.TrimSpace(input.GlobalRole)
+	if role == "" {
+		role = "member"
+	}
+	if !IsValidGlobalRole(role) {
+		return CreateUserInput{}, ErrInvalidCreateUser
+	}
+	return CreateUserInput{
+		Email:       *normEmail,
+		Username:    *normUsername,
+		DisplayName: *normName,
+		Password:    input.Password,
+		GlobalRole:  role,
+	}, nil
 }
 
 // InviteItem 是邀请记录视图。
@@ -886,6 +959,138 @@ func (s *Service) UpdateUser(ctx context.Context, targetID uuid.UUID, input Upda
 	return current, nil
 }
 
+// GetRegistrationStatus 返回受环境变量硬开关约束后的注册策略与锁定状态。
+func (s *Service) GetRegistrationStatus(ctx context.Context) (mode string, locked bool, err error) {
+	if s.cfg.DisableRegistration {
+		return RegistrationModeDisabled, true, nil
+	}
+	if err := s.ensureReady(); err != nil {
+		return RegistrationModeInviteOnly, false, nil
+	}
+	stored, err := s.loadStoredRegistrationMode(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	return EffectiveRegistrationMode(stored, false), false, nil
+}
+
+// GetAuthSettings 返回系统注册策略详情（管理员）。
+func (s *Service) GetAuthSettings(ctx context.Context) (AuthSettings, error) {
+	if err := s.ensureReady(); err != nil {
+		return AuthSettings{}, err
+	}
+	stored, err := s.loadStoredRegistrationMode(ctx)
+	if err != nil {
+		return AuthSettings{}, err
+	}
+	return AuthSettings{
+		RegistrationMode: EffectiveRegistrationMode(stored, s.cfg.DisableRegistration),
+		StoredMode:       stored,
+		LockedByEnv:      s.cfg.DisableRegistration,
+	}, nil
+}
+
+// UpdateAuthSettings 更新数据库中的注册策略；环境变量锁定时拒绝修改。
+func (s *Service) UpdateAuthSettings(ctx context.Context, mode string) (AuthSettings, error) {
+	if err := s.ensureReady(); err != nil {
+		return AuthSettings{}, err
+	}
+	if s.cfg.DisableRegistration {
+		return AuthSettings{}, ErrRegistrationLocked
+	}
+	normalized := strings.TrimSpace(mode)
+	if !IsValidRegistrationMode(normalized) {
+		return AuthSettings{}, ErrInvalidAuthSettings
+	}
+	payload, err := json.Marshal(map[string]string{"registration_mode": normalized})
+	if err != nil {
+		return AuthSettings{}, err
+	}
+	if _, err := s.rt.Pool().Exec(ctx, `
+		INSERT INTO system_settings (key, value, updated_at)
+		VALUES ($1, $2::jsonb, now())
+		ON CONFLICT (key) DO UPDATE
+		SET value = EXCLUDED.value, updated_at = now()
+	`, authSettingsKey, payload); err != nil {
+		return AuthSettings{}, err
+	}
+	return AuthSettings{
+		RegistrationMode: normalized,
+		StoredMode:       normalized,
+		LockedByEnv:      false,
+	}, nil
+}
+
+func (s *Service) loadStoredRegistrationMode(ctx context.Context) (string, error) {
+	var raw []byte
+	err := s.rt.Pool().QueryRow(ctx, `SELECT value FROM system_settings WHERE key = $1`, authSettingsKey).Scan(&raw)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return RegistrationModeInviteOnly, nil
+		}
+		return "", err
+	}
+	var doc struct {
+		RegistrationMode string `json:"registration_mode"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", err
+	}
+	mode := strings.TrimSpace(doc.RegistrationMode)
+	if mode == "" {
+		return RegistrationModeInviteOnly, nil
+	}
+	if !IsValidRegistrationMode(mode) {
+		return "", fmt.Errorf("invalid stored registration_mode: %q", mode)
+	}
+	return mode, nil
+}
+
+// CreateUserByAdmin 由管理员直接创建用户及其独立个人私有空间。
+func (s *Service) CreateUserByAdmin(ctx context.Context, input CreateUserInput) (ManagedUser, error) {
+	if err := s.ensureReady(); err != nil {
+		return ManagedUser{}, err
+	}
+	normalized, err := ValidateCreateUserInput(input)
+	if err != nil {
+		return ManagedUser{}, err
+	}
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return ManagedUser{}, err
+	}
+	defer tx.Rollback(ctx)
+	q := s.q().WithTx(tx)
+
+	user, err := createUser(ctx, q, AdminInput{
+		Email:       normalized.Email,
+		Username:    normalized.Username,
+		DisplayName: normalized.DisplayName,
+		Password:    normalized.Password,
+	}, normalized.GlobalRole)
+	if err != nil {
+		return ManagedUser{}, err
+	}
+	if _, err := q.CreateSpace(ctx, dbgen.CreateSpaceParams{
+		Slug:        "personal-" + user.Username,
+		Name:        user.DisplayName + " 的空间",
+		SpaceType:   "personal",
+		DefaultView: "tech_doc",
+		Visibility:  "private",
+		OwnerID:     user.ID,
+		Settings:    []byte(`{}`),
+	}); err != nil {
+		if isUniqueViolation(err) {
+			return ManagedUser{}, ErrPersonalSpaceConflict
+		}
+		return ManagedUser{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ManagedUser{}, err
+	}
+	return toManagedUser(user), nil
+}
+
 // RegisterInput 是邀请注册请求。
 type RegisterInput struct {
 	Invite      string `json:"invite"`
@@ -895,10 +1100,21 @@ type RegisterInput struct {
 	Password    string `json:"password"`
 }
 
-// Register 消费邀请码并创建个人空间。
+// Register 依当前注册策略执行自由注册或邀请注册，并创建独立个人私有空间。
 func (s *Service) Register(ctx context.Context, input RegisterInput) (Session, error) {
 	if err := s.ensureReady(); err != nil {
 		return Session{}, err
+	}
+	mode, _, err := s.GetRegistrationStatus(ctx)
+	if err != nil {
+		return Session{}, err
+	}
+	if mode == RegistrationModeDisabled {
+		return Session{}, ErrRegistrationDisabled
+	}
+	inviteCode := strings.TrimSpace(input.Invite)
+	if mode == RegistrationModeOpen && inviteCode == "" {
+		return s.registerOpen(ctx, input)
 	}
 	if err := validateAdmin(AdminInput{
 		Email:       input.Email,
@@ -916,7 +1132,7 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (Session, e
 	defer tx.Rollback(ctx)
 	q := s.q().WithTx(tx)
 
-	invite, err := q.GetInviteByHash(ctx, crypto.SHA256Hex(strings.TrimSpace(input.Invite)))
+	invite, err := q.GetInviteByHash(ctx, crypto.SHA256Hex(inviteCode))
 	if err != nil {
 		return Session{}, ErrInviteInvalid
 	}
@@ -952,6 +1168,55 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (Session, e
 		OwnerID:     user.ID,
 		Settings:    []byte(`{}`),
 	}); err != nil {
+		return Session{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Session{}, err
+	}
+	return s.issueSession(user)
+}
+
+func (s *Service) registerOpen(ctx context.Context, input RegisterInput) (Session, error) {
+	// 自由注册固定赋予最低权限 viewer，忽略任何外部角色输入。
+	normalized, err := ValidateCreateUserInput(CreateUserInput{
+		Email:       input.Email,
+		Username:    input.Username,
+		DisplayName: input.DisplayName,
+		Password:    input.Password,
+		GlobalRole:  "viewer",
+	})
+	if err != nil {
+		return Session{}, err
+	}
+
+	tx, err := s.rt.Pool().Begin(ctx)
+	if err != nil {
+		return Session{}, err
+	}
+	defer tx.Rollback(ctx)
+	q := s.q().WithTx(tx)
+
+	user, err := createUser(ctx, q, AdminInput{
+		Email:       normalized.Email,
+		Username:    normalized.Username,
+		DisplayName: normalized.DisplayName,
+		Password:    normalized.Password,
+	}, "viewer")
+	if err != nil {
+		return Session{}, err
+	}
+	if _, err := q.CreateSpace(ctx, dbgen.CreateSpaceParams{
+		Slug:        "personal-" + user.Username,
+		Name:        user.DisplayName + " 的空间",
+		SpaceType:   "personal",
+		DefaultView: "tech_doc",
+		Visibility:  "private",
+		OwnerID:     user.ID,
+		Settings:    []byte(`{}`),
+	}); err != nil {
+		if isUniqueViolation(err) {
+			return Session{}, ErrPersonalSpaceConflict
+		}
 		return Session{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1037,6 +1302,17 @@ func validateAdmin(input AdminInput) error {
 		return fmt.Errorf("password must be at least 8 characters")
 	}
 	return nil
+}
+
+func toManagedUser(user dbgen.User) ManagedUser {
+	return ManagedUser{
+		ID:          user.ID,
+		Email:       user.Email,
+		Username:    user.Username,
+		DisplayName: user.DisplayName,
+		GlobalRole:  user.GlobalRole,
+		CreatedAt:   user.CreatedAt.Time,
+	}
 }
 
 func toPublicUser(user dbgen.User) PublicUser {
