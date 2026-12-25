@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/space"
@@ -15,12 +16,18 @@ import (
 
 // Handler 暴露文档 HTTP 接口。
 type Handler struct {
-	svc *Service
+	svc   *Service
+	audit *audit.Service
 }
 
 // NewHandler 创建文档处理器。
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// SetAudit 注入审计日志服务。
+func (h *Handler) SetAudit(svc *audit.Service) {
+	h.audit = svc
 }
 
 // Tree 返回空间目录树。
@@ -104,6 +111,14 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		writeDocError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "document",
+		Action:       "document.delete",
+		ResourceType: "document",
+		ResourceID:   id.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "删除文档",
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -125,6 +140,16 @@ func (h *Handler) Publish(w http.ResponseWriter, r *http.Request) {
 		writeDocError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "document",
+		Action:       "document.publish",
+		ResourceType: "document",
+		ResourceID:   doc.ID.String(),
+		ResourceName: doc.Title,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "发布文档 " + doc.Title,
+		Details:      map[string]any{"bypass_secret_scan": in.BypassSecretScan},
+	})
 	httpx.Data(w, http.StatusOK, doc)
 }
 
@@ -161,6 +186,15 @@ func (h *Handler) Verify(w http.ResponseWriter, r *http.Request) {
 		writeDocError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "document",
+		Action:       "document.verify",
+		ResourceType: "document",
+		ResourceID:   doc.ID.String(),
+		ResourceName: doc.Title,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "验证文档仍有效 " + doc.Title,
+	})
 	httpx.Data(w, http.StatusOK, doc)
 }
 
@@ -176,6 +210,15 @@ func (h *Handler) Deprecate(w http.ResponseWriter, r *http.Request) {
 		writeDocError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "document",
+		Action:       "document.deprecate",
+		ResourceType: "document",
+		ResourceID:   doc.ID.String(),
+		ResourceName: doc.Title,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "标记文档为已废弃 " + doc.Title,
+	})
 	httpx.Data(w, http.StatusOK, doc)
 }
 

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
@@ -35,11 +36,17 @@ type Service struct {
 	spaces *space.Service
 	docs   *doc.Service
 	store  storage.Store
+	audit  *audit.Service
 }
 
 // NewService 创建导出服务。
 func NewService(rt *runtime.Runtime, spaces *space.Service, docs *doc.Service, store storage.Store) *Service {
 	return &Service{rt: rt, spaces: spaces, docs: docs, store: store}
+}
+
+// SetAudit 注入审计日志服务。
+func (s *Service) SetAudit(svc *audit.Service) {
+	s.audit = svc
 }
 
 // ExportedFile 是下载响应元数据与内容。

@@ -5,7 +5,9 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -182,9 +184,11 @@ func (r *Runtime) Activate(ctx context.Context, databaseURL string) error {
 	r.mu.Unlock()
 
 	if err := activate(ctx, databaseURL); err != nil {
+		slog.Error("runtime activation failed", "err", err)
 		r.resetUnconfigured()
 		return err
 	}
+	slog.Info("runtime activated", "state", StateReady, "db_source", r.DatabaseSource())
 	return nil
 }
 
@@ -224,6 +228,7 @@ func (r *Runtime) SaveAndActivate(ctx context.Context, token, databaseURL string
 		return err
 	}
 	if err := config.WriteDatabaseURL(configPath, databaseURL, masterKey); err != nil {
+		slog.Error("write database config failed; rolling back runtime", "config_path", configPath, "err", err)
 		r.rollbackActivated()
 		return err
 	}
@@ -233,6 +238,7 @@ func (r *Runtime) SaveAndActivate(ctx context.Context, token, databaseURL string
 	r.setupToken = ""
 	r.state = StateReady
 	r.mu.Unlock()
+	slog.Info("database configured and runtime activated", "config_path", configPath, "db_source", config.SourceFile)
 	return nil
 }
 
@@ -254,15 +260,19 @@ func (r *Runtime) rollbackActivated() {
 }
 
 func (r *Runtime) activateLocked(ctx context.Context, databaseURL string) error {
+	start := time.Now()
 	if r.cfg.MigrateOnStart {
+		slog.Info("running database migrations")
 		if err := db.Migrate(databaseURL); err != nil {
 			return err
 		}
+		slog.Info("database migrations completed")
 	}
 	pool, err := db.Open(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
+	slog.Info("database pool connected")
 	if err := migrateRiver(ctx, pool); err != nil {
 		pool.Close()
 		return err
@@ -289,6 +299,7 @@ func (r *Runtime) activateLocked(ctx context.Context, databaseURL string) error 
 		pool.Close()
 		return err
 	}
+	slog.Info("river worker queue started", "concurrency", r.cfg.WorkerConcurrency, "duration_ms", time.Since(start).Milliseconds())
 
 	r.mu.Lock()
 	r.pool = pool
@@ -319,10 +330,15 @@ func (r *Runtime) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.river != nil {
-		_ = r.river.Stop(context.Background())
+		if err := r.river.Stop(context.Background()); err != nil {
+			slog.Warn("river worker stop error", "err", err)
+		} else {
+			slog.Info("river worker queue stopped")
+		}
 	}
 	if r.pool != nil {
 		r.pool.Close()
+		slog.Info("database pool closed")
 	}
 }
 

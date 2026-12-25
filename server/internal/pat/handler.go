@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/space"
@@ -15,12 +16,18 @@ import (
 
 // Handler 暴露 PAT 个人访问令牌管理接口。
 type Handler struct {
-	svc *Service
+	svc   *Service
+	audit *audit.Service
 }
 
 // NewHandler 创建 PAT 处理器。
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// SetAudit 注入审计日志服务。
+func (h *Handler) SetAudit(svc *audit.Service) {
+	h.audit = svc
 }
 
 func actorFrom(r *http.Request) space.Actor {
@@ -60,6 +67,16 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "security",
+		Action:       "pat.create",
+		ResourceType: "pat",
+		ResourceID:   res.ID.String(),
+		ResourceName: res.Name,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "创建个人访问令牌 " + res.Name,
+		Details:      map[string]any{"scopes": res.Scopes, "prefix": res.TokenPrefix},
+	})
 	httpx.Data(w, http.StatusCreated, res)
 }
 
@@ -80,5 +97,13 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "吊销令牌失败")
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "security",
+		Action:       "pat.delete",
+		ResourceType: "pat",
+		ResourceID:   id.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "吊销个人访问令牌",
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }

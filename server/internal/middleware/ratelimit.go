@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -78,8 +79,16 @@ func (l *RateLimiter) Limit(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		allowed, retry := l.Allow(ClientIP(r))
+		ip := ClientIP(r)
+		allowed, retry := l.Allow(ip)
 		if !allowed {
+			slog.Warn("rate limit exceeded",
+				"ip", ip,
+				"method", r.Method,
+				"path", r.URL.Path,
+				"retry_after_sec", retry,
+				"request_id", httpx.RequestIDFrom(r),
+			)
 			w.Header().Set("Retry-After", strconv.Itoa(retry))
 			httpx.Error(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后重试")
 			return

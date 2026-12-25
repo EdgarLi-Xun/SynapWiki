@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
@@ -58,11 +59,17 @@ type Service struct {
 	rt     *runtime.Runtime
 	spaces *space.Service
 	cfg    config.Config
+	audit  *audit.Service
 }
 
 // NewService 创建分享服务。
 func NewService(rt *runtime.Runtime, spaces *space.Service, cfg config.Config) *Service {
 	return &Service{rt: rt, spaces: spaces, cfg: cfg}
+}
+
+// SetAudit 注入审计日志服务。
+func (s *Service) SetAudit(svc *audit.Service) {
+	s.audit = svc
 }
 
 func (s *Service) List(ctx context.Context, actor space.Actor, targetType string, targetID uuid.UUID) ([]ShareLinkView, error) {
@@ -113,6 +120,19 @@ func (s *Service) Create(ctx context.Context, actor space.Actor, targetType stri
 			if res.HasBlockingFindings() {
 				if bypassSecretScan {
 					slog.Warn("share secret scan bypassed", "user_id", actor.ID, "doc_id", targetID, "finding_count", len(res.Findings))
+					aid := actor.ID
+					s.audit.Record(ctx, audit.Entry{
+						ActorID:      &aid,
+						ActorRole:    actor.GlobalRole,
+						Category:     "security",
+						Action:       "security.secret_scan_bypass",
+						ResourceType: "document",
+						ResourceID:   targetID.String(),
+						ResourceName: title,
+						Outcome:      audit.OutcomeSuccess,
+						Summary:      fmt.Sprintf("外链分享敏感信息扫描被审计放行（命中 %d 项）", len(res.Findings)),
+						Details:      map[string]any{"finding_count": len(res.Findings), "source": "share"},
+					})
 					_, _ = s.rt.Pool().Exec(ctx, `UPDATE documents SET secret_scan_state = 'bypassed' WHERE id = $1`, targetID)
 				} else {
 					_, _ = s.rt.Pool().Exec(ctx, `UPDATE documents SET secret_scan_state = 'warning' WHERE id = $1`, targetID)
@@ -246,12 +266,18 @@ func (s *Service) requireTargetWrite(ctx context.Context, actor space.Actor, tar
 // Handler 暴露分享链接管理与公开校验接口。
 type Handler struct {
 	svc          *Service
+	audit        *audit.Service
 	cookieSecure bool
 }
 
 // NewHandler 创建处理器。
 func NewHandler(svc *Service, cookieSecure bool) *Handler {
 	return &Handler{svc: svc, cookieSecure: cookieSecure}
+}
+
+// SetAudit 注入审计日志服务。
+func (h *Handler) SetAudit(svc *audit.Service) {
+	h.audit = svc
 }
 
 func actorFrom(r *http.Request) space.Actor {
@@ -292,6 +318,21 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "integration",
+		Action:       "share.create",
+		ResourceType: "share_link",
+		ResourceID:   item.ID.String(),
+		ResourceName: item.TargetType + ":" + item.TargetID.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "创建外链分享",
+		Details: map[string]any{
+			"target_type":  item.TargetType,
+			"target_id":    item.TargetID.String(),
+			"has_password": item.HasPassword,
+			"allow_ai_qa":  item.AllowAIQA,
+		},
+	})
 	httpx.Data(w, http.StatusCreated, item)
 }
 
@@ -305,6 +346,14 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "integration",
+		Action:       "share.delete",
+		ResourceType: "share_link",
+		ResourceID:   id.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "撤销外链分享",
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
 

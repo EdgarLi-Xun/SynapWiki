@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, GitBranch, KeyRound, Loader2, Plus, ShieldCheck, Star, Trash2, User, UserCog, Users, XCircle, Zap } from 'lucide-vue-next'
+import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, GitBranch, KeyRound, Loader2, Plus, ScrollText, ShieldCheck, Star, Trash2, User, UserCog, Users, XCircle, Zap } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import TokensPanel from '../components/settings/TokensPanel.vue'
@@ -12,6 +12,7 @@ import GitSyncPanel from '../components/settings/GitSyncPanel.vue'
 import TeamsPanel from '../components/settings/TeamsPanel.vue'
 import UsersPanel from '../components/settings/UsersPanel.vue'
 import ProfilePanel from '../components/settings/ProfilePanel.vue'
+import AuditLogsPanel from '../components/settings/AuditLogsPanel.vue'
 import ModelConfigForm, { type ModelFormInitial, type ModelPreset, type ModelType } from '../components/settings/ModelConfigForm.vue'
 import { confirmDialog } from '../components/ui/dialog'
 
@@ -44,7 +45,7 @@ type TestResult = ProtocolTestResult & {
   results?: Partial<Record<ModelType, ProtocolTestResult>>
 }
 
-const validSections = ['models', 'tokens', 'teams', 'users', 'backups', 'security', 'gitsync', 'profile', 'usage'] as const
+const validSections = ['models', 'tokens', 'teams', 'users', 'backups', 'security', 'audit', 'gitsync', 'profile', 'usage'] as const
 type SettingsSection = (typeof validSections)[number]
 
 function parseSection(raw: unknown): SettingsSection {
@@ -374,6 +375,10 @@ onMounted(() => void loadAll())
           <ShieldCheck :size="15" />
           安全与保鲜
         </button>
+        <button v-if="auth.isAdmin" type="button" class="nav-item" :class="{ active: section === 'audit' }" @click="selectSection('audit')">
+          <ScrollText :size="15" />
+          操作日志
+        </button>
         <button type="button" class="nav-item" :class="{ active: section === 'gitsync' }" @click="selectSection('gitsync')">
           <GitBranch :size="15" />
           Git 自动同步
@@ -395,6 +400,7 @@ onMounted(() => void loadAll())
         <UsersPanel v-else-if="section === 'users'" />
         <BackupsPanel v-else-if="section === 'backups'" />
         <SecurityPanel v-else-if="section === 'security'" />
+        <AuditLogsPanel v-else-if="section === 'audit'" />
         <GitSyncPanel v-else-if="section === 'gitsync'" />
         <ProfilePanel v-else-if="section === 'profile'" />
         <AppearanceUsagePanel v-else-if="section === 'usage'" />

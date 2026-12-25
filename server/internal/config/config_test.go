@@ -84,3 +84,43 @@ func TestDisableRegistrationEnv(t *testing.T) {
 		t.Fatal("expected DisableRegistration true when env is true")
 	}
 }
+
+func TestLoggingAndAuditEnvDefaultsAndOverrides(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("ENCRYPTION_KEY", "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
+	t.Setenv("DATA_DIR", dir)
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("LOG_LEVEL", "")
+	t.Setenv("LOG_FORMAT", "")
+	t.Setenv("LOG_FILE", "")
+	t.Setenv("LOG_MAX_SIZE_MB", "")
+	t.Setenv("LOG_MAX_BACKUPS", "")
+	t.Setenv("AUDIT_RETENTION_DAYS", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load default: %v", err)
+	}
+	if cfg.LogLevel != "info" || cfg.LogFormat != "json" || cfg.LogFile != "" ||
+		cfg.LogMaxSizeMB != 50 || cfg.LogMaxBackups != 5 || cfg.AuditRetentionDays != 180 {
+		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+
+	t.Setenv("LOG_LEVEL", "DEBUG")
+	t.Setenv("LOG_FORMAT", "TEXT")
+	t.Setenv("LOG_FILE", "logs/app.log")
+	t.Setenv("LOG_MAX_SIZE_MB", "10")
+	t.Setenv("LOG_MAX_BACKUPS", "3")
+	t.Setenv("AUDIT_RETENTION_DAYS", "0")
+
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("load overrides: %v", err)
+	}
+	if cfg.LogLevel != "debug" || cfg.LogFormat != "text" || cfg.LogFile != "logs/app.log" ||
+		cfg.LogMaxSizeMB != 10 || cfg.LogMaxBackups != 3 || cfg.AuditRetentionDays != 0 {
+		t.Fatalf("unexpected overrides: %+v", cfg)
+	}
+}

@@ -10,17 +10,24 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 )
 
 // Handler 暴露 /api/v1/models 接口。
 type Handler struct {
-	svc *Service
+	svc   *Service
+	audit *audit.Service
 }
 
 // NewHandler 创建模型配置处理器。
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// SetAudit 注入审计日志服务。
+func (h *Handler) SetAudit(svc *audit.Service) {
+	h.audit = svc
 }
 
 // Presets 返回内置模型配置模板。
@@ -50,6 +57,21 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "model",
+		Action:       "model.create",
+		ResourceType: "ai_model",
+		ResourceID:   item.ID.String(),
+		ResourceName: item.Name,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "新增模型配置 " + item.Name,
+		Details: map[string]any{
+			"provider":         item.Provider,
+			"model_identifier": item.ModelIdentifier,
+			"model_types":      item.ModelTypes,
+			"is_local":         item.IsLocal,
+		},
+	})
 	httpx.Data(w, http.StatusCreated, item)
 }
 
@@ -70,6 +92,21 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "model",
+		Action:       "model.update",
+		ResourceType: "ai_model",
+		ResourceID:   item.ID.String(),
+		ResourceName: item.Name,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "更新模型配置 " + item.Name,
+		Details: map[string]any{
+			"provider":         item.Provider,
+			"model_identifier": item.ModelIdentifier,
+			"model_types":      item.ModelTypes,
+			"default_for":      item.DefaultFor,
+		},
+	})
 	httpx.Data(w, http.StatusOK, item)
 }
 
@@ -84,6 +121,14 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "model",
+		Action:       "model.delete",
+		ResourceType: "ai_model",
+		ResourceID:   id.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "删除模型配置",
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -110,6 +155,19 @@ func (h *Handler) Test(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	outcome := audit.OutcomeSuccess
+	if !result.OK {
+		outcome = audit.OutcomeFailure
+	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "model",
+		Action:       "model.test",
+		ResourceType: "ai_model",
+		ResourceID:   id.String(),
+		Outcome:      outcome,
+		Summary:      "测试模型连通性",
+		Details:      map[string]any{"ok": result.OK, "latency_ms": result.LatencyMs, "model_type": targetType},
+	})
 	httpx.Data(w, http.StatusOK, result)
 }
 

@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -58,18 +59,37 @@ func RequireJWT(secret string) func(http.Handler) http.Handler {
 				}
 			}
 			if raw == "" {
+				slog.Warn("auth rejected: missing token",
+					"path", r.URL.Path,
+					"ip", ClientIP(r),
+					"request_id", httpx.RequestIDFrom(r),
+				)
 				httpx.Error(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "请先登录")
 				return
 			}
 			claims, err := parseAccessToken(secret, raw)
 			if err != nil {
+				slog.Warn("auth rejected: invalid token",
+					"path", r.URL.Path,
+					"ip", ClientIP(r),
+					"request_id", httpx.RequestIDFrom(r),
+				)
 				httpx.Error(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "登录已失效")
 				return
 			}
 			userID, err := uuid.Parse(claims.Subject)
 			if err != nil {
+				slog.Warn("auth rejected: invalid subject",
+					"path", r.URL.Path,
+					"ip", ClientIP(r),
+					"request_id", httpx.RequestIDFrom(r),
+				)
 				httpx.Error(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "登录已失效")
 				return
+			}
+			if meta := httpx.RequestMetaFrom(r); meta != nil {
+				meta.UserID = userID.String()
+				meta.UserRole = claims.Role
 			}
 			ctx := context.WithValue(r.Context(), userKey, User{ID: userID, Role: claims.Role})
 			next.ServeHTTP(w, r.WithContext(ctx))
@@ -82,6 +102,12 @@ func RequireRuntimeReady(isReady func() bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isReady == nil || !isReady() {
+				slog.Warn("request blocked: runtime not ready",
+					"method", r.Method,
+					"path", r.URL.Path,
+					"ip", ClientIP(r),
+					"request_id", httpx.RequestIDFrom(r),
+				)
 				httpx.Error(w, r, http.StatusServiceUnavailable, "RUNTIME_NOT_READY", "请先完成数据库配置")
 				return
 			}
@@ -95,6 +121,14 @@ func RequireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := UserFrom(r.Context())
 		if !ok || user.Role != "admin" {
+			slog.Warn("admin access denied",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"user_id", user.ID.String(),
+				"role", user.Role,
+				"ip", ClientIP(r),
+				"request_id", httpx.RequestIDFrom(r),
+			)
 			httpx.Error(w, r, http.StatusForbidden, "FORBIDDEN", "需要管理员权限")
 			return
 		}

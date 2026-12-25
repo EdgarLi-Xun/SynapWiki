@@ -33,6 +33,12 @@ type Config struct {
 	MigrateOnStart      bool
 	WorkerConcurrency   int
 	DisableRegistration bool
+	LogLevel            string
+	LogFormat           string
+	LogFile             string
+	LogMaxSizeMB        int
+	LogMaxBackups       int
+	AuditRetentionDays  int
 }
 
 // Load 读取环境变量与可选 config.json，DATABASE_URL 不再作为启动必填项。
@@ -50,6 +56,12 @@ func Load() (Config, error) {
 		MigrateOnStart:      boolEnv("MIGRATE_ON_START", true),
 		WorkerConcurrency:   intEnv("WORKER_CONCURRENCY", 2),
 		DisableRegistration: boolEnv("DISABLE_REGISTRATION", false),
+		LogLevel:            strings.ToLower(getenv("LOG_LEVEL", "info")),
+		LogFormat:           strings.ToLower(getenv("LOG_FORMAT", "json")),
+		LogFile:             strings.TrimSpace(os.Getenv("LOG_FILE")),
+		LogMaxSizeMB:        intEnv("LOG_MAX_SIZE_MB", 50),
+		LogMaxBackups:       intEnv("LOG_MAX_BACKUPS", 5),
+		AuditRetentionDays:  nonNegIntEnv("AUDIT_RETENTION_DAYS", 180),
 	}
 
 	if len(cfg.JWTSecret) < 32 {
@@ -144,6 +156,18 @@ func intEnv(key string, fallback int) int {
 	}
 	parsed, err := strconv.Atoi(value)
 	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}
+
+func nonNegIntEnv(key string, fallback int) int {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 0 {
 		return fallback
 	}
 	return parsed

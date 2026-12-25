@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/platform/crypto"
 	"github.com/synapwiki/synapwiki/server/internal/platform/db/dbgen"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
@@ -61,6 +62,7 @@ type Service struct {
 	rt      *runtime.Runtime
 	spaces  *space.Service
 	indexer Indexer
+	audit   *audit.Service
 }
 
 // NewService 创建文档服务。
@@ -71,6 +73,11 @@ func NewService(rt *runtime.Runtime, spaces *space.Service) *Service {
 // SetIndexer 注入向量化入队适配器。
 func (s *Service) SetIndexer(indexer Indexer) {
 	s.indexer = indexer
+}
+
+// SetAudit 注入审计日志服务。
+func (s *Service) SetAudit(svc *audit.Service) {
+	s.audit = svc
 }
 
 // TreeNode 是目录树轻量节点。
@@ -403,6 +410,18 @@ func (s *Service) enforceSecretScan(ctx context.Context, actor space.Actor, spac
 	}
 	if bypass {
 		slog.Warn("secret scan bypassed with audit", "user_id", actor.ID, "doc_id", docID, "finding_count", len(res.Findings))
+		aid := actor.ID
+		s.audit.Record(ctx, audit.Entry{
+			ActorID:      &aid,
+			ActorRole:    actor.GlobalRole,
+			Category:     "security",
+			Action:       "security.secret_scan_bypass",
+			ResourceType: "document",
+			ResourceID:   docID.String(),
+			Outcome:      audit.OutcomeSuccess,
+			Summary:      fmt.Sprintf("文档敏感信息扫描被审计放行（命中 %d 项）", len(res.Findings)),
+			Details:      map[string]any{"finding_count": len(res.Findings), "source": "document"},
+		})
 		return "bypassed", nil
 	}
 	_, _ = s.rt.Pool().Exec(ctx, `UPDATE documents SET secret_scan_state = 'warning' WHERE id = $1`, docID)
@@ -897,13 +916,15 @@ func (s *Service) reconcileFreshness(ctx context.Context) {
 	if s.rt == nil || !s.rt.IsReady() || s.rt.Pool() == nil {
 		return
 	}
-	_, _ = s.rt.Pool().Exec(ctx, `
+	if _, err := s.rt.Pool().Exec(ctx, `
 		UPDATE document_chunks c
 		SET doc_status = d.status, doc_next_review_at = d.next_review_at
 		FROM documents d
 		WHERE c.document_id = d.id
 		  AND (c.doc_status IS DISTINCT FROM d.status OR c.doc_next_review_at IS DISTINCT FROM d.next_review_at)
-	`)
+	`); err != nil {
+		slog.Warn("freshness chunk sync failed", "err", err)
+	}
 	var staleCount int64
 	if err := s.rt.Pool().QueryRow(ctx, `
 		SELECT COUNT(*) FROM documents

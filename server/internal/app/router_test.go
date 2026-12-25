@@ -3,11 +3,15 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/synapwiki/synapwiki/server/internal/asset"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/backup"
 	"github.com/synapwiki/synapwiki/server/internal/bot"
@@ -60,6 +64,7 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 	if err != nil {
 		t.Fatalf("backup: %v", err)
 	}
+	auditSvc := audit.NewService(rt, 180)
 	impSvc := importer.NewService(rt, spaceSvc, docSvc)
 	inboxSvc := inbox.NewService(rt, docSvc, modelSvc)
 	roadmapSvc := roadmap.NewService(rt, spaceSvc)
@@ -89,6 +94,7 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 		GitSync:    gitsync.NewHandler(gitsync.NewService(rt, spaceSvc, impSvc, cfg)),
 		DocRequest: docrequest.NewHandler(docrequest.NewService(rt, spaceSvc)),
 		Bot:        bot.NewHandler(retrieverSvc, roadmapSvc, modelSvc),
+		Audit:      audit.NewHandler(auditSvc),
 	}), rt
 }
 
@@ -348,5 +354,74 @@ func TestSpaceMemberRoutesRequireAuthAndRejectInvalidInviteInput(t *testing.T) {
 	router.ServeHTTP(recBadDur, reqBadDur)
 	if recBadDur.Code != http.StatusBadRequest {
 		t.Fatalf("bad expires_in status = %d, want 400", recBadDur.Code)
+	}
+}
+
+func TestAuditLogRoutesRequireAdmin(t *testing.T) {
+	router, rt := testRouter(t)
+	rt.MarkReadyForTest()
+	memberToken, err := auth.IssueToken("0123456789abcdef0123456789abcdef", "11111111-1111-1111-1111-111111111111", "member", auth.TokenTypeAccess, 10*60*1e9)
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+	for _, p := range []string{
+		"/api/v1/audit-logs",
+		"/api/v1/audit-logs/meta",
+		"/api/v1/audit-logs/export",
+	} {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unauth GET %s status = %d, want 401", p, rec.Code)
+		}
+
+		req2 := httptest.NewRequest(http.MethodGet, p, nil)
+		req2.Header.Set("Authorization", "Bearer "+memberToken)
+		rec2 := httptest.NewRecorder()
+		router.ServeHTTP(rec2, req2)
+		if rec2.Code != http.StatusForbidden {
+			t.Fatalf("member GET %s status = %d, want 403", p, rec2.Code)
+		}
+	}
+}
+
+func TestRecovererAndRequestLoggerLevels(t *testing.T) {
+	prev := slog.Default()
+	defer slog.SetDefault(prev)
+
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+	r := chi.NewRouter()
+	r.Use(requestLogger)
+	r.Use(recoverer)
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	r.Get("/panic", func(w http.ResponseWriter, r *http.Request) {
+		panic("boom")
+	})
+
+	recHealth := httptest.NewRecorder()
+	r.ServeHTTP(recHealth, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if recHealth.Code != http.StatusOK {
+		t.Fatalf("healthz status = %d", recHealth.Code)
+	}
+
+	recPanic := httptest.NewRecorder()
+	r.ServeHTTP(recPanic, httptest.NewRequest(http.MethodGet, "/panic", nil))
+	if recPanic.Code != http.StatusInternalServerError {
+		t.Fatalf("panic status = %d, want 500", recPanic.Code)
+	}
+	logs := buf.String()
+	if !strings.Contains(logs, `"level":"DEBUG"`) || !strings.Contains(logs, `"/healthz"`) {
+		t.Fatalf("expected /healthz logged at DEBUG, got %s", logs)
+	}
+	if !strings.Contains(logs, `"msg":"panic recovered"`) || !strings.Contains(logs, `"boom"`) {
+		t.Fatalf("expected panic recovered log, got %s", logs)
+	}
+	if !strings.Contains(recPanic.Body.String(), `"code":"INTERNAL"`) {
+		t.Fatalf("expected unified INTERNAL JSON body, got %s", recPanic.Body.String())
 	}
 }

@@ -6,12 +6,14 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/asset"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/backup"
 	"github.com/synapwiki/synapwiki/server/internal/bot"
@@ -24,6 +26,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
 	"github.com/synapwiki/synapwiki/server/internal/inbox"
+	"github.com/synapwiki/synapwiki/server/internal/logging"
 	"github.com/synapwiki/synapwiki/server/internal/mcp"
 	"github.com/synapwiki/synapwiki/server/internal/media"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
@@ -67,6 +70,7 @@ type Handlers struct {
 	GitSync    *gitsync.Handler
 	DocRequest *docrequest.Handler
 	Bot        *bot.Handler
+	Audit      *audit.Handler
 }
 
 // NewRouter 组装 API、公开站 SSR、MCP Server 与内嵌 SPA。
@@ -74,8 +78,8 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(chimw.RealIP)
-	r.Use(chimw.Recoverer)
 	r.Use(requestLogger)
+	r.Use(recoverer)
 	if h.PublicSite != nil {
 		r.Use(h.PublicSite.CustomDomainMiddleware)
 	}
@@ -235,6 +239,11 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 					r.Put("/backups/policy", h.Backup.UpdatePolicy)
 					r.Post("/backups/import-space", h.Backup.ImportSpaceBackup)
 					r.Get("/backups/{id}/download", h.Backup.Download)
+					if h.Audit != nil {
+						r.Get("/audit-logs", h.Audit.List)
+						r.Get("/audit-logs/meta", h.Audit.Meta)
+						r.Get("/audit-logs/export", h.Audit.Export)
+					}
 				})
 			})
 		})
@@ -285,19 +294,78 @@ func serveIndex(w http.ResponseWriter, r *http.Request, dist fs.FS) {
 	http.ServeFileFS(w, r2, dist, "index.html")
 }
 
+func recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					panic(rec)
+				}
+				slog.Error("panic recovered",
+					"method", r.Method,
+					"path", r.URL.Path,
+					"remote_ip", middleware.ClientIP(r),
+					"request_id", httpx.RequestIDFrom(r),
+					"panic", rec,
+					"stack", string(debug.Stack()),
+				)
+				if r.Header.Get("Connection") != "Upgrade" {
+					httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "服务内部异常，请稍后重试")
+				}
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
 func requestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		meta := &httpx.RequestMeta{
+			ClientIP: middleware.ClientIP(r),
+			Agent:    logging.Truncate(r.UserAgent(), 160),
+		}
+		r = httpx.WithRequestMeta(r, meta)
 		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
 		next.ServeHTTP(ww, r)
-		slog.Info("request",
+
+		status := ww.Status()
+		if status == 0 {
+			status = http.StatusOK
+		}
+		attrs := []any{
 			"method", r.Method,
 			"path", r.URL.Path,
-			"status", ww.Status(),
+			"status", status,
+			"bytes", ww.BytesWritten(),
 			"duration_ms", time.Since(start).Milliseconds(),
+			"remote_ip", meta.ClientIP,
 			"request_id", httpx.RequestIDFrom(r),
-		)
+		}
+		if meta.UserID != "" {
+			attrs = append(attrs, "user_id", meta.UserID, "role", meta.UserRole)
+		}
+		if meta.Agent != "" {
+			attrs = append(attrs, "user_agent", meta.Agent)
+		}
+		switch {
+		case status >= http.StatusInternalServerError:
+			slog.Error("request", attrs...)
+		case status >= http.StatusBadRequest:
+			slog.Warn("request", attrs...)
+		case isNoisyRequest(r.URL.Path):
+			slog.Debug("request", attrs...)
+		default:
+			slog.Info("request", attrs...)
+		}
 	})
+}
+
+func isNoisyRequest(urlPath string) bool {
+	if urlPath == "/healthz" || urlPath == "/favicon.ico" {
+		return true
+	}
+	return strings.HasPrefix(urlPath, "/assets/")
 }
 
 // DecodeJSON 便于测试读取响应。

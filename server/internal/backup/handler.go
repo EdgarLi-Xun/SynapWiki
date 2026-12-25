@@ -13,18 +13,25 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 )
 
 // Handler 暴露管理员备份接口与未初始化恢复接口。
 type Handler struct {
-	svc *Service
+	svc   *Service
+	audit *audit.Service
 }
 
 // NewHandler 创建备份处理器。
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// SetAudit 注入审计日志服务。
+func (h *Handler) SetAudit(svc *audit.Service) {
+	h.audit = svc
 }
 
 // List 返回备份历史列表（仅管理员）。
@@ -55,6 +62,15 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusInternalServerError, "BACKUP_FAILED", "创建备份任务失败")
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "backup",
+		Action:       "backup.create",
+		ResourceType: "backup",
+		ResourceID:   rec.ID.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "触发手动备份任务",
+		Details:      map[string]any{"backup_type": rec.BackupType, "include_vectors": rec.IncludeVectors},
+	})
 	httpx.Data(w, http.StatusAccepted, rec)
 }
 
@@ -75,6 +91,15 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "读取备份文件失败")
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "backup",
+		Action:       "backup.download",
+		ResourceType: "backup",
+		ResourceID:   id.String(),
+		ResourceName: name,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "下载备份文件 " + name,
+	})
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 	http.ServeFile(w, r, fullPath)
@@ -183,9 +208,23 @@ func (h *Handler) SetupRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	summary, err := h.svc.RestoreFromArchiveWithPassphrase(r.Context(), archivePath, passphrase)
 	if err != nil {
+		h.audit.RecordFromRequest(r, audit.Entry{
+			Category:     "backup",
+			Action:       "backup.restore",
+			ResourceType: "backup",
+			Outcome:      audit.OutcomeFailure,
+			Summary:      "初始化备份恢复失败",
+		})
 		writeArchiveErr(w, r, err, "restore backup error")
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "backup",
+		Action:       "backup.restore",
+		ResourceType: "backup",
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "完成初始化备份恢复",
+	})
 	httpx.Data(w, http.StatusOK, summary)
 }
 
@@ -201,8 +240,22 @@ func (h *Handler) ImportSpaceBackup(w http.ResponseWriter, r *http.Request) {
 	user, _ := middleware.UserFrom(r.Context())
 	summary, err := h.svc.MergeSpaceFromArchive(r.Context(), user.ID, archivePath, passphrase)
 	if err != nil {
+		h.audit.RecordFromRequest(r, audit.Entry{
+			Category:     "backup",
+			Action:       "backup.import_space",
+			ResourceType: "backup",
+			Outcome:      audit.OutcomeFailure,
+			Summary:      "导入单空间备份包失败",
+		})
 		writeArchiveErr(w, r, err, "import space backup error")
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "backup",
+		Action:       "backup.import_space",
+		ResourceType: "backup",
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "合并导入单空间备份包",
+	})
 	httpx.Data(w, http.StatusOK, summary)
 }

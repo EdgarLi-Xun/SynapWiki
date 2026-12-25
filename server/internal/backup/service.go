@@ -269,6 +269,8 @@ func (s *Service) ResolveDownload(ctx context.Context, id uuid.UUID) (fullPath, 
 }
 
 func (s *Service) runBackupJob(ctx context.Context, args BackupArgs) error {
+	start := time.Now()
+	slog.Info("backup job started", "backup_id", args.BackupID, "backup_type", args.BackupType, "include_vectors", args.IncludeVectors)
 	_, _ = s.rt.Pool().Exec(ctx, `UPDATE backup_records SET status = 'running', error_message = NULL WHERE id = $1`, args.BackupID)
 	filename := fmt.Sprintf("synapwiki-%s-%s%s", time.Now().UTC().Format("20060102-150405"), args.BackupID.String()[:8], BackupFileSuffix)
 	destPath := filepath.Join(s.backupDir, filename)
@@ -281,6 +283,7 @@ func (s *Service) runBackupJob(ctx context.Context, args BackupArgs) error {
 		if len(msg) > 300 {
 			msg = msg[:300]
 		}
+		slog.Error("backup archive write failed", "backup_id", args.BackupID, "err", sanitizeBackupErr(err))
 		_, _ = s.rt.Pool().Exec(ctx, `UPDATE backup_records SET status = 'failed', error_message = $2 WHERE id = $1`, args.BackupID, msg)
 		return err
 	}
@@ -358,7 +361,20 @@ func (s *Service) runBackupJob(ctx context.Context, args BackupArgs) error {
 		    stats = $5, is_encrypted = $6, completed_at = now(), error_message = $7
 		WHERE id = $1
 	`, args.BackupID, finalName, size, checksum, statsJSON, isEncrypted, warnMsg)
-	return err
+	if err != nil {
+		slog.Error("backup record finalize failed", "backup_id", args.BackupID, "err", err)
+		return err
+	}
+	slog.Info("backup job completed",
+		"backup_id", args.BackupID,
+		"backup_type", args.BackupType,
+		"filename", finalName,
+		"size_bytes", size,
+		"encrypted", isEncrypted,
+		"remote_warning", warnMsg != nil,
+		"duration_ms", time.Since(start).Milliseconds(),
+	)
+	return nil
 }
 
 func (s *Service) writeArchive(ctx context.Context, tmpPath string, args BackupArgs) (Manifest, error) {

@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"golang.org/x/crypto/argon2"
 )
@@ -250,11 +251,13 @@ func (s *Service) tryScheduledBackup(ctx context.Context) {
 	if !shouldRunScheduled(time.Now().UTC(), lastRun, policy) {
 		return
 	}
-	if _, err := s.EnqueueScheduled(ctx, CreateOptions{
+	if rec, err := s.EnqueueScheduled(ctx, CreateOptions{
 		IncludeVectors:    policy.IncludeVectors,
 		IncludeReadableMD: true,
 	}); err != nil {
 		slog.Warn("scheduled backup enqueue failed", "err", sanitizeBackupErr(err))
+	} else {
+		slog.Info("scheduled backup enqueued", "backup_id", rec.ID, "include_vectors", policy.IncludeVectors)
 	}
 }
 
@@ -429,5 +432,19 @@ func (h *Handler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "保存备份策略失败")
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "backup",
+		Action:       "backup.policy_update",
+		ResourceType: "backup_policy",
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "更新自动与异地备份策略",
+		Details: map[string]any{
+			"enabled":         in.Enabled,
+			"interval_hours":  in.IntervalHours,
+			"retention_count": in.RetentionCount,
+			"include_vectors": in.IncludeVectors,
+			"remote_type":     in.RemoteType,
+		},
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }

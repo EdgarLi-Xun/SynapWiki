@@ -8,18 +8,25 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 )
 
 // Handler 暴露空间 HTTP 接口。
 type Handler struct {
-	svc *Service
+	svc   *Service
+	audit *audit.Service
 }
 
 // NewHandler 创建空间处理器。
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// SetAudit 注入审计日志服务。
+func (h *Handler) SetAudit(svc *audit.Service) {
+	h.audit = svc
 }
 
 // List 返回分组空间列表。
@@ -44,6 +51,16 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		writeSpaceError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "space",
+		Action:       "space.create",
+		ResourceType: "space",
+		ResourceID:   space.ID.String(),
+		ResourceName: space.Name,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "创建空间 " + space.Name,
+		Details:      map[string]any{"slug": space.Slug, "visibility": space.Visibility},
+	})
 	httpx.Data(w, http.StatusCreated, space)
 }
 
@@ -64,6 +81,16 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		writeSpaceError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "space",
+		Action:       "space.update",
+		ResourceType: "space",
+		ResourceID:   space.ID.String(),
+		ResourceName: space.Name,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "更新空间设置 " + space.Name,
+		Details:      map[string]any{"visibility": space.Visibility},
+	})
 	httpx.Data(w, http.StatusOK, space)
 }
 
@@ -113,6 +140,15 @@ func (h *Handler) AddMember(w http.ResponseWriter, r *http.Request) {
 		writeSpaceError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "space",
+		Action:       "space.member_add",
+		ResourceType: "space",
+		ResourceID:   spaceID.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "添加空间成员",
+		Details:      map[string]any{"member_user_id": input.UserID.String(), "role": input.Role},
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -137,6 +173,15 @@ func (h *Handler) UpdateMember(w http.ResponseWriter, r *http.Request) {
 		writeSpaceError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "space",
+		Action:       "space.member_update",
+		ResourceType: "space",
+		ResourceID:   spaceID.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "调整空间成员角色为 " + input.Role,
+		Details:      map[string]any{"member_user_id": userID.String(), "role": input.Role},
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -156,6 +201,15 @@ func (h *Handler) RemoveMember(w http.ResponseWriter, r *http.Request) {
 		writeSpaceError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "space",
+		Action:       "space.member_remove",
+		ResourceType: "space",
+		ResourceID:   spaceID.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "移除空间成员",
+		Details:      map[string]any{"member_user_id": userID.String()},
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
 

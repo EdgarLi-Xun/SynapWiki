@@ -13,6 +13,7 @@ import (
 
 	"github.com/synapwiki/synapwiki/server/internal/app"
 	"github.com/synapwiki/synapwiki/server/internal/asset"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
 	"github.com/synapwiki/synapwiki/server/internal/backup"
 	"github.com/synapwiki/synapwiki/server/internal/bot"
@@ -24,6 +25,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/gitsync"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
 	"github.com/synapwiki/synapwiki/server/internal/inbox"
+	"github.com/synapwiki/synapwiki/server/internal/logging"
 	"github.com/synapwiki/synapwiki/server/internal/mcp"
 	"github.com/synapwiki/synapwiki/server/internal/media"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
@@ -50,6 +52,30 @@ func main() {
 		slog.Error("load config", "err", err)
 		os.Exit(1)
 	}
+	closeLogger, err := logging.Setup(logging.Options{
+		Level:      cfg.LogLevel,
+		Format:     cfg.LogFormat,
+		FilePath:   cfg.LogFile,
+		MaxSizeMB:  cfg.LogMaxSizeMB,
+		MaxBackups: cfg.LogMaxBackups,
+	})
+	if err != nil {
+		slog.Error("init logger", "err", err)
+		os.Exit(1)
+	}
+	defer closeLogger()
+	slog.Info("starting synapwiki server",
+		"version", version.Current,
+		"addr", cfg.HTTPAddr,
+		"log_level", cfg.LogLevel,
+		"log_format", cfg.LogFormat,
+		"log_file_enabled", cfg.LogFile != "",
+		"db_source", cfg.DatabaseSource,
+		"migrate_on_start", cfg.MigrateOnStart,
+		"worker_concurrency", cfg.WorkerConcurrency,
+		"disable_registration", cfg.DisableRegistration,
+		"audit_retention_days", cfg.AuditRetentionDays,
+	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -77,14 +103,20 @@ func main() {
 	}
 
 	backupSvc.StartScheduler(ctx)
+	auditSvc := audit.NewService(runtime, cfg.AuditRetentionDays)
+	auditSvc.StartRetentionCleaner(ctx)
 
 	authHandler := auth.NewHandler(auth.NewService(runtime, cfg), runtime, cfg.CookieSecure, cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
+	authHandler.SetAudit(auditSvc)
 	spaceSvc := space.NewService(runtime)
 	spaceHandler := space.NewHandler(spaceSvc)
+	spaceHandler.SetAudit(auditSvc)
 	docSvc := doc.NewService(runtime, spaceSvc)
 	docSvc.SetIndexer(ragworker.NewIndexer(runtime))
+	docSvc.SetAudit(auditSvc)
 	docSvc.StartFreshnessMonitor(ctx)
 	docHandler := doc.NewHandler(docSvc)
+	docHandler.SetAudit(auditSvc)
 	store, err := storage.NewLocalDisk(filepath.Join(cfg.DataDir, "assets"))
 	if err != nil {
 		slog.Error("init storage", "err", err)
@@ -94,6 +126,20 @@ func main() {
 	assetHandler := asset.NewHandler(runtime, spaceSvc, store)
 	retrieverSvc := ragretriever.NewService(runtime, modelSvc)
 	patSvc := pat.NewService(runtime, spaceSvc)
+	patHandler := pat.NewHandler(patSvc)
+	patHandler.SetAudit(auditSvc)
+	modelHandler := modelcfg.NewHandler(modelSvc)
+	modelHandler.SetAudit(auditSvc)
+	exportSvc := exporter.NewService(runtime, spaceSvc, docSvc, store)
+	exportSvc.SetAudit(auditSvc)
+	exportHandler := exporter.NewHandler(exportSvc)
+	exportHandler.SetAudit(auditSvc)
+	shareSvc := share.NewService(runtime, spaceSvc, cfg)
+	shareSvc.SetAudit(auditSvc)
+	shareHandler := share.NewHandler(shareSvc, cfg.CookieSecure)
+	shareHandler.SetAudit(auditSvc)
+	backupHandler := backup.NewHandler(backupSvc)
+	backupHandler.SetAudit(auditSvc)
 	impSvc := importer.NewService(runtime, spaceSvc, docSvc)
 	collabSvc := collab.NewService(runtime, spaceSvc, docSvc)
 	impSvc.SetVaultDeps(store, collabSvc.SyncDocLinks)
@@ -101,6 +147,8 @@ func main() {
 	roadmapSvc := roadmap.NewService(runtime, spaceSvc)
 	roadmapHandler := roadmap.NewHandler(roadmapSvc)
 	roadmapHandler.SetQuizDeps(modelSvc)
+	gitSyncHandler := gitsync.NewHandler(gitsync.NewService(runtime, spaceSvc, impSvc, cfg))
+	gitSyncHandler.SetAudit(auditSvc)
 	mcpHandler := mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc)
 	mcpHandler.SetWriteServices(inboxSvc, roadmapSvc)
 	publicSiteHandler := publicsite.NewHandler(runtime, cfg, store)
@@ -112,25 +160,26 @@ func main() {
 			Space:      spaceHandler,
 			Doc:        docHandler,
 			Asset:      assetHandler,
-			Model:      modelcfg.NewHandler(modelSvc),
+			Model:      modelHandler,
 			Search:     ragretriever.NewHandler(retrieverSvc),
 			QA:         ragqa.NewHandler(ragqa.NewService(runtime, modelSvc, retrieverSvc)),
 			Roadmap:    roadmapHandler,
 			Import:     importer.NewHandler(impSvc),
-			Export:     exporter.NewHandler(exporter.NewService(runtime, spaceSvc, docSvc, store)),
-			Share:      share.NewHandler(share.NewService(runtime, spaceSvc, cfg), cfg.CookieSecure),
+			Export:     exportHandler,
+			Share:      shareHandler,
 			PublicSite: publicSiteHandler,
-			PAT:        pat.NewHandler(patSvc),
+			PAT:        patHandler,
 			MCP:        mcpHandler,
-			Backup:     backup.NewHandler(backupSvc),
+			Backup:     backupHandler,
 			Inbox:      inbox.NewHandler(inboxSvc),
 			Snippet:    snippet.NewHandler(snippet.NewService(runtime, spaceSvc)),
 			Media:      media.NewHandler(media.NewService(runtime, spaceSvc, store, modelSvc)),
 			Template:   template.NewHandler(template.NewService(runtime, spaceSvc)),
 			Collab:     collab.NewHandler(collabSvc),
-			GitSync:    gitsync.NewHandler(gitsync.NewService(runtime, spaceSvc, impSvc, cfg)),
+			GitSync:    gitSyncHandler,
 			DocRequest: docrequest.NewHandler(docrequest.NewService(runtime, spaceSvc)),
 			Bot:        bot.NewHandler(retrieverSvc, roadmapSvc, modelSvc),
+			Audit:      audit.NewHandler(auditSvc),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -144,7 +193,12 @@ func main() {
 	}()
 
 	<-ctx.Done()
+	slog.Info("shutdown signal received; stopping server")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = server.Shutdown(shutdownCtx)
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		slog.Error("server shutdown error", "err", err)
+	} else {
+		slog.Info("server shutdown completed")
+	}
 }

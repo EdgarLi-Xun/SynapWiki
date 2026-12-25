@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/platform/db"
@@ -26,6 +27,7 @@ type Handler struct {
 	svc          *Service
 	rt           *rt.Runtime
 	store        storage.Store
+	audit        *audit.Service
 	cookieSecure bool
 	accessTTL    time.Duration
 	refreshTTL   time.Duration
@@ -39,6 +41,11 @@ func NewHandler(svc *Service, runtime *rt.Runtime, cookieSecure bool, accessTTL,
 // SetStore 注入头像文件存储。
 func (h *Handler) SetStore(store storage.Store) {
 	h.store = store
+}
+
+// SetAudit 注入审计日志服务。
+func (h *Handler) SetAudit(svc *audit.Service) {
+	h.audit = svc
 }
 
 // SetupStatus 返回数据库与系统初始化状态。
@@ -115,9 +122,24 @@ func (h *Handler) SetupDBSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.rt.SaveAndActivate(r.Context(), token, dsn); err != nil {
+		h.audit.RecordFromRequest(r, audit.Entry{
+			Category:     "auth",
+			Action:       "setup.db_save",
+			ResourceType: "database",
+			Outcome:      audit.OutcomeFailure,
+			Summary:      "保存数据库配置失败",
+		})
 		writeSetupDBError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "setup.db_save",
+		ResourceType: "database",
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "保存数据库配置并激活运行时",
+		Details:      map[string]any{"db_source": h.rt.DatabaseSource()},
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"db_configured": true, "db_source": h.rt.DatabaseSource()})
 }
 
@@ -159,9 +181,29 @@ func (h *Handler) SetupInit(w http.ResponseWriter, r *http.Request) {
 	}
 	session, err := h.svc.SetupInit(r.Context(), input)
 	if err != nil {
+		h.audit.RecordFromRequest(r, audit.Entry{
+			Category:     "auth",
+			Action:       "setup.init",
+			ResourceType: "system",
+			Outcome:      audit.OutcomeFailure,
+			Summary:      "系统首次初始化失败",
+		})
 		writeAuthError(w, r, err)
 		return
 	}
+	uid := session.User.ID
+	h.audit.RecordFromRequest(r, audit.Entry{
+		ActorID:      &uid,
+		ActorName:    session.User.DisplayName,
+		ActorRole:    session.User.GlobalRole,
+		Category:     "auth",
+		Action:       "setup.init",
+		ResourceType: "user",
+		ResourceID:   uid.String(),
+		ResourceName: session.User.Username,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "完成系统初始化并创建管理员账号",
+	})
 	h.writeSession(w, session)
 }
 
@@ -182,14 +224,47 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	session, err := h.svc.Login(r.Context(), login, input.Password)
 	if err != nil {
+		outcome := audit.OutcomeFailure
+		if errors.Is(err, ErrInvalidCredentials) {
+			outcome = audit.OutcomeDenied
+		}
+		h.audit.RecordFromRequest(r, audit.Entry{
+			ActorName:    login,
+			Category:     "auth",
+			Action:       "auth.login",
+			ResourceType: "session",
+			Outcome:      outcome,
+			Summary:      "账号登录失败",
+			Details:      map[string]any{"login": login},
+		})
 		writeAuthError(w, r, err)
 		return
 	}
+	uid := session.User.ID
+	h.audit.RecordFromRequest(r, audit.Entry{
+		ActorID:      &uid,
+		ActorName:    session.User.DisplayName,
+		ActorRole:    session.User.GlobalRole,
+		Category:     "auth",
+		Action:       "auth.login",
+		ResourceType: "session",
+		ResourceID:   uid.String(),
+		ResourceName: session.User.Username,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "账号登录成功",
+	})
 	h.writeSession(w, session)
 }
 
 // Logout 清除登录 Cookie。
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "auth.logout",
+		ResourceType: "session",
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "退出登录",
+	})
 	h.clearCookies(w)
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -237,6 +312,19 @@ func (h *Handler) CreateInvite(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "auth.invite_create",
+		ResourceType: "invite",
+		ResourceID:   invite.ID.String(),
+		ResourceName: invite.Role,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "创建邀请链接（角色: " + invite.Role + "）",
+		Details: map[string]any{
+			"role":       invite.Role,
+			"expires_at": invite.ExpiresAt.Time.UTC().Format(time.RFC3339),
+		},
+	})
 	httpx.Data(w, http.StatusCreated, map[string]any{
 		"id":         invite.ID,
 		"token":      raw,
@@ -267,6 +355,14 @@ func (h *Handler) DeleteInvite(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "auth.invite_delete",
+		ResourceType: "invite",
+		ResourceID:   inviteID.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "撤销邀请链接",
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -294,6 +390,15 @@ func (h *Handler) UpdateAuthSettings(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "auth.settings_update",
+		ResourceType: "settings",
+		ResourceID:   authSettingsKey,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "更新注册策略为 " + settings.RegistrationMode,
+		Details:      map[string]any{"registration_mode": settings.RegistrationMode},
+	})
 	httpx.Data(w, http.StatusOK, settings)
 }
 
@@ -309,6 +414,16 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "auth.user_create",
+		ResourceType: "user",
+		ResourceID:   created.ID.String(),
+		ResourceName: created.Username,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "管理员创建用户 " + created.Username,
+		Details:      map[string]any{"role": created.GlobalRole, "display_name": created.DisplayName},
+	})
 	httpx.Data(w, http.StatusCreated, created)
 }
 
@@ -339,6 +454,16 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "auth.user_update",
+		ResourceType: "user",
+		ResourceID:   updated.ID.String(),
+		ResourceName: updated.Username,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "管理员更新用户 " + updated.Username,
+		Details:      map[string]any{"role": updated.GlobalRole, "display_name": updated.DisplayName},
+	})
 	httpx.Data(w, http.StatusOK, updated)
 }
 
@@ -351,9 +476,31 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 	session, err := h.svc.Register(r.Context(), input)
 	if err != nil {
+		h.audit.RecordFromRequest(r, audit.Entry{
+			ActorName:    input.Username,
+			Category:     "auth",
+			Action:       "auth.register",
+			ResourceType: "user",
+			Outcome:      audit.OutcomeFailure,
+			Summary:      "账号注册失败",
+			Details:      map[string]any{"username": input.Username},
+		})
 		writeAuthError(w, r, err)
 		return
 	}
+	uid := session.User.ID
+	h.audit.RecordFromRequest(r, audit.Entry{
+		ActorID:      &uid,
+		ActorName:    session.User.DisplayName,
+		ActorRole:    session.User.GlobalRole,
+		Category:     "auth",
+		Action:       "auth.register",
+		ResourceType: "user",
+		ResourceID:   uid.String(),
+		ResourceName: session.User.Username,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "新用户注册成功",
+	})
 	h.writeSession(w, session)
 }
 
@@ -397,6 +544,15 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "auth.profile_update",
+		ResourceType: "user",
+		ResourceID:   user.ID.String(),
+		ResourceName: profile.Username,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "更新个人基础信息",
+	})
 	httpx.Data(w, http.StatusOK, profile)
 }
 
@@ -410,9 +566,26 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	session, err := h.svc.ChangePassword(r.Context(), user.ID, input)
 	if err != nil {
+		h.audit.RecordFromRequest(r, audit.Entry{
+			Category:     "auth",
+			Action:       "auth.password_change",
+			ResourceType: "user",
+			ResourceID:   user.ID.String(),
+			Outcome:      audit.OutcomeFailure,
+			Summary:      "修改密码失败",
+		})
 		writeAuthError(w, r, err)
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "auth.password_change",
+		ResourceType: "user",
+		ResourceID:   user.ID.String(),
+		ResourceName: session.User.Username,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "修改登录密码",
+	})
 	h.writeSession(w, session)
 }
 
@@ -465,6 +638,15 @@ func (h *Handler) UploadAvatar(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("delete old avatar failed", "user_id", user.ID, "key", oldKey, "err", delErr)
 		}
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "auth.avatar_update",
+		ResourceType: "user",
+		ResourceID:   user.ID.String(),
+		ResourceName: profile.Username,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "更新个人头像",
+	})
 	httpx.Data(w, http.StatusOK, profile)
 }
 
@@ -481,6 +663,15 @@ func (h *Handler) DeleteAvatar(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("delete avatar file failed", "user_id", user.ID, "key", oldKey, "err", delErr)
 		}
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "auth",
+		Action:       "auth.avatar_delete",
+		ResourceType: "user",
+		ResourceID:   user.ID.String(),
+		ResourceName: profile.Username,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "移除个人头像",
+	})
 	httpx.Data(w, http.StatusOK, profile)
 }
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/rag/chunker"
@@ -112,6 +113,18 @@ func (s *Service) ExportBatchZIP(ctx context.Context, actor space.Actor, spaceID
 	if combined.HasBlockingFindings() {
 		if bypassScan {
 			slog.Warn("batch export secret scan bypassed", "user_id", actor.ID, "space_id", spaceID, "finding_count", len(combined.Findings))
+			aid := actor.ID
+			s.audit.Record(ctx, audit.Entry{
+				ActorID:      &aid,
+				ActorRole:    actor.GlobalRole,
+				Category:     "security",
+				Action:       "security.secret_scan_bypass",
+				ResourceType: "space",
+				ResourceID:   spaceID.String(),
+				Outcome:      audit.OutcomeSuccess,
+				Summary:      fmt.Sprintf("批量导出敏感信息扫描被审计放行（命中 %d 项）", len(combined.Findings)),
+				Details:      map[string]any{"finding_count": len(combined.Findings), "source": "batch_export", "format": fmtLower},
+			})
 		} else {
 			return ExportedFile{}, &combined, nil
 		}

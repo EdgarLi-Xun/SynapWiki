@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
@@ -17,12 +18,18 @@ import (
 
 // Handler 暴露文档与空间导出 HTTP 接口。
 type Handler struct {
-	svc *Service
+	svc   *Service
+	audit *audit.Service
 }
 
 // NewHandler 创建导出处理器。
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// SetAudit 注入审计日志服务。
+func (h *Handler) SetAudit(svc *audit.Service) {
+	h.audit = svc
 }
 
 func actorFrom(r *http.Request) space.Actor {
@@ -62,6 +69,16 @@ func (h *Handler) ExportDocument(w http.ResponseWriter, r *http.Request) {
 			if res.HasBlockingFindings() {
 				if bypassScan {
 					slog.Warn("export secret scan bypassed", "user_id", actorFrom(r).ID, "doc_id", id, "format", format, "finding_count", len(res.Findings))
+					h.audit.RecordFromRequest(r, audit.Entry{
+						Category:     "security",
+						Action:       "security.secret_scan_bypass",
+						ResourceType: "document",
+						ResourceID:   id.String(),
+						ResourceName: d.Title,
+						Outcome:      audit.OutcomeSuccess,
+						Summary:      fmt.Sprintf("导出文档敏感信息扫描被审计放行（命中 %d 项）", len(res.Findings)),
+						Details:      map[string]any{"finding_count": len(res.Findings), "source": "export", "format": format},
+					})
 					_, _ = h.svc.rt.Pool().Exec(r.Context(), `UPDATE documents SET secret_scan_state = 'bypassed' WHERE id = $1`, id)
 				} else {
 					_, _ = h.svc.rt.Pool().Exec(r.Context(), `UPDATE documents SET secret_scan_state = 'warning' WHERE id = $1`, id)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -129,6 +130,7 @@ func ShouldSkipIndex(force bool, indexStatus string, prevHash *string, nextHash 
 
 // Work 执行单篇文档索引任务。
 func (w *IndexDocWorker) Work(ctx context.Context, job *river.Job[IndexDocArgs]) error {
+	start := time.Now()
 	pool := w.rt.Pool()
 	if pool == nil {
 		return fmt.Errorf("runtime pool unavailable")
@@ -137,9 +139,11 @@ func (w *IndexDocWorker) Work(ctx context.Context, job *river.Job[IndexDocArgs])
 
 	row, err := w.loadDoc(ctx, docID)
 	if errors.Is(err, pgx.ErrNoRows) {
+		slog.Debug("rag index skipped: document missing", "doc_id", docID, "job_id", job.ID)
 		return nil
 	}
 	if err != nil {
+		slog.Error("rag index load document failed", "doc_id", docID, "attempt", job.Attempt, "err", err)
 		return err
 	}
 	if row.deleted || row.isFolder || row.excludeFromAI {
@@ -154,22 +158,29 @@ func (w *IndexDocWorker) Work(ctx context.Context, job *river.Job[IndexDocArgs])
 		if _, err := tx.Exec(ctx, `UPDATE documents SET index_status = 'excluded', index_error = NULL, updated_at = now() WHERE id = $1`, docID); err != nil {
 			return err
 		}
-		return tx.Commit(ctx)
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+		slog.Debug("rag index excluded", "doc_id", docID, "deleted", row.deleted, "is_folder", row.isFolder, "exclude_from_ai", row.excludeFromAI)
+		return nil
 	}
 
 	nextHash := crypto.SHA256Hex(row.contentMd)
 	var chunkCount int
 	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM document_chunks WHERE document_id = $1`, docID).Scan(&chunkCount)
 	if ShouldSkipIndex(job.Args.Force, row.indexStatus, row.contentHash, nextHash, chunkCount) {
+		slog.Debug("rag index skipped: hash unchanged", "doc_id", docID, "chunk_count", chunkCount)
 		return nil
 	}
 
 	embedModel, ok, err := w.models.DefaultEmbedding(ctx)
 	if err != nil {
+		slog.Error("rag index load embedding model failed", "doc_id", docID, "attempt", job.Attempt, "err", err)
 		w.markFailed(ctx, docID, "读取默认 Embedding 模型失败")
 		return err
 	}
 	if !ok {
+		slog.Warn("rag index deferred: no default embedding model configured", "doc_id", docID)
 		_, _ = pool.Exec(ctx, `UPDATE documents SET index_status = 'pending', index_error = '未配置默认 Embedding 模型，配置后可重试索引' WHERE id = $1`, docID)
 		return nil
 	}
@@ -212,11 +223,13 @@ func (w *IndexDocWorker) Work(ctx context.Context, job *river.Job[IndexDocArgs])
 	vectors, err := w.llmCli.Embed(ctx, embedModel.Endpoint, texts)
 	if err != nil {
 		msg := truncateErr(err.Error())
+		slog.Error("rag index embed failed", "doc_id", docID, "model", embedModel.Endpoint.ModelIdentifier, "chunk_count", len(texts), "attempt", job.Attempt, "err", msg)
 		w.markFailed(ctx, docID, msg)
 		return err
 	}
 	if len(vectors) != len(parsed.Chunks) || len(vectors[0]) == 0 {
 		msg := "Embedding 返回数量或维度异常"
+		slog.Error("rag index invalid embedding result", "doc_id", docID, "expected", len(parsed.Chunks), "got", len(vectors))
 		w.markFailed(ctx, docID, msg)
 		return fmt.Errorf("%s", msg)
 	}
@@ -264,7 +277,18 @@ func (w *IndexDocWorker) Work(ctx context.Context, job *river.Job[IndexDocArgs])
 	`, docID, fmBytes, parsed.Tags, nextHash); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	slog.Info("rag index completed",
+		"doc_id", docID,
+		"space_id", row.spaceID,
+		"chunk_count", len(parsed.Chunks),
+		"embedding_dim", dim,
+		"model", embedModel.Endpoint.ModelIdentifier,
+		"duration_ms", time.Since(start).Milliseconds(),
+	)
+	return nil
 }
 
 func (w *IndexDocWorker) loadDoc(ctx context.Context, docID uuid.UUID) (docRow, error) {

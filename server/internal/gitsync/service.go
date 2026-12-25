@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
@@ -218,9 +219,17 @@ func (s *Service) TriggerWebhook(ctx context.Context, repoID uuid.UUID, presente
 }
 
 // Handler 暴露 Git 同步配置与 Webhook 入口。
-type Handler struct{ svc *Service }
+type Handler struct {
+	svc   *Service
+	audit *audit.Service
+}
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+
+// SetAudit 注入审计日志服务。
+func (h *Handler) SetAudit(svc *audit.Service) {
+	h.audit = svc
+}
 
 func actorFrom(r *http.Request) space.Actor {
 	user, _ := middleware.UserFrom(r.Context())
@@ -272,6 +281,20 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "保存配置失败")
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "integration",
+		Action:       "gitsync.create",
+		ResourceType: "git_sync_repo",
+		ResourceID:   res.ID.String(),
+		ResourceName: res.RepoURL,
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "新增 Git 自动同步配置",
+		Details: map[string]any{
+			"space_id": spaceID.String(),
+			"provider": res.Provider,
+			"branch":   res.Branch,
+		},
+	})
 	httpx.Data(w, http.StatusCreated, res)
 }
 
@@ -285,6 +308,14 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusForbidden, "FORBIDDEN", "删除失败或无权限")
 		return
 	}
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "integration",
+		Action:       "gitsync.delete",
+		ResourceType: "git_sync_repo",
+		ResourceID:   repoID.String(),
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "删除 Git 自动同步配置",
+	})
 	httpx.Data(w, http.StatusOK, map[string]any{"ok": true})
 }
 

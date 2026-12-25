@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 )
@@ -56,20 +57,60 @@ func ErrorWithDetails(w http.ResponseWriter, r *http.Request, status int, code, 
 }
 
 type requestIDKey struct{}
+type requestMetaKey struct{}
+
+// RequestMeta 保存跨中间件共享的请求日志元信息（不含敏感凭证）。
+type RequestMeta struct {
+	UserID   string
+	UserRole string
+	ClientIP string
+	Agent    string
+}
 
 // RequestIDFrom 读取请求 ID。
 func RequestIDFrom(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
-	if value, ok := r.Context().Value(requestIDKey{}).(string); ok {
+	if value := RequestIDFromContext(r.Context()); value != "" {
 		return value
 	}
 	return r.Header.Get("X-Request-ID")
+}
+
+// RequestIDFromContext 从上下文读取请求 ID。
+func RequestIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	value, _ := ctx.Value(requestIDKey{}).(string)
+	return value
 }
 
 // WithRequestID 把请求 ID 写入上下文。
 func WithRequestID(r *http.Request, requestID string) *http.Request {
 	ctx := r.Context()
 	return r.WithContext(contextWithValue(ctx, requestIDKey{}, requestID))
+}
+
+// WithRequestMeta 写入可变请求元信息指针，供下游鉴权中间件回填用户信息。
+func WithRequestMeta(r *http.Request, meta *RequestMeta) *http.Request {
+	return r.WithContext(contextWithValue(r.Context(), requestMetaKey{}, meta))
+}
+
+// RequestMetaFrom 读取请求元信息指针；不存在时返回 nil。
+func RequestMetaFrom(r *http.Request) *RequestMeta {
+	if r == nil {
+		return nil
+	}
+	return RequestMetaFromContext(r.Context())
+}
+
+// RequestMetaFromContext 从上下文读取请求元信息指针；不存在时返回 nil。
+func RequestMetaFromContext(ctx context.Context) *RequestMeta {
+	if ctx == nil {
+		return nil
+	}
+	meta, _ := ctx.Value(requestMetaKey{}).(*RequestMeta)
+	return meta
 }
