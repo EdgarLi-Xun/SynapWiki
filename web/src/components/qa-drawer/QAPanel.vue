@@ -24,6 +24,31 @@ export type Citation = {
   stale_warning: boolean
 }
 
+type DebugCandidate = {
+  chunk_id: string
+  doc_id: string
+  title: string
+  heading_path: string
+  snippet: string
+  vec_score: number
+  lex_score: number
+  rrf_score: number
+  rerank_score?: number
+  score: number
+}
+
+type DebugTrace = {
+  raw_query: string
+  mode: string
+  degraded: boolean
+  degrade_reason?: string
+  retrieved_count: number
+  filtered_count: number
+  min_confidence: number
+  used_reranker: boolean
+  candidates: DebugCandidate[]
+}
+
 type MessageItem = {
   id: string
   role: 'user' | 'assistant'
@@ -33,6 +58,7 @@ type MessageItem = {
   used_general_fallback?: boolean
   has_stale?: boolean
   redacted_count?: number
+  debug_trace?: DebugTrace
   feedback: 'up' | 'down' | null
   degrade_reason?: string
 }
@@ -53,6 +79,14 @@ const emit = defineEmits<{
 const conversations = ref<Conversation[]>([])
 const activeConvId = ref<string | null>(null)
 const messages = ref<MessageItem[]>([])
+const rightTab = ref<'chat' | 'inspector'>('chat')
+const latestTrace = computed<DebugTrace | null>(() => {
+  for (let i = messages.value.length - 1; i >= 0; i--) {
+    const t = messages.value[i].debug_trace
+    if (t) return t
+  }
+  return null
+})
 const question = ref('')
 const scope = ref<ScopeMode>(props.currentSpaceId ? 'space' : 'all')
 const allowFallback = ref(false)
@@ -184,6 +218,7 @@ async function send() {
             used_general_fallback?: boolean
             has_stale?: boolean
             redacted_count?: number
+            debug_trace?: DebugTrace
             degrade_reason?: string
           }
           if (meta.message_id) assistant.id = meta.message_id
@@ -191,6 +226,7 @@ async function send() {
           assistant.used_general_fallback = Boolean(meta.used_general_fallback)
           assistant.has_stale = Boolean(meta.has_stale)
           if (meta.redacted_count) assistant.redacted_count = meta.redacted_count
+          if (meta.debug_trace) assistant.debug_trace = meta.debug_trace
           assistant.degrade_reason = meta.degrade_reason
         } else if (event === 'citations') {
           assistant.citations = Array.isArray(data) ? (data as Citation[]) : []
@@ -288,6 +324,40 @@ onMounted(() => void loadConversations())
     </aside>
 
     <section class="qa-main">
+      <div class="qa-tabs">
+        <button type="button" :class="{ active: rightTab === 'chat' }" @click="rightTab = 'chat'">AI 问答</button>
+        <button type="button" :class="{ active: rightTab === 'inspector' }" @click="rightTab = 'inspector'">RAG Inspector</button>
+      </div>
+
+      <div v-if="rightTab === 'inspector'" class="inspector">
+        <p v-if="!latestTrace" class="qa-empty">发起一次提问后，此处将展示 Query 召回模式、阈值截断统计与各候选分块的向量 / 词法 / RRF / Rerank 分数条。</p>
+        <template v-else>
+          <div class="insp-meta">
+            <div><strong>Query：</strong>{{ latestTrace.raw_query }}</div>
+            <div>
+              <span class="flag info">{{ latestTrace.mode }}</span>
+              <span v-if="latestTrace.used_reranker" class="flag ok">Reranker</span>
+              <span v-if="latestTrace.degraded" class="flag warn">已降级</span>
+            </div>
+            <div class="muted-small">
+              召回 {{ latestTrace.retrieved_count }} · 过滤截断 {{ latestTrace.filtered_count }} · 阈值 {{ latestTrace.min_confidence }}
+            </div>
+          </div>
+          <div v-if="!latestTrace.candidates.length" class="muted-small">未命中任何候选分块。</div>
+          <div v-for="cand in latestTrace.candidates" :key="cand.chunk_id" class="insp-card">
+            <button type="button" class="insp-link" @click="emit('openDoc', cand.doc_id)">{{ cand.title }}</button>
+            <div class="muted-small">{{ cand.heading_path }}</div>
+            <div class="score-bars">
+              <div class="sb"><span>Vec</span><div class="bar"><div :style="{ width: `${Math.min(100, Math.round(cand.vec_score * 100))}%` }" /></div><em>{{ cand.vec_score.toFixed(2) }}</em></div>
+              <div class="sb"><span>Lex</span><div class="bar"><div class="lex" :style="{ width: `${Math.min(100, Math.round(cand.lex_score * 100))}%` }" /></div><em>{{ cand.lex_score.toFixed(2) }}</em></div>
+              <div v-if="cand.rerank_score !== undefined" class="sb"><span>RRk</span><div class="bar"><div class="rrk" :style="{ width: `${Math.min(100, Math.round(cand.rerank_score * 100))}%` }" /></div><em>{{ cand.rerank_score.toFixed(2) }}</em></div>
+            </div>
+            <p class="insp-snip">{{ cand.snippet }}</p>
+          </div>
+        </template>
+      </div>
+
+      <template v-else>
       <div class="scope-bar">
         <button
           v-for="opt in scopeOptions"
@@ -379,6 +449,7 @@ onMounted(() => void loadConversations())
           </button>
         </div>
       </form>
+      </template>
     </section>
   </div>
 </template>
@@ -393,7 +464,22 @@ onMounted(() => void loadConversations())
 .conv-item.active { background: var(--bg-elevated); border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent); }
 .conv-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .del-btn { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 2px; }
-.qa-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; min-height: 0; gap: 8px; }
+.qa-main { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto auto; min-height: 0; gap: 8px; }
+.qa-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 2px; }
+.qa-tabs button { border: 0; background: transparent; color: var(--text-muted); border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+.qa-tabs button.active { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; }
+.inspector { grid-row: 2 / -1; overflow: auto; display: grid; align-content: start; gap: 8px; padding-right: 4px; }
+.insp-meta, .insp-card { background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 8px 10px; display: grid; gap: 5px; font-size: 12px; }
+.insp-link { border: 0; background: transparent; color: var(--accent-primary); text-align: left; padding: 0; font-weight: 600; cursor: pointer; font-size: 12px; }
+.muted-small { font-size: 11px; color: var(--text-muted); }
+.score-bars { display: grid; gap: 3px; }
+.sb { display: grid; grid-template-columns: 28px minmax(0, 1fr) 34px; align-items: center; gap: 6px; font-size: 10px; color: var(--text-muted); }
+.sb .bar { height: 6px; background: var(--bg-elevated); border-radius: 999px; overflow: hidden; }
+.sb .bar > div { height: 100%; background: var(--accent-primary); }
+.sb .bar > div.lex { background: var(--accent-success); }
+.sb .bar > div.rrk { background: var(--accent-warning); }
+.sb em { font-style: normal; text-align: right; }
+.insp-snip { margin: 0; font-size: 11px; color: var(--text-muted); line-height: 1.4; }
 .scope-bar { display: flex; gap: 4px; flex-wrap: wrap; }
 .scope-chip { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-muted); border-radius: 999px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
 .scope-chip.active { border-color: var(--accent-primary); color: var(--accent-primary); }

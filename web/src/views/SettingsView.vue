@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Archive, ArrowLeft, CheckCircle2, Cpu, KeyRound, Loader2, Plus, ShieldCheck, Star, Trash2, XCircle, Zap } from 'lucide-vue-next'
+import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, KeyRound, Loader2, Plus, ShieldCheck, Star, Trash2, XCircle, Zap } from 'lucide-vue-next'
 import { api, ApiClientError } from '../lib/api'
 import { useAuthStore } from '../stores/auth'
 import TokensPanel from '../components/settings/TokensPanel.vue'
 import BackupsPanel from '../components/settings/BackupsPanel.vue'
 import SecurityPanel from '../components/settings/SecurityPanel.vue'
+import AppearanceUsagePanel from '../components/settings/AppearanceUsagePanel.vue'
 
-type ModelType = 'chat' | 'embedding' | 'rerank'
+type ModelType = 'chat' | 'embedding' | 'rerank' | 'vlm'
 
 type PublicModel = {
   id: string
@@ -45,7 +46,7 @@ type TestResult = {
 }
 
 const auth = useAuthStore()
-const section = ref<'models' | 'tokens' | 'backups' | 'security'>('models')
+const section = ref<'models' | 'tokens' | 'backups' | 'security' | 'usage'>('models')
 const activeType = ref<ModelType>('chat')
 const models = ref<PublicModel[]>([])
 const presets = ref<ModelPreset[]>([])
@@ -72,6 +73,7 @@ const tabs: { id: ModelType; label: string; desc: string }[] = [
   { id: 'chat', label: 'Chat 对话模型', desc: '用于流式问答与写作辅助' },
   { id: 'embedding', label: 'Embedding 向量模型', desc: '用于文档 AST 分块向量化与语义检索' },
   { id: 'rerank', label: 'Rerank 重排模型', desc: '可选，用于混合检索精排提升准确率' },
+  { id: 'vlm', label: 'VLM 视觉模型', desc: '可选，用于截图 OCR 与白板架构识别' },
 ]
 
 const filteredModels = computed(() => models.value.filter((item) => item.model_type === activeType.value))
@@ -257,12 +259,17 @@ onMounted(() => void loadAll())
           <ShieldCheck :size="15" />
           安全与保鲜
         </button>
+        <button type="button" class="nav-item" :class="{ active: section === 'usage' }" @click="section = 'usage'">
+          <Activity :size="15" />
+          用量与外观
+        </button>
       </aside>
 
       <main class="settings-main">
         <TokensPanel v-if="section === 'tokens'" />
         <BackupsPanel v-else-if="section === 'backups'" />
         <SecurityPanel v-else-if="section === 'security'" />
+        <AppearanceUsagePanel v-else-if="section === 'usage'" />
         <template v-else>
         <div class="head-row">
           <div>
@@ -385,7 +392,7 @@ onMounted(() => void loadAll())
 .head-row { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 h1 { margin: 0 0 6px; font-size: 22px; }
 .muted { color: var(--text-muted); font-size: 13px; margin: 0; }
-.type-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.type-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .type-tabs button { display: grid; gap: 4px; text-align: left; border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary); border-radius: 10px; padding: 12px; cursor: pointer; }
 .type-tabs button span { color: var(--text-muted); font-size: 12px; }
 .type-tabs button.active { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-surface)); }

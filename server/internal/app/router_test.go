@@ -15,6 +15,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
 	"github.com/synapwiki/synapwiki/server/internal/mcp"
+	"github.com/synapwiki/synapwiki/server/internal/media"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/pat"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
@@ -24,7 +25,9 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/rag/retriever"
 	"github.com/synapwiki/synapwiki/server/internal/roadmap"
 	"github.com/synapwiki/synapwiki/server/internal/share"
+	"github.com/synapwiki/synapwiki/server/internal/snippet"
 	"github.com/synapwiki/synapwiki/server/internal/space"
+	"github.com/synapwiki/synapwiki/server/internal/inbox"
 )
 
 func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
@@ -66,6 +69,9 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 		PAT:        pat.NewHandler(patSvc),
 		MCP:        mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc),
 		Backup:     backup.NewHandler(backupSvc),
+		Inbox:      inbox.NewHandler(inbox.NewService(rt, docSvc, modelSvc)),
+		Snippet:    snippet.NewHandler(snippet.NewService(rt, spaceSvc)),
+		Media:      media.NewHandler(media.NewService(rt, spaceSvc, store, modelSvc)),
 	}), rt
 }
 

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { BookOpen, Bot, Download, FolderTree, HelpCircle, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Upload, X } from 'lucide-vue-next'
+import { BookOpen, Bot, Download, FolderTree, HelpCircle, Inbox, ListTree, Maximize2, Map, Menu, Moon, RefreshCw, Search, Settings, Share2, ShieldAlert, Sun, Terminal, Upload, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { useThemeStore, type ThemePreset } from '../stores/theme'
@@ -16,6 +16,7 @@ import RoadmapPanel from '../components/roadmap/RoadmapPanel.vue'
 import ImportModal from '../components/modals/ImportModal.vue'
 import ShareModal from '../components/modals/ShareModal.vue'
 import SecretScanModal, { type SecretScanResult } from '../components/modals/SecretScanModal.vue'
+import InboxModal from '../components/modals/InboxModal.vue'
 
 type DocumentDetail = {
   id: string
@@ -51,6 +52,7 @@ const router = useRouter()
 const qaOpen = ref(true)
 const tocOpen = ref(true)
 const paletteOpen = ref(false)
+const inboxOpen = ref(false)
 const importOpen = ref(false)
 const shareOpen = ref(false)
 const shareTarget = ref<'space' | 'document'>('space')
@@ -621,6 +623,12 @@ async function createInvite() {
         <span class="search-placeholder">全局搜索与混合检索 (Ctrl + K)</span>
       </button>
       <div class="top-actions">
+        <button type="button" class="icon" title="闪念收集箱" @click="inboxOpen = true">
+          <Inbox :size="16" />
+        </button>
+        <RouterLink to="/app/snippets" class="icon" title="命令与代码片段库">
+          <Terminal :size="16" />
+        </RouterLink>
         <RouterLink to="/app/settings" class="badge badge-link" :class="modelBadge.cls">{{ modelBadge.label }}</RouterLink>
         <RouterLink to="/app/settings" class="icon" title="系统设置与模型管理">
           <Settings :size="16" />
@@ -865,6 +873,12 @@ async function createInvite() {
       :allow-bypass="Boolean(scanBypassAction)"
       @close="scanModalOpen = false"
       @bypass="onSecretBypass"
+    />
+    <InboxModal
+      :open="inboxOpen"
+      :space-id="spaces.currentId"
+      @close="inboxOpen = false"
+      @archived-doc="onSavedNote"
     />
   </div>
 </template>

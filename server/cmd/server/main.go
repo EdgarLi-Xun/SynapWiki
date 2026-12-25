@@ -19,7 +19,9 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/doc"
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
+	"github.com/synapwiki/synapwiki/server/internal/inbox"
 	"github.com/synapwiki/synapwiki/server/internal/mcp"
+	"github.com/synapwiki/synapwiki/server/internal/media"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/pat"
 	rt "github.com/synapwiki/synapwiki/server/internal/platform/runtime"
@@ -30,6 +32,7 @@ import (
 	ragworker "github.com/synapwiki/synapwiki/server/internal/rag/worker"
 	"github.com/synapwiki/synapwiki/server/internal/roadmap"
 	"github.com/synapwiki/synapwiki/server/internal/share"
+	"github.com/synapwiki/synapwiki/server/internal/snippet"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
@@ -99,6 +102,9 @@ func main() {
 			PAT:        pat.NewHandler(patSvc),
 			MCP:        mcp.NewHandler(patSvc, docSvc, retrieverSvc, modelSvc),
 			Backup:     backup.NewHandler(backupSvc),
+			Inbox:      inbox.NewHandler(inbox.NewService(runtime, docSvc, modelSvc)),
+			Snippet:    snippet.NewHandler(snippet.NewService(runtime, spaceSvc)),
+			Media:      media.NewHandler(media.NewService(runtime, spaceSvc, store, modelSvc)),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

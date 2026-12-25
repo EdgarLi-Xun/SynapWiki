@@ -59,7 +59,26 @@ type MessageView struct {
 	CompletionTokens int             `json:"completion_tokens"`
 	TTFTMs           *int            `json:"ttft_ms"`
 	CreatedAt        time.Time       `json:"created_at"`
-	DebugTrace       json.RawMessage `json:"-"`
+	DebugTrace       json.RawMessage `json:"debug_trace,omitempty"`
+}
+
+// UsageDay 描述单日 Token 消耗与请求量。
+type UsageDay struct {
+	Day              string `json:"day"`
+	Requests         int64  `json:"requests"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+}
+
+// UsageStats 汇总 AI 调用用量与延迟指标。
+type UsageStats struct {
+	Requests         int64      `json:"requests"`
+	PromptTokens     int64      `json:"prompt_tokens"`
+	CompletionTokens int64      `json:"completion_tokens"`
+	AvgTTFTMs        int64      `json:"avg_ttft_ms"`
+	NoAnswerCount    int64      `json:"no_answer_count"`
+	DownvoteCount    int64      `json:"downvote_count"`
+	Daily            []UsageDay `json:"daily"`
 }
 
 // AskInput 是单轮问答请求。
@@ -166,7 +185,7 @@ func (s *Service) ListMessages(ctx context.Context, userID, convID uuid.UUID) ([
 	rows, err := s.rt.Pool().Query(ctx, `
 		SELECT id, conversation_id, role, content_md, citations, is_no_answer,
 		       feedback, feedback_note, COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0),
-		       ttft_ms, created_at
+		       ttft_ms, created_at, rag_debug_trace
 		FROM qa_messages
 		WHERE conversation_id = $1
 		ORDER BY created_at ASC
@@ -180,10 +199,11 @@ func (s *Service) ListMessages(ctx context.Context, userID, convID uuid.UUID) ([
 	for rows.Next() {
 		var m MessageView
 		var rawCit []byte
+		var rawTrace []byte
 		if err := rows.Scan(
 			&m.ID, &m.ConversationID, &m.Role, &m.ContentMd, &rawCit, &m.IsNoAnswer,
 			&m.Feedback, &m.FeedbackNote, &m.PromptTokens, &m.CompletionTokens,
-			&m.TTFTMs, &m.CreatedAt,
+			&m.TTFTMs, &m.CreatedAt, &rawTrace,
 		); err != nil {
 			return nil, err
 		}
@@ -191,9 +211,65 @@ func (s *Service) ListMessages(ctx context.Context, userID, convID uuid.UUID) ([
 		if len(rawCit) > 0 {
 			_ = json.Unmarshal(rawCit, &m.Citations)
 		}
+		if len(rawTrace) > 0 {
+			m.DebugTrace = rawTrace
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// UsageStats 统计近 14 天问答用量与首字延迟（管理员看全库，成员仅看本人会话）。
+func (s *Service) UsageStats(ctx context.Context, userID uuid.UUID, isAdmin bool) (UsageStats, error) {
+	var stats UsageStats
+	stats.Daily = []UsageDay{}
+	cond := "c.user_id = $1"
+	args := []any{userID}
+	if isAdmin {
+		cond = "1=1"
+		args = nil
+	}
+	summarySQL := `
+		SELECT COUNT(*),
+		       COALESCE(SUM(m.prompt_tokens), 0),
+		       COALESCE(SUM(m.completion_tokens), 0),
+		       COALESCE(AVG(m.ttft_ms), 0)::bigint,
+		       COUNT(*) FILTER (WHERE m.is_no_answer = true),
+		       COUNT(*) FILTER (WHERE m.feedback = 'down')
+		FROM qa_messages m
+		JOIN qa_conversations c ON c.id = m.conversation_id
+		WHERE m.role = 'assistant' AND ` + cond
+	if err := s.rt.Pool().QueryRow(ctx, summarySQL, args...).Scan(
+		&stats.Requests, &stats.PromptTokens, &stats.CompletionTokens,
+		&stats.AvgTTFTMs, &stats.NoAnswerCount, &stats.DownvoteCount,
+	); err != nil {
+		return UsageStats{}, err
+	}
+	dailySQL := `
+		SELECT to_char(m.created_at::date, 'YYYY-MM-DD') AS day,
+		       COUNT(*),
+		       COALESCE(SUM(m.prompt_tokens), 0),
+		       COALESCE(SUM(m.completion_tokens), 0)
+		FROM qa_messages m
+		JOIN qa_conversations c ON c.id = m.conversation_id
+		WHERE m.role = 'assistant'
+		  AND m.created_at >= now() - interval '14 days'
+		  AND ` + cond + `
+		GROUP BY m.created_at::date
+		ORDER BY m.created_at::date ASC`
+	rows, err := s.rt.Pool().Query(ctx, dailySQL, args...)
+	if err != nil {
+		return UsageStats{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d UsageDay
+		if err := rows.Scan(&d.Day, &d.Requests, &d.PromptTokens, &d.CompletionTokens); err != nil {
+			return UsageStats{}, err
+		}
+		stats.Daily = append(stats.Daily, d)
+	}
+	return stats, rows.Err()
 }
 
 // Feedback 更新本人会话内消息的点赞/点踩反馈。
@@ -267,6 +343,24 @@ func BuildAssistPrompts(action, selection, contextMd string) ([]llm.Message, err
 		sys = "你是资深软件工程师。请简洁清晰地解释用户选中的代码或报错信息：说明核心逻辑、关键参数及潜在注意点，使用中文和规范 Markdown。"
 	case "summarize":
 		sys = "你是技术文档助手。请将用户选中的内容提炼为 3–5 条精简要点摘要，保留关键结论、错误码与指标。"
+	case "to_faq":
+		sys = "请将用户提供的排障日志或长文提炼为标准排障 FAQ Markdown（包含：现象/报错关键词、可能根因、排查命令、解决方案与预防建议）。"
+	case "to_runbook":
+		sys = "请将用户提供的排错记录或多条闪念整理为标准工程手册 Runbook / RFC Markdown（背景、前置条件、操作步骤、回滚预案与检查清单）。"
+	case "translate_en":
+		sys = "Translate the user's technical Markdown into clear, idiomatic English. Preserve code blocks, CLI flags, API identifiers, and proper nouns verbatim."
+	case "translate_zh":
+		sys = "请将用户提供的英文技术 Markdown 翻译为准确自然的简体中文，严格保留代码块、命令参数、接口标识与专有名词原文。"
+	case "gen_code":
+		sys = "你是资深多语言工程师。请依据用户需求生成可运行的简洁示例代码（带语言标注的 Markdown 代码块与关键注释），不要编造不存在的库 API。"
+	case "to_blog":
+		sys = "请将内部技术笔记脱敏润色为一篇可公开发布的技术博客 Markdown（吸引人的标题、摘要、结构化小节与代码说明），移除任何内网域名/内部代号提示。"
+	case "gen_roadmap":
+		sys = "请根据用户给出的技术主题生成分阶段学习路线图 Markdown（按周/阶段拆分，标注难度：必学/进阶/实战/源码精读、建议学时与里程碑产出）。"
+	case "quiz":
+		sys = "请根据用户选中的技术内容先给出 3 行知识点速览，再设计 3–5 道高质量技术自测题（覆盖原理、排障与边界），并在末尾用折叠格式附参考答案。"
+	case "review_report":
+		sys = "请根据用户的学习打卡记录生成一份阶段成长复盘报告（累计投入主题、掌握亮点、薄弱项与下一阶段复习建议）。"
 	default:
 		return nil, ErrInvalid
 	}

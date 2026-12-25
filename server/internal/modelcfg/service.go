@@ -385,6 +385,11 @@ func (s *Service) DefaultRerank(ctx context.Context) (ResolvedModel, bool, error
 	return s.defaultByType(ctx, "rerank")
 }
 
+// DefaultVLM 返回当前默认视觉多模态模型及其解密凭据。
+func (s *Service) DefaultVLM(ctx context.Context) (ResolvedModel, bool, error) {
+	return s.defaultByType(ctx, "vlm")
+}
+
 func (s *Service) defaultByType(ctx context.Context, modelType string) (ResolvedModel, bool, error) {
 	var id uuid.UUID
 	err := s.rt.Pool().QueryRow(ctx, `

@@ -19,7 +19,9 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/exporter"
 	"github.com/synapwiki/synapwiki/server/internal/httpx"
 	"github.com/synapwiki/synapwiki/server/internal/importer"
+	"github.com/synapwiki/synapwiki/server/internal/inbox"
 	"github.com/synapwiki/synapwiki/server/internal/mcp"
+	"github.com/synapwiki/synapwiki/server/internal/media"
 	"github.com/synapwiki/synapwiki/server/internal/middleware"
 	"github.com/synapwiki/synapwiki/server/internal/modelcfg"
 	"github.com/synapwiki/synapwiki/server/internal/pat"
@@ -29,6 +31,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/rag/retriever"
 	"github.com/synapwiki/synapwiki/server/internal/roadmap"
 	"github.com/synapwiki/synapwiki/server/internal/share"
+	"github.com/synapwiki/synapwiki/server/internal/snippet"
 	"github.com/synapwiki/synapwiki/server/internal/space"
 	"github.com/synapwiki/synapwiki/server/internal/webui"
 )
@@ -50,6 +53,9 @@ type Handlers struct {
 	PAT        *pat.Handler
 	MCP        *mcp.Handler
 	Backup     *backup.Handler
+	Inbox      *inbox.Handler
+	Snippet    *snippet.Handler
+	Media      *media.Handler
 }
 
 // NewRouter 组装 API、公开站 SSR、MCP Server 与内嵌 SPA。
@@ -128,6 +134,16 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Delete("/share-links/{id}", h.Share.Delete)
 				r.Post("/assets", h.Asset.Upload)
 				r.Get("/assets/{id}", h.Asset.Get)
+				r.Post("/assets/{id}/ocr", h.Media.ExtractOCR)
+				r.Get("/inbox", h.Inbox.List)
+				r.Post("/inbox", h.Inbox.Create)
+				r.Patch("/inbox/{id}", h.Inbox.Update)
+				r.Delete("/inbox/{id}", h.Inbox.Delete)
+				r.Post("/inbox/cluster", h.Inbox.Cluster)
+				r.Get("/snippets", h.Snippet.List)
+				r.Post("/snippets", h.Snippet.Create)
+				r.Delete("/snippets/{id}", h.Snippet.Delete)
+				r.Post("/snippets/{id}/use", h.Snippet.Use)
 				r.Get("/models", h.Model.List)
 				r.Get("/models/presets", h.Model.Presets)
 				r.Post("/search", h.Search.Search)
@@ -138,6 +154,7 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Post("/qa/conversations/{id}/messages", h.QA.Ask)
 				r.Post("/qa/messages/{id}/feedback", h.QA.Feedback)
 				r.Post("/ai/assist", h.QA.Assist)
+				r.Get("/ai/usage", h.QA.UsageStats)
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireAdmin)
 					r.Post("/models", h.Model.Create)

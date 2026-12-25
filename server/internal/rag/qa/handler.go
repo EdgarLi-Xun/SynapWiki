@@ -211,6 +211,7 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 		"has_stale":             res.HasStale,
 		"degraded":              res.Degraded,
 		"degrade_reason":        res.DegradeReason,
+		"debug_trace":           res.Trace,
 	})
 	writeSSE(w, flusher, "citations", citations)
 
@@ -246,6 +247,7 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 				"degraded":              res.Degraded,
 				"degrade_reason":        res.DegradeReason,
 				"redacted_count":        redactedCount,
+				"debug_trace":           res.Trace,
 			})
 		}
 	}
@@ -330,6 +332,18 @@ func (h *Handler) Assist(w http.ResponseWriter, r *http.Request) {
 		"completion_tokens": usage.CompletionTokens,
 		"ttft_ms":           time.Since(start).Milliseconds(),
 	})
+}
+
+// UsageStats 返回 AI 调用用量、延迟与 14 天趋势。
+func (h *Handler) UsageStats(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.UserFrom(r.Context())
+	stats, err := h.svc.UsageStats(r.Context(), user.ID, user.Role == "admin")
+	if err != nil {
+		slog.Error("ai usage stats error", "request_id", httpx.RequestIDFrom(r), "err", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "INTERNAL", "读取 AI 用量统计失败")
+		return
+	}
+	httpx.Data(w, http.StatusOK, stats)
 }
 
 func (h *Handler) shouldRedactCloud(r *http.Request, items []retriever.ChunkHit, scope retriever.ScopeFilter) bool {
