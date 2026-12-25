@@ -243,14 +243,16 @@ onMounted(() => void loadAll())
 
     <div class="settings-layout">
       <aside class="settings-nav">
+        <p class="nav-group">AI 与接入</p>
         <button type="button" class="nav-item" :class="{ active: section === 'models' }" @click="section = 'models'">
           <Cpu :size="15" />
           模型管理
         </button>
         <button type="button" class="nav-item" :class="{ active: section === 'tokens' }" @click="section = 'tokens'">
           <KeyRound :size="15" />
-          PAT 访问令牌
+          PAT 与 MCP
         </button>
+        <p class="nav-group">数据与治理</p>
         <button type="button" class="nav-item" :class="{ active: section === 'backups' }" @click="section = 'backups'">
           <Archive :size="15" />
           系统备份与恢复
@@ -259,6 +261,7 @@ onMounted(() => void loadAll())
           <ShieldCheck :size="15" />
           安全与保鲜
         </button>
+        <p class="nav-group">偏好与统计</p>
         <button type="button" class="nav-item" :class="{ active: section === 'usage' }" @click="section = 'usage'">
           <Activity :size="15" />
           用量与外观
@@ -384,7 +387,9 @@ onMounted(() => void loadAll())
 .settings-top { display: flex; align-items: center; gap: 16px; padding: 0 20px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
 .back { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-primary); text-decoration: none; font-size: 13px; }
 .settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); }
-.settings-nav { background: var(--bg-surface); border-right: 1px solid var(--border-subtle); padding: 16px; display: grid; align-content: start; gap: 10px; }
+.settings-nav { background: var(--bg-surface); border-right: 1px solid var(--border-subtle); padding: 16px; display: grid; align-content: start; gap: 6px; }
+.nav-group { margin: 10px 4px 2px; font-size: 11px; color: var(--text-muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.nav-group:first-child { margin-top: 0; }
 .nav-item { display: flex; align-items: center; gap: 8px; border: 1px solid transparent; border-radius: 8px; padding: 8px 10px; background: transparent; color: var(--text-primary); cursor: pointer; font-size: 13px; text-align: left; }
 .nav-item.active { background: color-mix(in srgb, var(--accent-primary) 16%, transparent); border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent); }
 .nav-hint { color: var(--text-muted); font-size: 12px; margin: 8px 0 0; line-height: 1.5; }
@@ -414,7 +419,7 @@ h1 { margin: 0 0 6px; font-size: 22px; }
 .pill-default { background: color-mix(in srgb, var(--accent-success) 20%, transparent); color: var(--accent-success); }
 .meta-line { margin: 8px 0 0; font-size: 12px; color: var(--text-muted); word-break: break-all; }
 .meta-line code { color: var(--text-primary); background: var(--bg-canvas); padding: 1px 6px; border-radius: 4px; }
-.warn-line { margin: 8px 0 0; color: var(--accent-warning); font-size: 12px; }
+.warn-line { margin: 8px 0 0; color: var(--accent-warning); font-size: 12px; background: color-mix(in srgb, var(--accent-warning) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent-warning) 35%, transparent); border-radius: 6px; padding: 6px 8px; }
 .probe-line { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; border-radius: 8px; padding: 6px 10px; }
 .probe-line.ok { background: color-mix(in srgb, var(--accent-success) 14%, transparent); color: var(--accent-success); }
 .probe-line.fail { background: color-mix(in srgb, #f87171 14%, transparent); color: #f87171; }

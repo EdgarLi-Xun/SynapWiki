@@ -14,12 +14,18 @@ const branch = ref('main')
 const subpath = ref('')
 const authToken = ref('')
 const busy = ref(false)
+const dragging = ref(false)
 const msg = ref('')
 const err = ref('')
 
 function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement
   files.value = Array.from(input.files ?? [])
+}
+
+function onDropFiles(e: DragEvent) {
+  dragging.value = false
+  files.value = Array.from(e.dataTransfer?.files ?? [])
 }
 
 async function submit() {
@@ -91,12 +97,36 @@ async function submit() {
         </div>
         <form class="form" @submit.prevent="submit">
           <template v-if="tab === 'file'">
-            <p class="muted">支持 .md / .txt / .html / .docx / 纯文本 .pdf / .zip</p>
-            <input type="file" multiple accept=".md,.markdown,.txt,.html,.htm,.docx,.pdf,.zip" @change="onFileChange" />
+            <label
+              class="drop-zone"
+              :class="{ active: dragging }"
+              @dragover.prevent="dragging = true"
+              @dragleave="dragging = false"
+              @drop.prevent="onDropFiles"
+            >
+              <strong>拖拽文件到此处，或点击选择</strong>
+              <span class="muted">支持 .md / .txt / .html / .docx / 纯文本 .pdf / .zip</span>
+              <input type="file" multiple accept=".md,.markdown,.txt,.html,.htm,.docx,.pdf,.zip" @change="onFileChange" />
+            </label>
+            <div v-if="files.length" class="file-chips">
+              <span v-for="f in files" :key="f.name" class="fchip">{{ f.name }}</span>
+            </div>
           </template>
           <template v-else-if="tab === 'obsidian'">
-            <p class="muted">上传 Obsidian Vault .zip，保留目录层级、Frontmatter、相对图片与 [[WikiLink]] 映射。</p>
-            <input type="file" accept=".zip" @change="onFileChange" />
+            <label
+              class="drop-zone"
+              :class="{ active: dragging }"
+              @dragover.prevent="dragging = true"
+              @dragleave="dragging = false"
+              @drop.prevent="onDropFiles"
+            >
+              <strong>拖拽 Obsidian Vault .zip 到此处，或点击选择</strong>
+              <span class="muted">保留目录层级、Frontmatter、相对图片与 [[WikiLink]] 映射。</span>
+              <input type="file" accept=".zip" @change="onFileChange" />
+            </label>
+            <div v-if="files.length" class="file-chips">
+              <span v-for="f in files" :key="f.name" class="fchip">{{ f.name }}</span>
+            </div>
           </template>
           <template v-else-if="tab === 'url'">
             <p class="muted">仅允许抓取公网 http/https 页面，自动保留代码块语言标注。</p>
@@ -131,6 +161,11 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .form { display: grid; gap: 10px; }
 input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
 .muted { color: var(--text-muted); font-size: 12px; margin: 0; }
+.drop-zone { display: grid; gap: 6px; justify-items: center; text-align: center; padding: 20px 14px; border: 1.5px dashed var(--border-subtle); border-radius: 10px; background: var(--bg-canvas); cursor: pointer; font-size: 13px; }
+.drop-zone.active { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-canvas)); }
+.drop-zone input { display: none; }
+.file-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fchip { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg-elevated); color: var(--text-primary); }
 .err { color: #f87171; font-size: 12px; margin: 0; }
 .ok { color: var(--accent-success); font-size: 12px; margin: 0; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; }

@@ -29,7 +29,16 @@ const restoreLocalPath = ref('')
 const restorePassphrase = ref('')
 const restoreBusy = ref(false)
 const restoreSummary = ref<RestoreSummary | null>(null)
+const copiedSQL = ref(false)
 const step = ref(1)
+
+function copyRepairSQL() {
+  if (!probe.value?.repair_sql) return
+  void navigator.clipboard?.writeText(probe.value.repair_sql).then(() => {
+    copiedSQL.value = true
+    window.setTimeout(() => { copiedSQL.value = false }, 1800)
+  })
+}
 const error = ref('')
 const submitting = ref(false)
 const testing = ref(false)
@@ -233,8 +242,14 @@ async function submitRestore() {
           <label>或指定服务器 DATA_DIR/backups/ 内的文件名<input v-model="restoreLocalPath" placeholder="synapwiki-20261225-xxxxxx.sw-backup.tar.gz" /></label>
           <label>解密口令（恢复加密备份 .enc 时必填）<input v-model="restorePassphrase" type="password" placeholder="明文备份留空" /></label>
           <div v-if="restoreSummary" class="probe">
-            <p>恢复完成（Schema v{{ restoreSummary.schema_version }}，恢复附件 {{ restoreSummary.assets_restored }} 个，入队重建向量 {{ restoreSummary.reindex_queued }} 篇）。</p>
-            <p>表行数：{{ Object.entries(restoreSummary.row_counts).map(([k, v]) => `${k}=${v}`).join(', ') }}</p>
+            <p><strong>恢复完成</strong> · Schema v{{ restoreSummary.schema_version }} · App v{{ restoreSummary.app_version }}</p>
+            <div class="stat-grid">
+              <div v-for="[tbl, cnt] in Object.entries(restoreSummary.row_counts)" :key="tbl" class="stat-cell">
+                <span>{{ tbl }}</span><strong>{{ cnt }}</strong>
+              </div>
+              <div class="stat-cell"><span>附件还原</span><strong>{{ restoreSummary.assets_restored }}</strong></div>
+              <div class="stat-cell"><span>待重建向量</span><strong>{{ restoreSummary.reindex_queued }}</strong></div>
+            </div>
             <button type="button" @click="router.push('/login')">前往登录</button>
           </div>
           <p v-if="error" class="error">{{ error }}</p>
@@ -263,7 +278,10 @@ async function submitRestore() {
             <p>PostgreSQL {{ probe.postgres_version }} · {{ probe.schema_state === 'empty' ? '空库' : '已有业务表' }}</p>
             <p>已安装扩展：{{ probe.installed_extensions.join(', ') || '无' }}</p>
             <p v-if="probe.missing_extensions.length">缺失扩展：{{ probe.missing_extensions.join(', ') }}</p>
-            <pre v-if="probe.repair_sql">{{ probe.repair_sql }}</pre>
+            <div v-if="probe.repair_sql" class="sql-box">
+              <button type="button" class="ghost sql-copy" @click="copyRepairSQL">{{ copiedSQL ? '已复制 SQL' : '复制修复 SQL' }}</button>
+              <pre>{{ probe.repair_sql }}</pre>
+            </div>
           </div>
         </template>
 
@@ -318,5 +336,11 @@ button.active, .ghost { background: var(--bg-elevated); color: var(--text-primar
 .muted { color: var(--text-muted); }
 .error { color: #f87171; }
 .probe { border: 1px solid var(--border-subtle); border-radius: 8px; padding: 12px; color: var(--text-muted); }
-pre { white-space: pre-wrap; color: var(--text-primary); }
+pre { white-space: pre-wrap; color: var(--text-primary); margin: 0; font-size: 12px; }
+.sql-box { display: grid; gap: 6px; }
+.sql-copy { justify-self: start; padding: 4px 10px; font-size: 12px; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; margin: 8px 0; }
+.stat-cell { background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 6px 8px; display: grid; gap: 2px; font-size: 11px; }
+.stat-cell span { color: var(--text-muted); }
+.stat-cell strong { font-size: 14px; color: var(--text-primary); }
 </style>

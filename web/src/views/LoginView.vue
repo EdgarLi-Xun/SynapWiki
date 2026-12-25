@@ -29,31 +29,36 @@ async function submit() {
 <template>
   <main class="page">
     <form class="card" @submit.prevent="submit">
-      <p class="eyebrow">登录</p>
+      <div class="brand"><strong>SynapWiki</strong><span class="badge">自托管 AI 知识库</span></div>
+      <div class="auth-tabs">
+        <RouterLink class="tab active" to="/login">账号登录</RouterLink>
+        <RouterLink class="tab" to="/register">邀请注册</RouterLink>
+      </div>
       <h1>进入工作台</h1>
       <label>
         用户名或邮箱
-        <input v-model="username" autocomplete="username" required />
+        <input v-model="username" autocomplete="username" placeholder="you@company.com" required />
       </label>
       <label>
         密码
         <input v-model="password" type="password" autocomplete="current-password" required />
       </label>
       <p v-if="error || auth.bootstrapError" class="error">{{ error || auth.bootstrapError }}</p>
-      <Button type="submit" :disabled="submitting">登录</Button>
-      <RouterLink class="link" to="/register">持有邀请码？前往注册</RouterLink>
+      <Button type="submit" :disabled="submitting">{{ submitting ? '登录中…' : '登录' }}</Button>
     </form>
   </main>
 </template>
 
 <style scoped>
-.page { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-.card { width: min(420px, 100%); display: grid; gap: 12px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 28px; }
-.eyebrow { color: var(--accent-primary); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; margin: 0; }
-h1 { margin: 0 0 8px; }
-label { display: grid; gap: 6px; color: var(--text-muted); }
+.page { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg-canvas); }
+.card { width: min(440px, 100%); display: grid; gap: 12px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 28px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24); }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg-elevated); color: var(--text-muted); }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; border-radius: 10px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); }
+.tab { text-align: center; text-decoration: none; font-size: 13px; color: var(--text-muted); padding: 7px; border-radius: 7px; }
+.tab.active { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16); }
+h1 { margin: 2px 0 4px; font-size: 20px; }
+label { display: grid; gap: 6px; color: var(--text-muted); font-size: 13px; }
 input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 10px 12px; }
-button { border: 0; border-radius: 8px; padding: 10px 12px; background: var(--accent-primary); color: #fff; cursor: pointer; }
-.link { color: var(--accent-primary); }
-.error { color: #f87171; margin: 0; }
+.error { color: #f87171; font-size: 13px; margin: 0; }
 </style>

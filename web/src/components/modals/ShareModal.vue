@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Copy, Trash2, X } from 'lucide-vue-next'
+import { Copy, ExternalLink, Trash2, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import SecretScanModal, { type SecretScanResult } from './SecretScanModal.vue'
 
@@ -33,6 +33,13 @@ const scanResult = ref<SecretScanResult | null>(null)
 const pendingBypass = ref<(() => Promise<void>) | null>(null)
 
 const publicURL = computed(() => (props.spaceSlug ? `${window.location.origin}/p/${props.spaceSlug}` : ''))
+
+const visOptions = [
+  { id: 'private', title: '仅自己可见', tag: 'Private', desc: '仅创建者可读写与 AI 检索。' },
+  { id: 'internal', title: '团队内可见', tag: 'Internal', desc: '空间成员可见并进入权限隔离检索。' },
+  { id: 'link', title: '凭链接访问', tag: 'Link', desc: '持有 /s/{token} 链接及密码可访问。' },
+  { id: 'public', title: '公开访问', tag: 'Public', desc: '免登录 SSR 展示并输出 /llms.txt 与 RSS。' },
+]
 
 async function loadLinks() {
   if (!props.targetId) return
@@ -140,19 +147,34 @@ watch(
           <button type="button" class="icon" @click="emit('close')"><X :size="16" /></button>
         </header>
 
-        <div class="row">
-          <select v-model="vis">
-            <option value="private">仅自己可见 (Private)</option>
-            <option value="internal">团队内可见 (Internal)</option>
-            <option value="link">凭链接访问 (Link)</option>
-            <option value="public">公开访问 (Public)</option>
-          </select>
-          <button type="button" class="primary" @click="saveVisibility()">保存</button>
+        <div class="vis-grid">
+          <button
+            v-for="opt in visOptions"
+            :key="opt.id"
+            type="button"
+            class="vis-card"
+            :class="{ active: vis === opt.id }"
+            @click="vis = opt.id"
+          >
+            <div class="vis-top">
+              <strong>{{ opt.title }}</strong>
+              <span v-if="currentVisibility === opt.id" class="cur-pill">当前</span>
+              <span v-else class="tag-pill">{{ opt.tag }}</span>
+            </div>
+            <p>{{ opt.desc }}</p>
+          </button>
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button type="button" class="primary" @click="saveVisibility()">保存可见性</button>
         </div>
 
         <div v-if="vis === 'public' && publicURL" class="pub-box">
           <p class="muted">公开站与 AI 索引地址：</p>
-          <div class="pub-line"><code>{{ publicURL }}</code><button type="button" class="mini" @click="copyText(publicURL)"><Copy :size="12" /></button></div>
+          <div class="pub-line">
+            <code>{{ publicURL }}</code>
+            <a :href="publicURL" target="_blank" rel="noopener noreferrer" class="mini" title="新标签打开"><ExternalLink :size="12" /></a>
+            <button type="button" class="mini" @click="copyText(publicURL)"><Copy :size="12" /></button>
+          </div>
           <div class="pub-line"><code>{{ publicURL }}/llms.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms.txt`)"><Copy :size="12" /></button></div>
           <div class="pub-line"><code>{{ publicURL }}/llms-full.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms-full.txt`)"><Copy :size="12" /></button></div>
           <div class="pub-line"><code>{{ publicURL }}/rss.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/rss.xml`)"><Copy :size="12" /></button></div>
@@ -198,6 +220,13 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .icon { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
 .row { display: flex; gap: 8px; }
 .row select, .row input { flex: 1; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
+.vis-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.vis-card { text-align: left; border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 10px; padding: 10px; cursor: pointer; display: grid; gap: 4px; }
+.vis-card.active { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-canvas)); }
+.vis-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 13px; }
+.vis-card p { margin: 0; font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+.cur-pill { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent-success) 20%, transparent); color: var(--accent-success); }
+.tag-pill { font-size: 10px; color: var(--text-muted); }
 .pub-box { background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px; display: grid; gap: 6px; }
 .pub-line, .link-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .pub-line code, .link-row code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

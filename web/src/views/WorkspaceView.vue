@@ -128,7 +128,7 @@ async function loadModelSummary() {
 }
 
 onMounted(async () => {
-  await Promise.all([spaces.load(), loadModelSummary()])
+  await Promise.all([spaces.load(), loadModelSummary(), loadLatestBackup()])
   await loadTree()
   if (typeof route.query.doc === 'string' && route.query.doc) {
     await openDoc(route.query.doc)
@@ -288,6 +288,19 @@ async function loadTree() {
     nodes.value = await api<TreeNode[]>(`/api/v1/spaces/${spaces.currentId}/tree${query}`)
   } catch (err) {
     reportError(err, '加载目录树失败')
+  }
+}
+
+const latestBackup = ref<{ status: string; created_at: string } | null>(null)
+const spaceDocCount = computed(() => nodes.value.filter((n) => !n.is_folder).length)
+
+async function loadLatestBackup() {
+  if (!auth.isAdmin) return
+  try {
+    const list = await api<Array<{ status: string; created_at: string }>>('/api/v1/backups')
+    latestBackup.value = list[0] ?? null
+  } catch {
+    latestBackup.value = null
   }
 }
 
@@ -795,6 +808,15 @@ async function createInvite() {
           @remove="removeNode"
           @move="moveNode"
         />
+        <div class="sidebar-foot">
+          <div class="sf-row"><span>当前视图文档</span><strong>{{ spaceDocCount }} 篇</strong></div>
+          <div v-if="auth.isAdmin" class="sf-row">
+            <span>最近备份</span>
+            <RouterLink class="sf-link" to="/app/settings">
+              {{ latestBackup ? `${latestBackup.status === 'ready' ? '正常' : latestBackup.status} · ${new Date(latestBackup.created_at).toLocaleDateString()}` : '暂无' }}
+            </RouterLink>
+          </div>
+        </div>
       </aside>
 
       <main ref="mainRef" class="main" @scroll="onMainScroll">
@@ -1054,4 +1076,8 @@ async function createInvite() {
   .sidebar.mobile-open { display: grid; }
   .qa, .qa-toggle, .toc-panel { display: none; }
 }
+.sidebar-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border-subtle); display: grid; gap: 6px; font-size: 11px; color: var(--text-muted); }
+.sf-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.sf-row strong { color: var(--text-primary); font-weight: 600; }
+.sf-link { color: var(--accent-primary); text-decoration: none; }
 </style>

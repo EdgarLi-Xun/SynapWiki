@@ -78,6 +78,7 @@ const checkinNodeId = ref<string | null>(null)
 const checkinMinutes = ref(45)
 const checkinArtifact = ref('')
 const checkinReflection = ref('')
+const checkinSaveNote = ref(false)
 
 const diffLabels: Record<string, string> = {
   required: '必学',
@@ -136,7 +137,7 @@ const heatCells = computed(() => {
   const map = new Map((heatmap.value?.days ?? []).map((d) => [d.date, d.minutes]))
   const cells: { date: string; level: number; minutes: number }[] = []
   const now = new Date()
-  for (let i = 83; i >= 0; i--) {
+  for (let i = 363; i >= 0; i--) {
     const dt = new Date(now)
     dt.setDate(now.getDate() - i)
     const key = dt.toISOString().slice(0, 10)
@@ -146,6 +147,13 @@ const heatCells = computed(() => {
   }
   return cells
 })
+
+function stageProgress(st: StageView) {
+  const total = st.nodes.length
+  const done = st.nodes.filter((n) => n.progress_status === 'mastered').length
+  const pct = total ? Math.round((done / total) * 100) : 0
+  return { done, total, pct }
+}
 
 async function openRoadmap(id: string) {
   activeId.value = id
@@ -271,10 +279,32 @@ async function submitCheckin() {
         source_channel: 'web',
       }),
     })
+    if (checkinSaveNote.value) {
+      const today = new Date().toISOString().slice(0, 10)
+      const bodyLines = [
+        `# 学习打卡 · ${today}`,
+        '',
+        `- 路线图：${detail.value?.title || ''}`,
+        `- 时长：${Number(checkinMinutes.value) || 0} 分钟`,
+        ...urls.map((u) => `- 产出：${u}`),
+        '',
+        checkinReflection.value || '（无心得备注）',
+      ]
+      await api(`/api/v1/spaces/${props.spaceId}/documents`, {
+        method: 'POST',
+        body: JSON.stringify({
+          title: `学习打卡 · ${today}`,
+          doc_type: 'tech_doc',
+          content_md: bodyLines.join('\n'),
+        }),
+      }).catch(() => {})
+    }
     checkinOpen.value = false
     checkinArtifact.value = ''
     checkinReflection.value = ''
+    checkinSaveNote.value = false
     await openRoadmap(activeId.value)
+    await loadList()
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : '打卡失败'
   }
@@ -295,16 +325,18 @@ onMounted(() => void loadList())
     <section v-if="heatmap" class="stage-card">
       <div class="hm-head">
         <strong><Flame :size="14" /> 连续打卡 {{ heatmap.streak }} 天</strong>
-        <span class="muted">近 12 周热力图 · 累计 {{ heatmap.total_minutes }} 分钟</span>
+        <span class="muted">近 52 周热力图 · 累计 {{ heatmap.total_minutes }} 分钟</span>
       </div>
-      <div class="hm-grid">
-        <div
-          v-for="c in heatCells"
-          :key="c.date"
-          class="hm-cell"
-          :class="`lv-${c.level}`"
-          :title="`${c.date}: ${c.minutes} 分钟`"
-        />
+      <div class="hm-scroll">
+        <div class="hm-grid">
+          <div
+            v-for="c in heatCells"
+            :key="c.date"
+            class="hm-cell"
+            :class="`lv-${c.level}`"
+            :title="`${c.date}: ${c.minutes} 分钟`"
+          />
+        </div>
       </div>
     </section>
 
@@ -379,7 +411,10 @@ onMounted(() => void loadList())
       </div>
 
       <section v-for="st in detail.stages" :key="st.id" class="stage-card">
-        <h3>{{ st.title }}</h3>
+        <div class="stage-head">
+          <h3>{{ st.title }}</h3>
+          <span class="stage-pct">{{ stageProgress(st).done }}/{{ stageProgress(st).total }} · {{ stageProgress(st).pct }}%</span>
+        </div>
         <div v-for="node in st.nodes" :key="node.id" class="node-row">
           <select :value="node.progress_status" @change="updateProgress(node.id, ($event.target as HTMLSelectElement).value)">
             <option v-for="(label, key) in statusLabels" :key="key" :value="key">{{ label }}</option>
@@ -413,6 +448,7 @@ onMounted(() => void loadList())
           <label>时长（分钟）<input v-model.number="checkinMinutes" type="number" min="0" max="1440" /></label>
           <label>实战产出链接（Commit / PR / Demo URL）<input v-model="checkinArtifact" placeholder="https://github.com/..." /></label>
           <label>学习心得（Markdown）<textarea v-model="checkinReflection" rows="3" placeholder="记录关键收获与踩坑…" /></label>
+          <label class="save-note-chk"><input v-model="checkinSaveNote" type="checkbox" /> 同步沉淀为正式技术笔记</label>
           <div class="rm-head-actions">
             <button type="button" class="ghost" @click="checkinOpen = false">取消</button>
             <button type="button" class="primary" @click="submitCheckin">提交打卡</button>
@@ -446,6 +482,9 @@ onMounted(() => void loadList())
 .progress-bar .fill { height: 100%; background: var(--accent-success); transition: width 0.2s; }
 .stage-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px; display: grid; gap: 8px; }
 .stage-card h3 { margin: 0; font-size: 15px; }
+.stage-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.stage-pct { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent-success) 14%, transparent); color: var(--accent-success); }
+.save-note-chk { display: flex !important; align-items: center; gap: 6px; font-size: 12px; color: var(--text-primary) !important; }
 .node-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 8px; background: var(--bg-canvas); border-radius: 8px; font-size: 13px; }
 .node-title { flex: 1; min-width: 140px; }
 .diff-pill { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--bg-elevated); color: var(--accent-primary); }
@@ -464,8 +503,9 @@ input, select, textarea { border: 1px solid var(--border-subtle); background: va
 .rm-err { margin: 0; color: #f87171; font-size: 13px; }
 .hm-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .hm-head strong { display: inline-flex; align-items: center; gap: 5px; color: var(--accent-warning); }
-.hm-grid { display: grid; grid-template-columns: repeat(28, minmax(0, 1fr)); gap: 3px; }
-.hm-cell { aspect-ratio: 1; border-radius: 3px; background: var(--bg-elevated); }
+.hm-scroll { overflow-x: auto; padding-bottom: 2px; }
+.hm-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 10px); grid-auto-columns: 10px; gap: 3px; width: max-content; }
+.hm-cell { width: 10px; height: 10px; border-radius: 2px; background: var(--bg-elevated); }
 .hm-cell.lv-1 { background: color-mix(in srgb, var(--accent-success) 30%, var(--bg-elevated)); }
 .hm-cell.lv-2 { background: color-mix(in srgb, var(--accent-success) 55%, var(--bg-elevated)); }
 .hm-cell.lv-3 { background: color-mix(in srgb, var(--accent-success) 80%, var(--bg-elevated)); }

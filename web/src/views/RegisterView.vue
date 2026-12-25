@@ -38,28 +38,37 @@ async function submit() {
 <template>
   <main class="page">
     <form class="card" @submit.prevent="submit">
-      <p class="eyebrow">邀请注册</p>
+      <div class="brand"><strong>SynapWiki</strong><span class="badge">自托管 AI 知识库</span></div>
+      <div class="auth-tabs">
+        <RouterLink class="tab" to="/login">账号登录</RouterLink>
+        <RouterLink class="tab active" to="/register">邀请注册</RouterLink>
+      </div>
       <h1>加入 SynapWiki</h1>
-      <label>邀请码<input v-model="invite" required /></label>
+      <p class="iso-tip">注册后将自动为你创建独立的<strong>个人私有空间</strong>（仅本人可见，Admin 亦不可越权访问或检索）。</p>
+      <label>邀请码<input v-model="invite" placeholder="粘贴管理员生成的邀请码" required /></label>
       <label>邮箱<input v-model="email" type="email" required /></label>
       <label>用户名<input v-model="username" required /></label>
       <label>显示名<input v-model="displayName" required /></label>
-      <label>密码<input v-model="password" type="password" minlength="8" required /></label>
+      <label>密码（至少 8 位）<input v-model="password" type="password" minlength="8" required /></label>
       <p v-if="error" class="error">{{ error }}</p>
-      <button type="submit" :disabled="submitting">注册并进入工作台</button>
-      <RouterLink class="link" to="/login">已有账号？前往登录</RouterLink>
+      <button type="submit" :disabled="submitting">{{ submitting ? '注册中…' : '注册并进入工作台' }}</button>
     </form>
   </main>
 </template>
 
 <style scoped>
-.page { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-.card { width: min(420px, 100%); display: grid; gap: 12px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 28px; }
-.eyebrow { color: var(--accent-primary); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; margin: 0; }
-h1 { margin: 0 0 8px; }
-label { display: grid; gap: 6px; color: var(--text-muted); }
+.page { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg-canvas); }
+.card { width: min(440px, 100%); display: grid; gap: 12px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 28px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24); }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg-elevated); color: var(--text-muted); }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; border-radius: 10px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); }
+.tab { text-align: center; text-decoration: none; font-size: 13px; color: var(--text-muted); padding: 7px; border-radius: 7px; }
+.tab.active { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16); }
+.iso-tip { margin: 0; font-size: 12px; line-height: 1.5; color: var(--accent-success); background: color-mix(in srgb, var(--accent-success) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent-success) 35%, transparent); border-radius: 8px; padding: 8px 10px; }
+h1 { margin: 2px 0 4px; font-size: 20px; }
+label { display: grid; gap: 6px; color: var(--text-muted); font-size: 13px; }
 input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 8px; padding: 10px 12px; }
-button { border: 0; border-radius: 8px; padding: 10px 12px; background: var(--accent-primary); color: #fff; cursor: pointer; }
-.link { color: var(--accent-primary); }
-.error { color: #f87171; margin: 0; }
+button { border: 0; border-radius: 8px; padding: 10px 12px; background: var(--accent-primary); color: #fff; cursor: pointer; font-weight: 600; }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+.error { color: #f87171; font-size: 13px; margin: 0; }
 </style>
