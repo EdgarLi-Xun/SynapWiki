@@ -109,10 +109,10 @@ CREATE TABLE documents (
     updated_by        UUID NOT NULL REFERENCES users(id),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at        TIMESTAMPTZ,
-    UNIQUE (space_id, slug)
+    deleted_at        TIMESTAMPTZ
 );
 
+CREATE UNIQUE INDEX idx_docs_space_slug_active ON documents(space_id, slug) WHERE deleted_at IS NULL;
 CREATE INDEX idx_docs_space_tree     ON documents USING GIST (tree_path);
 CREATE INDEX idx_docs_frontmatter    ON documents USING GIN (frontmatter jsonb_path_ops);
 CREATE INDEX idx_docs_tags           ON documents USING GIN (tags);

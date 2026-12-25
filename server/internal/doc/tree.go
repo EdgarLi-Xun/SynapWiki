@@ -35,8 +35,7 @@ func ReplacePrefix(path, oldPrefix, newPrefix string) string {
 	return path
 }
 
-// Slugify 生成 URL 友好且非空的 slug。
-func Slugify(title string) string {
+func slugBase(title string) (string, bool) {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(title)) {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
@@ -48,25 +47,75 @@ func Slugify(title string) string {
 	slug := slugCleaner.ReplaceAllString(b.String(), "-")
 	slug = strings.Trim(slug, "-")
 	if slug == "" {
-		return "doc"
+		return "doc", false
 	}
 	if len(slug) > 80 {
-		return slug[:80]
+		slug = strings.TrimRight(slug[:80], "-")
+		if slug == "" {
+			return "doc", false
+		}
+	}
+	return slug, true
+}
+
+// Slugify 生成 URL 友好且非空的 slug。
+func Slugify(title string) string {
+	slug, _ := slugBase(title)
+	return slug
+}
+
+// UniqueSlug 在冲突时追加短后缀；对无 ASCII 字符的标题直接使用短随机后缀避免退化冲突。
+func UniqueSlug(base string, exists func(string) bool) string {
+	slug, err := UniqueSlugE(base, func(candidate string) (bool, error) {
+		return exists(candidate), nil
+	})
+	if err != nil {
+		prefix, _ := slugBase(base)
+		return prefix + "-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 	}
 	return slug
 }
 
-// UniqueSlug 在冲突时追加短后缀。
-func UniqueSlug(base string, exists func(string) bool) string {
-	slug := Slugify(base)
-	if !exists(slug) {
-		return slug
+// UniqueSlugE 在冲突时追加短后缀并透传判重错误；对无 ASCII 字符的标题直接使用短随机后缀避免退化冲突。
+func UniqueSlugE(base string, exists func(string) (bool, error)) (string, error) {
+	slug, hasASCII := slugBase(base)
+	if !hasASCII {
+		return randomSlug(slug, exists)
+	}
+	taken, err := exists(slug)
+	if err != nil {
+		return "", err
+	}
+	if !taken {
+		return slug, nil
 	}
 	for i := 2; i < 1000; i++ {
 		candidate := fmt.Sprintf("%s-%d", slug, i)
-		if !exists(candidate) {
-			return candidate
+		taken, err := exists(candidate)
+		if err != nil {
+			return "", err
+		}
+		if !taken {
+			return candidate, nil
 		}
 	}
-	return slug + "-" + uuid.NewString()[:8]
+	return randomSlug(slug, exists)
+}
+
+func randomSlug(prefix string, exists func(string) (bool, error)) (string, error) {
+	for i := 0; i < 5; i++ {
+		suffix := uuid.NewString()[:8]
+		if i >= 2 {
+			suffix = strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+		}
+		candidate := prefix + "-" + suffix
+		taken, err := exists(candidate)
+		if err != nil {
+			return "", err
+		}
+		if !taken {
+			return candidate, nil
+		}
+	}
+	return "", ErrConflict
 }

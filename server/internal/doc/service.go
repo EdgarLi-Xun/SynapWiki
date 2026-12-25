@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/synapwiki/synapwiki/server/internal/platform/crypto"
 	"github.com/synapwiki/synapwiki/server/internal/platform/db/dbgen"
@@ -23,6 +25,7 @@ var (
 	ErrNotFound  = errors.New("document not found")
 	ErrForbidden = errors.New("forbidden")
 	ErrInvalid   = errors.New("invalid document")
+	ErrConflict  = errors.New("document conflict")
 )
 
 // SecretScanError 表示文档在公开/发布/分享/导出前命中高或中危敏感信息。
@@ -204,36 +207,74 @@ func (s *Service) Create(ctx context.Context, actor space.Actor, spaceID uuid.UU
 		parentPath = parent.TreePath
 		parentID = pgtype.UUID{Bytes: *input.ParentID, Valid: true}
 	}
-	slug := UniqueSlug(title, func(candidate string) bool {
-		exists, _ := s.rt.Queries().DocumentSlugExists(ctx, dbgen.DocumentSlugExistsParams{SpaceID: spaceID, Slug: candidate})
-		return exists
-	})
 	frontmatter := input.Frontmatter
 	if len(frontmatter) == 0 {
 		frontmatter = []byte(`{}`)
 	}
-	created, err := s.rt.Queries().CreateDocument(ctx, dbgen.CreateDocumentParams{
-		ID:          id,
-		SpaceID:     spaceID,
-		ParentID:    parentID,
-		TreePath:    JoinPath(parentPath, LabelFromID(id)),
-		SortOrder:   0,
-		IsFolder:    input.IsFolder,
-		Slug:        slug,
-		Title:       title,
-		DocType:     docType,
-		ContentMd:   input.ContentMd,
-		Frontmatter: frontmatter,
-		Tags:        []string{},
-		Status:      "draft",
-		OwnerID:     actor.ID,
-		CreatedBy:   actor.ID,
-		UpdatedBy:   actor.ID,
-	})
+	exists := func(candidate string) (bool, error) {
+		return s.rt.Queries().DocumentSlugExists(ctx, dbgen.DocumentSlugExistsParams{SpaceID: spaceID, Slug: candidate})
+	}
+	created, err := createDocumentWithRetry(
+		func(attempt int) (string, error) {
+			if attempt == 2 {
+				prefix, _ := slugBase(title)
+				return randomSlug(prefix, exists)
+			}
+			return UniqueSlugE(title, exists)
+		},
+		func(slug string) (dbgen.Document, error) {
+			return s.rt.Queries().CreateDocument(ctx, dbgen.CreateDocumentParams{
+				ID:          id,
+				SpaceID:     spaceID,
+				ParentID:    parentID,
+				TreePath:    JoinPath(parentPath, LabelFromID(id)),
+				SortOrder:   0,
+				IsFolder:    input.IsFolder,
+				Slug:        slug,
+				Title:       title,
+				DocType:     docType,
+				ContentMd:   input.ContentMd,
+				Frontmatter: frontmatter,
+				Tags:        []string{},
+				Status:      "draft",
+				OwnerID:     actor.ID,
+				CreatedBy:   actor.ID,
+				UpdatedBy:   actor.ID,
+			})
+		},
+	)
 	if err != nil {
 		return Document{}, err
 	}
 	return toDocument(created), nil
+}
+
+func isSlugUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" &&
+		(pgErr.ConstraintName == "" || strings.Contains(pgErr.ConstraintName, "slug"))
+}
+
+func createDocumentWithRetry(
+	nextSlug func(attempt int) (string, error),
+	insert func(slug string) (dbgen.Document, error),
+) (dbgen.Document, error) {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		slug, err := nextSlug(attempt)
+		if err != nil {
+			return dbgen.Document{}, err
+		}
+		created, err := insert(slug)
+		if err == nil {
+			return created, nil
+		}
+		if !isSlugUniqueViolation(err) {
+			return dbgen.Document{}, err
+		}
+		lastErr = err
+	}
+	return dbgen.Document{}, fmt.Errorf("%w: %w", ErrConflict, lastErr)
 }
 
 // Get 返回文档详情。

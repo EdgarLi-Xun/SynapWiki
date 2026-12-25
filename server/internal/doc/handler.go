@@ -222,6 +222,9 @@ func writeDocError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, r, http.StatusForbidden, "FORBIDDEN", "无权执行该操作")
 	case errors.Is(err, ErrInvalid):
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_DOCUMENT", "文档信息不完整")
+	case errors.Is(err, ErrConflict):
+		slog.Warn("doc conflict error", "request_id", httpx.RequestIDFrom(r), "err", err)
+		httpx.Error(w, r, http.StatusConflict, "DOC_CONFLICT", "文档标识冲突，请重试")
 	default:
 		slog.Error("doc request error", "request_id", httpx.RequestIDFrom(r), "err", err)
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无效或操作失败")
