@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMagicKeys, whenever } from '@vueuse/core'
-import { Activity, Bot, ChevronDown, Cpu, Download, FileCode2, FilePlus2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, KeyRound, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Newspaper, PanelRightClose, Plus, RefreshCw, Search, SearchCheck, Settings, Share2, ShieldAlert, Sparkles, Sun, Table2, Terminal, Upload, User, UserCog, Users, X } from 'lucide-vue-next'
+import { Activity, Bot, ChevronDown, Cpu, Download, FileCode2, FilePlus2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, KeyRound, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Newspaper, PanelRightClose, Plus, RefreshCw, Search, SearchCheck, Settings, Share2, ShieldAlert, Sparkles, Sun, Table2, Terminal, Trash2, Upload, User, UserCog, Users, X } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSpaceStore } from '../stores/space'
 import { PRESET_ACCENT, useThemeStore, type ThemePreset } from '../stores/theme'
@@ -590,30 +590,39 @@ async function renameNode(id: string) {
   }
 }
 
+const deletingDocIds = new Set<string>()
+
 async function removeNode(id: string) {
   const target = nodes.value.find((n) => n.id === id)
+  const isFolder = target?.is_folder ?? (current.value?.id === id ? current.value.is_folder : false)
+  const title = target?.title ?? (current.value?.id === id ? current.value.title : '')
   const confirmed = await confirmDialog({
-    title: target?.is_folder ? '删除文件夹' : '删除文档',
-    message: target?.title
-      ? target.is_folder
-        ? `确认删除文件夹「${target.title}」及其子节点？`
-        : `确认删除文档「${target.title}」及其子节点？`
+    title: isFolder ? '删除文件夹' : '删除文档',
+    message: title
+      ? isFolder
+        ? `确认删除文件夹「${title}」及其子节点？`
+        : `确认删除文档「${title}」及其子节点？`
       : '确认删除该节点及其子节点？',
-    detail: target?.is_folder ? '该文件夹下的子文档与子文件夹将一并移除。' : '移除后该节点将从当前目录树中删除。',
+    detail: isFolder ? '该文件夹下的子文档与子文件夹将一并移除。' : '移除后该节点将从当前目录树中删除。',
     confirmText: '确认删除',
     tone: 'danger',
   })
   if (!confirmed) return
+  deletingDocIds.add(id)
   actionError.value = ''
   try {
     await api(`/api/v1/documents/${id}`, { method: 'DELETE' })
     if (current.value?.id === id) {
       current.value = null
       draft.value = ''
+      saveState.value = '已保存'
+      activeHeadingId.value = ''
     }
     await loadTree()
   } catch (err) {
     reportError(err, '删除失败')
+  } finally {
+    deletingDocIds.delete(id)
   }
 }
 
@@ -631,27 +640,31 @@ async function moveNode(payload: MovePayload) {
 }
 
 async function saveDraft() {
-  if (!current.value) return
+  const active = current.value
+  if (!active || deletingDocIds.has(active.id)) return
+  const docId = active.id
   actionError.value = ''
   saveState.value = '保存中'
   try {
     const parsed = splitFrontmatter(draft.value)
     const tags = Array.isArray(parsed.frontmatter.tags)
       ? parsed.frontmatter.tags.map(String).filter(Boolean)
-      : current.value.tags
-    const doc = await api<DocumentDetail>(`/api/v1/documents/${current.value.id}`, {
+      : active.tags
+    const doc = await api<DocumentDetail>(`/api/v1/documents/${docId}`, {
       method: 'PATCH',
       body: JSON.stringify({
         content_md: draft.value,
-        title: current.value.title.trim() || '未命名文档',
+        title: active.title.trim() || '未命名文档',
         frontmatter: parsed.frontmatter,
         tags,
       }),
     })
+    if (deletingDocIds.has(docId) || current.value?.id !== docId) return
     current.value = doc
     saveState.value = '已保存'
     await loadTree()
   } catch (err) {
+    if (deletingDocIds.has(docId) || current.value?.id !== docId) return
     saveState.value = '未保存'
     reportError(err, '保存草稿失败')
   }
@@ -1166,6 +1179,10 @@ async function changePreset(preset: ThemePreset) {
               <button v-if="current.status !== 'deprecated'" type="button" class="meta-btn" @click="deprecateDoc">
                 标为废弃
               </button>
+              <button type="button" class="meta-btn danger" @click="removeNode(current.id)">
+                <Trash2 :size="12" />
+                删除
+              </button>
             </div>
             <div v-if="current.stale || current.status === 'deprecated'" class="freshness-banner">
               <span v-if="current.status === 'deprecated'">此文档已标记为废弃（Deprecated），AI 问答引用时会自动告警。</span>
@@ -1635,6 +1652,8 @@ async function changePreset(preset: ThemePreset) {
 .meta-ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .meta-btn { border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-secondary); border-radius: 6px; padding: 2px 8px; font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .meta-btn:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.meta-btn.danger { color: var(--accent-danger); }
+.meta-btn.danger:hover { border-color: color-mix(in srgb, var(--accent-danger) 45%, transparent); background: var(--accent-danger-soft); color: var(--accent-danger); }
 .index-error { margin: 0 0 10px; font-size: 12px; color: var(--accent-warning); background: var(--accent-warning-soft); border-radius: 7px; padding: 6px 10px; }
 .freshness-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; font-size: 12px; color: var(--text-primary); background: var(--accent-warning-soft); border: 1px solid color-mix(in srgb, var(--accent-warning) 35%, transparent); border-left: 3px solid var(--accent-warning); border-radius: 8px; padding: 8px 12px; }
 .tag { background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--accent-primary); border-radius: 5px; padding: 1px 7px; font-size: 11px; }

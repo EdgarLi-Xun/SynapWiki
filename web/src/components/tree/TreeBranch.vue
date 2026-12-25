@@ -11,6 +11,7 @@ import {
   HelpCircle,
   MoreHorizontal,
   Newspaper,
+  Trash2,
 } from 'lucide-vue-next'
 import type { MovePayload, TreeNode } from './DocTree.vue'
 
@@ -164,6 +165,15 @@ function openMore(event: MouseEvent) {
         >
           <FilePlus2 :size="13" />
         </button>
+        <button
+          type="button"
+          class="danger"
+          title="删除"
+          aria-label="删除"
+          @click.stop="emit('remove', node.id)"
+        >
+          <Trash2 :size="13" />
+        </button>
         <button type="button" title="更多操作" @click.stop="openMore">
           <MoreHorizontal :size="13" />
         </button>
@@ -247,4 +257,5 @@ function openMore(event: MouseEvent) {
   align-items: center;
 }
 .row-actions button:hover { color: var(--text-primary); background: var(--bg-canvas); }
+.row-actions button.danger:hover { color: var(--accent-danger); background: var(--accent-danger-soft); }
 </style>
