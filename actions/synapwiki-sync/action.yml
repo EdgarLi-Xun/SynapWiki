@@ -1,3 +1,4 @@
+# 文档同步 Action：通过 HMAC Webhook 触发仓库同步，或调用 sw CLI 推送 Markdown。
 name: SynapWiki Docs Sync
 description: Trigger SynapWiki Git Webhook sync (with HMAC-SHA256) or push Markdown documents via sw CLI.
 author: SynapWiki

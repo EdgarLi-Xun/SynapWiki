@@ -1,23 +1,30 @@
+/**
+ * 英文路线图文案：难度、进度、热力图、打卡、笔记、自测与复习。
+ */
 import type roadmapZh from '../zh-CN/roadmap'
 
 const roadmap: typeof roadmapZh = {
+  // 路线图难度文案
   difficulty: {
     required: 'Required',
     advanced: 'Advanced',
     project: 'Project',
     source_code: 'Source Dive',
   },
+  // 路线图进度状态文案
   status: {
     todo: 'To Do',
     learning: 'Learning',
     mastered: 'Mastered',
     review: 'Review',
   },
+  // 路线图卡片状态文案
   cardStatus: {
     todo: 'Not Started',
     learning: 'In Progress',
     done: 'Completed',
   },
+  // 文档类型名称
   docTypes: {
     blog: { label: 'Tech Blog', short: 'Blog', option: 'Tech Blog' },
     rfc: { label: 'Design RFC / ADR', short: 'RFC', option: 'Design RFC' },
@@ -26,6 +33,7 @@ const roadmap: typeof roadmapZh = {
     inbox: 'Spark',
     doc: 'Doc',
   },
+  // scope 分组文案
   scope: {
     team: 'Team',
     personal: 'Personal',
@@ -41,22 +49,30 @@ const roadmap: typeof roadmapZh = {
     switchToPrivateTitle: 'Set visible only to yourself',
     switchToTeamTitle: 'Share with team roadmap members',
   },
+  // 相对时间文案
   time: {
     justNow: 'Just now',
+    // minutesAgo：含插值或特殊占位，翻译时需保留花括号内容
     minutesAgo: '{count}m ago',
+    // hoursAgo：含插值或特殊占位，翻译时需保留花括号内容
     hoursAgo: '{count}h ago',
+    // daysAgo：含插值或特殊占位，翻译时需保留花括号内容
     daysAgo: '{count}d ago',
+    // minutes：含插值或特殊占位，翻译时需保留花括号内容
     minutes: '{count} min',
   },
+  // 导入弹窗文案
   import: {
     dialogAria: 'Import roadmap from Markdown',
     title: 'Import Roadmap from Markdown',
+    // 标签页文案
     tabs: {
       paste: 'Paste Markdown',
       file: 'Upload .md File',
     },
     titleOverridePlaceholder: 'Optional: override roadmap title (defaults to # heading or filename)',
     rangeModeAria: 'Estimated hours range strategy',
+    // rangeModes 分组文案
     rangeModes: {
       mid: 'Use midpoint of range',
       min: 'Use lower bound of range',
@@ -66,34 +82,42 @@ const roadmap: typeof roadmapZh = {
       '# Roadmap Title\n> Core principles\n\n## Stage 1: Basics (Est. 10–12 hours)\n- [ ] **Sample Node** · Est. 2–3 hours\n  - Summary: Node description\n  - Repo: [repo](https://github.com/org/repo)',
     dropZonePrompt: 'Drop a .md / .markdown / .txt file here, or click to select',
     dropZoneHint: 'Max 2 MB per file, up to 50 stages / 500 nodes.',
+    // 路线图难度文案
     difficulty: {
       required: 'Required',
       advanced: 'Advanced / Optional',
       project: 'Project',
       source_code: 'Source Dive',
     },
+    // summaryPill：含插值或特殊占位，翻译时需保留花括号内容
     summaryPill: '{stages} stages · {nodes} nodes',
     extraSectionsTip: 'These sections have no task lists and will be skipped to avoid empty stages: ',
     listSeparator: ', ',
+    // nodeCount：含插值或特殊占位，翻译时需保留花括号内容
     nodeCount: '{count} items',
     nodeDone: 'Done',
+    // linkCount：含插值或特殊占位，翻译时需保留花括号内容
     linkCount: '{count} links',
     unstagedTitle: 'Unstaged Nodes',
     saveSourceDoc: 'Also save the original Markdown as a tech doc (keeps principles, checklists, etc.)',
+    // sourceDocTitle：含插值或特殊占位，翻译时需保留花括号内容
     sourceDocTitle: '{title} (Source Checklist)',
     parseBusy: 'Parsing…',
     parsePreview: 'Parse & Preview',
     importBusy: 'Importing…',
     confirmImport: 'Confirm Import',
+    // 通用错误提示
     errors: {
       selectFile: 'Please select a .md / .markdown / .txt file first.',
       pasteContent: 'Please paste Markdown roadmap content.',
       parseFailed: 'Failed to parse Markdown.',
       importFailed: 'Failed to import roadmap.',
+      // saveSourceFailedWithDetail：含插值或特殊占位，翻译时需保留花括号内容
       saveSourceFailedWithDetail: 'Roadmap imported, but failed to save source document: {message}',
       saveSourceFailed: 'Roadmap imported, but failed to save source document.',
     },
   },
+  // 节点自测文案
   quiz: {
     dialogAria: 'Node quiz details',
     title: 'Node Quiz',
@@ -111,6 +135,7 @@ const roadmap: typeof roadmapZh = {
     expandAria: 'Expand quiz',
     expand: 'Expand',
     closeModalAria: 'Close modal',
+    // historyTitle：含插值或特殊占位，翻译时需保留花括号内容
     historyTitle: 'History ({count})',
     generating: 'Generating…',
     generatingShort: 'Generating…',
@@ -120,7 +145,9 @@ const roadmap: typeof roadmapZh = {
     draftHint: 'Automatically saved to history when done',
     loadingHistory: 'Loading history…',
     emptyHistory: 'No saved quizzes yet.',
+    // versionLatest：含插值或特殊占位，翻译时需保留花括号内容
     versionLatest: 'Attempt #{num} · Latest',
+    // version：含插值或特殊占位，翻译时需保留花括号内容
     version: 'Attempt #{num}',
     deleteRecordTitle: 'Delete this record',
     deleteCurrentTitle: 'Delete current record',
@@ -130,6 +157,7 @@ const roadmap: typeof roadmapZh = {
     aiGeneratingShort: 'AI is generating quiz…',
     syncToTeamTitle: 'Sync this quiz to a team space document',
     syncToTeamShortTitle: 'Sync this quiz to a team space document',
+    // syncDefaultTitle：含插值或特殊占位，翻译时需保留花括号内容
     syncDefaultTitle: '{name} · Quiz',
     copyMarkdown: 'Copy Markdown',
     emptyDetail: 'No saved quizzes for this node yet.',
@@ -144,13 +172,16 @@ const roadmap: typeof roadmapZh = {
     requestError: 'Quiz request failed. Please check network connection or backend service.',
     deleteError: 'Failed to delete quiz record.',
     confirmGenerateTitle: 'Generate Node Quiz',
+    // confirmGenerateMessage：含插值或特殊占位，翻译时需保留花括号内容
     confirmGenerateMessage: 'Generate a new AI quiz for node "{title}"?',
+    // confirmGenerateDetailExisting：含插值或特殊占位，翻译时需保留花括号内容
     confirmGenerateDetailExisting: 'There are currently {count} quiz records. The new one will be appended.',
     confirmGenerateDetailNew: 'This will call the configured AI model and automatically save the result to this node.',
     confirmGenerateBtn: 'Start Generating',
     confirmDeleteTitle: 'Delete Quiz Record',
     confirmDeleteMessage: 'Delete this saved quiz record? This cannot be undone.',
   },
+  // 路线图笔记文案
   notes: {
     dialogAria: 'Roadmap notes and sync',
     title: 'Learning Notes & Sync',
@@ -162,10 +193,12 @@ const roadmap: typeof roadmapZh = {
     closeModalAria: 'Close notes modal',
     searchPlaceholder: 'Search title or tags…',
     searchAria: 'Search notes',
+    // scopeAll：含插值或特殊占位，翻译时需保留花括号内容
     scopeAll: 'All ({count})',
     scopeNode: 'This Node',
     scopeGlobal: 'Global',
     currentNodeFallback: 'Current Node',
+    // defaultNoteTitle：含插值或特殊占位，翻译时需保留花括号内容
     defaultNoteTitle: '{name} · Notes',
     loadingList: 'Loading notes…',
     loadingNodeList: 'Loading notes…',
@@ -187,6 +220,7 @@ const roadmap: typeof roadmapZh = {
     tagsPlaceholder: 'Space or comma separated',
     modeSplit: 'Split',
     aiBarLabel: 'AI Format',
+    // aiActions 分组文案
     aiActions: {
       polish: 'Polish',
       to_blog: 'To Blog',
@@ -204,9 +238,11 @@ const roadmap: typeof roadmapZh = {
     aiRequestFailed: 'AI formatting request failed.',
     contentPlaceholder: 'Write key takeaways, debugging logs, or source reading notes in Markdown…',
     previewEmpty: 'No content yet',
+    // syncPanelTitle：含插值或特殊占位，翻译时需保留花括号内容
     syncPanelTitle: 'Sync Targets ({count})',
     collapseForm: 'Collapse Form',
     addSyncBtn: 'Sync to Blog / RFC / Docs / Spark',
+    // syncModes 分组文案
     syncModes: {
       createDoc: 'Create & Sync',
       linkDoc: 'Link Existing Doc',
@@ -215,7 +251,9 @@ const roadmap: typeof roadmapZh = {
     targetSpace: 'Target Space',
     personalSpacesGroup: 'Personal Spaces',
     teamSpacesGroup: 'Team Spaces',
+    // personalSpaceSuffix：含插值或特殊占位，翻译时需保留花括号内容
     personalSpaceSuffix: '{name} (Personal)',
+    // teamSpaceSuffix：含插值或特殊占位，翻译时需保留花括号内容
     teamSpaceSuffix: '{name} (Team)',
     targetFolder: 'Target Folder (optional)',
     rootFolder: 'Root',
@@ -229,10 +267,12 @@ const roadmap: typeof roadmapZh = {
     autoSyncInbox: 'Auto-update this spark on save',
     syncing: 'Syncing…',
     confirmSync: 'Confirm Sync',
+    // docStatus 分组文案
     docStatus: {
       published: 'Published',
       draft: 'Draft',
     },
+    // syncState 分组文案
     syncState: {
       synced: 'Synced',
       out_of_date: 'Out of date',
@@ -246,17 +286,25 @@ const roadmap: typeof roadmapZh = {
     unlinkAria: 'Unlink sync',
     syncEmpty: 'Not synced externally yet. Click above to sync this note to Blog, RFC, Docs, FAQ, or Spark Inbox.',
     errorJoiner: '; ',
+    // notices 分组文案
     notices: {
+      // savedWithPartialSync：含插值或特殊占位，翻译时需保留花括号内容
       savedWithPartialSync: 'Saved ({ok} auto-synced, {fail} pending: {details})',
+      // savedWithSync：含插值或特殊占位，翻译时需保留花括号内容
       savedWithSync: 'Saved and auto-synced {count} targets.',
       saved: 'Note saved.',
       syncedInbox: 'Synced to personal Spark Inbox.',
+      // linkedDoc：含插值或特殊占位，翻译时需保留花括号内容
       linkedDoc: 'Linked to document "{title}".',
+      // overwrittenDoc：含插值或特殊占位，翻译时需保留花括号内容
       overwrittenDoc: 'Overwrote and synced to "{title}".',
+      // syncedTarget：含插值或特殊占位，翻译时需保留花括号内容
       syncedTarget: 'Synced to {kind} "{title}".',
+      // pushedUpdate：含插值或特殊占位，翻译时需保留花括号内容
       pushedUpdate: 'Pushed update to "{title}".',
       unlinked: 'Sync link removed.',
     },
+    // 通用错误提示
     errors: {
       loadFailed: 'Failed to load roadmap notes.',
       loadNodeFailed: 'Failed to load node notes.',
@@ -269,11 +317,13 @@ const roadmap: typeof roadmapZh = {
       toggleAutoSyncFailed: 'Failed to update auto-sync setting.',
       unlinkFailed: 'Failed to remove sync link.',
     },
+    // dialogs 分组文案
     dialogs: {
       switchTitle: 'Switch Note',
       switchMessage: 'You have unsaved changes. Discard them and switch?',
       switchConfirm: 'Discard & Switch',
       deleteTitle: 'Delete Roadmap Note',
+      // deleteMessage：含插值或特殊占位，翻译时需保留花括号内容
       deleteMessage: 'Delete note "{title}"?',
       deleteDetail: 'Content already synced to Blog, RFC, Docs, FAQ, or Spark Inbox will be kept; only this note and its sync links are removed.',
       conflictTitle: 'Target Conflict Detected',
@@ -282,6 +332,7 @@ const roadmap: typeof roadmapZh = {
       conflictConfirm: 'Overwrite & Sync',
       secretScanTitle: 'Secrets Detected Before Sync / Publish',
       unlinkTitle: 'Remove Sync Link',
+      // unlinkMessage：含插值或特殊占位，翻译时需保留花括号内容
       unlinkMessage: 'Unlink from "{title}"?',
       unlinkDetail: 'The target document or spark itself will not be deleted.',
       unlinkConfirm: 'Unlink',
@@ -290,17 +341,21 @@ const roadmap: typeof roadmapZh = {
       closeConfirm: 'Discard & Close',
     },
   },
+  // 学习热力图文案
   heatmap: {
+    // 热力图时间范围
     ranges: {
       w12: '12w',
       w26: '26w',
       w52: '52w',
     },
+    // 星期短标签
     weekdayShort: {
       mon: 'M',
       wed: 'W',
       fri: 'F',
     },
+    // 星期全称
     weekdayFull: {
       mon: 'Mon',
       tue: 'Tue',
@@ -310,6 +365,7 @@ const roadmap: typeof roadmapZh = {
       sat: 'Sat',
       sun: 'Sun',
     },
+    // 热力图强度等级提示
     levels: {
       l0: '0 min',
       l1: '1–29 min',
@@ -321,26 +377,35 @@ const roadmap: typeof roadmapZh = {
     streakUnit: 'd',
     totalPrefix: 'Total',
     totalUnit: 'min',
+    // weekPrefix：含插值或特殊占位，翻译时需保留花括号内容
     weekPrefix: 'This week {minutes} /',
     goalInputAria: 'Weekly learning goal in minutes',
+    // goalProgressTitle：含插值或特殊占位，翻译时需保留花括号内容
     goalProgressTitle: '{pct}% of weekly goal completed',
     collapse: 'Hide Heatmap',
+    // expand：含插值或特殊占位，翻译时需保留花括号内容
     expand: '{weeks}w Heatmap',
+    // summaryActive：含插值或特殊占位，翻译时需保留花括号内容
     summaryActive: 'Active in last {weeks}w:',
     summaryActiveUnit: 'd',
     summaryTotal: 'Total',
     summaryMax: 'Best day',
     rangeAria: 'Heatmap time range',
+    // cellAria：含插值或特殊占位，翻译时需保留花括号内容
     cellAria: '{date} {weekday} {minutes} min',
+    // hoverCheckins：含插值或特殊占位，翻译时需保留花括号内容
     hoverCheckins: '{count} check-ins',
     hoverNone: 'No check-ins',
     hoverHint: 'Hover or focus a cell to see details',
     legendLess: 'Less',
     legendMore: 'More',
   },
+  // 到期复习文案
   dueReview: {
+    // title：含插值或特殊占位，翻译时需保留花括号内容
     title: 'Due Reviews Today ({count})',
     subtitle: 'Scheduled by spaced repetition; rating automatically schedules the next review.',
+    // meta：含插值或特殊占位，翻译时需保留花括号内容
     meta: '{roadmap} · Stage {stage}',
     again: 'Again',
     hard: 'Hard',
@@ -348,6 +413,7 @@ const roadmap: typeof roadmapZh = {
     easy: 'Easy',
     submitError: 'Failed to submit review rating.',
   },
+  // 学习打卡文案
   checkin: {
     formTitle: 'Log Check-in',
     closeAria: 'Close check-in form',
@@ -360,6 +426,7 @@ const roadmap: typeof roadmapZh = {
     alsoSyncAs: 'Also sync as',
     submit: 'Submit Check-in',
     fallbackTitle: 'Study',
+    // syncDefaultTitle：含插值或特殊占位，翻译时需保留花括号内容
     syncDefaultTitle: '{title} · Check-in {date}',
     teamTitle: 'Team Check-ins',
     recentTitle: 'Recent Check-ins',
@@ -374,11 +441,14 @@ const roadmap: typeof roadmapZh = {
     visibilityError: 'Failed to update check-in visibility.',
     convertError: 'Failed to convert check-in to note.',
     submitError: 'Check-in failed.',
+    // noticeSynced：含插值或特殊占位，翻译时需保留花括号内容
     noticeSynced: 'Check-in saved as a roadmap note and synced to {docType}.',
+    // noticeSyncFailed：含插值或特殊占位，翻译时需保留花括号内容
     noticeSyncFailed: 'Check-in converted to a roadmap note, but document sync failed: {message}',
     noticeSyncManual: 'Check-in converted to a roadmap note. Open Notes to sync it manually.',
     noticeSavedNote: 'Check-in reflection saved as a roadmap note.',
   },
+  // 路线图节点文案
   node: {
     fallbackName: 'Node',
     refLinkDefault: 'Reference',
@@ -394,8 +464,10 @@ const roadmap: typeof roadmapZh = {
     addToStageTitle: 'Add node to this stage',
     stageEmpty: 'No nodes in this stage yet. Click "+" above to add one.',
     unstagedTitle: 'Unstaged Nodes',
+    // stageProgressTitle：含插值或特殊占位，翻译时需保留花括号内容
     stageProgressTitle: '{pct}% complete',
   },
+  // 路线图面板文案
   panel: {
     closeNoticeAria: 'Dismiss notice',
     syncedRoadmapNotice: 'Roadmap synced to team space.',
@@ -426,24 +498,28 @@ const roadmap: typeof roadmapZh = {
     forkLabel: 'Fork',
     deleteRoadmapTitle: 'Delete roadmap',
     cardFallbackDesc: 'Open this roadmap to add learning stages, nodes, and check-ins.',
+    // cardProgress：含插值或特殊占位，翻译时需保留花括号内容
     cardProgress: '{mastered} / {total} nodes mastered',
     enterLearning: 'Open',
     newCardTitle: 'New Learning Roadmap',
     newCardHint: 'Or click "Import Markdown" above',
     backToAll: 'All Roadmaps',
     viewModeAria: 'Roadmap view mode',
+    // 知识视图名称
     views: {
       list: 'List',
       graph: 'Graph',
       timeline: 'Timeline',
     },
     studyCheckin: 'Check In',
+    // heroMastered：含插值或特殊占位，翻译时需保留花括号内容
     heroMastered: '{mastered} / {total} mastered',
     collapseStageForm: 'Hide Stage Form',
     addStage: 'Add Stage',
     collapseNodeForm: 'Hide Node Form',
     addNode: 'Add Node',
     notesBtn: 'Notes',
+    // notesBtnCount：含插值或特殊占位，翻译时需保留花括号内容
     notesBtnCount: 'Notes ({count})',
     stageFormTitle: 'Add Learning Stage',
     stageTitlePlaceholder: 'Stage or week name (e.g. Week 1 Foundations)',
@@ -460,12 +536,16 @@ const roadmap: typeof roadmapZh = {
     splitEmptyDesc: 'Click "Add Stage" or "Add Node" above to start structuring your learning path.',
     closeSideAria: 'Close node details',
     teamBoardTitle: 'Team Progress',
+    // teamBoardTooltip：含插值或特殊占位，翻译时需保留花括号内容
     teamBoardTooltip: 'Mastered {mastered}/{total} · Learning {learning}',
+    // teamBoardLearning：含插值或特殊占位，翻译时需保留花括号内容
     teamBoardLearning: '{count} learning',
     deleteDialogTitle: 'Delete Roadmap',
+    // deleteDialogMessage：含插值或特殊占位，翻译时需保留花括号内容
     deleteDialogMessage: 'Delete roadmap "{title}"?',
     deleteDialogMessageFallback: 'Delete this roadmap?',
     deleteDialogDetail: 'All stages and nodes in this roadmap will be removed.',
+    // 通用错误提示
     errors: {
       loadList: 'Failed to load roadmaps.',
       loadDetail: 'Failed to load roadmap details.',

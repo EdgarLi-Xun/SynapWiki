@@ -1,3 +1,4 @@
+// 本文件测试模型配置管理。
 package modelcfg
 
 import (
@@ -7,6 +8,7 @@ import (
 	"testing"
 )
 
+// TestDimWarning 验证 Dim Warning。
 func TestDimWarning(t *testing.T) {
 	d768, d1024, d1536, d384 := 768, 1024, 1536, 384
 	if DimWarning("embedding", &d768) != "" || DimWarning("embedding", &d1024) != "" || DimWarning("embedding", &d1536) != "" {
@@ -27,6 +29,7 @@ func TestDimWarning(t *testing.T) {
 	}
 }
 
+// TestNormalizeModelTypesAndDefaultFor 验证 Normalize Model Types And Default For。
 func TestNormalizeModelTypesAndDefaultFor(t *testing.T) {
 	got, err := NormalizeModelTypes([]string{"vlm", "chat", "chat", " embedding "})
 	if err != nil {
@@ -59,6 +62,7 @@ func TestNormalizeModelTypesAndDefaultFor(t *testing.T) {
 	}
 }
 
+// TestResolveCreateTypes 验证 Resolve Create Types。
 func TestResolveCreateTypes(t *testing.T) {
 	// 多类型显式指定 default_for
 	mt, df, err := resolveCreateTypes(CreateInput{
@@ -99,6 +103,7 @@ func TestResolveCreateTypes(t *testing.T) {
 	}
 }
 
+// TestResolveUpdateTypes 验证 Resolve Update Types。
 func TestResolveUpdateTypes(t *testing.T) {
 	// 取消某类型时自动剔除其默认角色
 	newTypes := []string{"chat", "vlm"}
@@ -142,6 +147,7 @@ func TestResolveUpdateTypes(t *testing.T) {
 	}
 }
 
+// TestValidateBaseURLAndPresets 验证 Validate Base URL And Presets。
 func TestValidateBaseURLAndPresets(t *testing.T) {
 	if validateBaseURL("https://api.openai.com/v1") != nil {
 		t.Fatal("expected https url valid")
@@ -167,6 +173,7 @@ func TestValidateBaseURLAndPresets(t *testing.T) {
 	}
 }
 
+// TestParseEndpointExtra 验证 Parse Endpoint Extra。
 func TestParseEndpointExtra(t *testing.T) {
 	effort, maxTok, err := parseEndpointExtra(nil)
 	if err != nil || effort != "" || maxTok != 0 {

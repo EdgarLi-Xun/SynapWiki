@@ -1,3 +1,4 @@
+// 本文件测试敏感信息扫描。
 package security
 
 import (
@@ -7,6 +8,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
 )
 
+// TestScanDetectsSecretsAndMasksOutput 验证 Scan Detects Secrets And Masks Output。
 func TestScanDetectsSecretsAndMasksOutput(t *testing.T) {
 	// Split tokens dynamically so the repository leak scanner never flags test fixtures.
 	awsKey := "AKIA" + "1234567890ABCDEF"
@@ -34,6 +36,7 @@ func TestScanDetectsSecretsAndMasksOutput(t *testing.T) {
 	}
 }
 
+// TestScanIgnoresPlaceholdersAndCleanText 验证 Scan Ignores Placeholders And Clean Text。
 func TestScanIgnoresPlaceholdersAndCleanText(t *testing.T) {
 	clean := "# Architecture\n\nUse `DATABASE_URL=postgres://synapwiki:CHANGE_ME@127.0.0.1:5432/synapwiki` and `Bearer sw_pat_xxxxxxxx`.\nUUID: 11111111-2222-3333-4444-555555555555\n"
 	res := Scan(clean)
@@ -42,6 +45,7 @@ func TestScanIgnoresPlaceholdersAndCleanText(t *testing.T) {
 	}
 }
 
+// TestRedactMessages 验证 Redact Messages。
 func TestRedactMessages(t *testing.T) {
 	fakeOpenAI := "sk-" + "proj-AbCdEf1234567890GhIjKlMnOpQrSt"
 	msgs, count := RedactMessages([]llm.Message{

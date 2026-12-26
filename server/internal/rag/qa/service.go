@@ -33,8 +33,10 @@ var (
 // noAnswerMessage 在未检索到可靠依据且未开启通用知识补充时返回的诚实拒答文案。
 const noAnswerMessage = "当前知识库未检索到相关记录，为避免编造接口参数或步骤，我暂不作答。你可以尝试换用关键词/错误码，或开启「结合通用技术知识补充」。"
 
+// noAnswerMessageEN 是英文界面下未检索到可靠依据时的诚实拒答文案。
 const noAnswerMessageEN = "No relevant records were found in the knowledge base. I stopped generating to avoid fabricating API parameters or steps. Try different keywords/error codes, or enable general technical knowledge fallback."
 
+// noAnswerMessageForLocale 按请求语言返回对应的拒答文案。
 func noAnswerMessageForLocale(locale string) string {
 	if httpx.NormalizeLocale(locale) == httpx.LocaleEN {
 		return noAnswerMessageEN
@@ -42,6 +44,7 @@ func noAnswerMessageForLocale(locale string) string {
 	return noAnswerMessage
 }
 
+// defaultConvTitle 按请求语言返回新建会话的默认标题。
 func defaultConvTitle(locale string) string {
 	if httpx.NormalizeLocale(locale) == httpx.LocaleEN {
 		return "New Chat"

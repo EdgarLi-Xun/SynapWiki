@@ -1,3 +1,4 @@
+// 本文件测试公开订阅源。
 package publicsite
 
 import (
@@ -8,6 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestBuildRSSAndAtomXML 验证 Build RSS And Atom XML。
 func TestBuildRSSAndAtomXML(t *testing.T) {
 	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 	sp := publicSpace{ID: uuid.New(), Slug: "eng", Name: "Eng <Docs>", Description: "Public handbook"}

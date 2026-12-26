@@ -1,7 +1,9 @@
+// 本文件测试RAG 索引后台任务。
 package worker
 
 import "testing"
 
+// TestEffectiveVisibility 验证 Effective Visibility。
 func TestEffectiveVisibility(t *testing.T) {
 	pub := "public"
 	priv := "private"
@@ -16,6 +18,7 @@ func TestEffectiveVisibility(t *testing.T) {
 	}
 }
 
+// TestShouldSkipIndex 验证 Should Skip Index。
 func TestShouldSkipIndex(t *testing.T) {
 	hash := "abc123"
 	if !ShouldSkipIndex(false, "ready", &hash, "abc123", 3) {

@@ -1,9 +1,11 @@
+// 本文件测试Git 回写与推送解析。
 package gitsync
 
 import (
 	"testing"
 )
 
+// TestExtractChangedFilesAndMatchCodePaths 验证 Extract Changed Files And Match Code Paths。
 func TestExtractChangedFilesAndMatchCodePaths(t *testing.T) {
 	payload := []byte(`{
 		"commits": [
@@ -26,6 +28,7 @@ func TestExtractChangedFilesAndMatchCodePaths(t *testing.T) {
 	}
 }
 
+// TestParseOwnerRepo 验证 Parse Owner Repo。
 func TestParseOwnerRepo(t *testing.T) {
 	base, repo, err := parseOwnerRepo("https://github.com/org/wiki-docs.git")
 	if err != nil || base != "https://github.com" || repo != "org/wiki-docs" {

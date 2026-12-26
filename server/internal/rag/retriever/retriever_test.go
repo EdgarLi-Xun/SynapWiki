@@ -1,3 +1,4 @@
+// 本文件测试混合检索。
 package retriever
 
 import (
@@ -8,6 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestPermissionIsolationMatrix 验证 Permission Isolation Matrix。
 func TestPermissionIsolationMatrix(t *testing.T) {
 	admin := uuid.New()
 	memberA := uuid.New()
@@ -48,6 +50,7 @@ func TestPermissionIsolationMatrix(t *testing.T) {
 	}
 }
 
+// TestFilterCandidatesAndStale 验证 Filter Candidates And Stale。
 func TestFilterCandidatesAndStale(t *testing.T) {
 	low := 0.2
 	high := 0.72

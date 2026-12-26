@@ -1,11 +1,16 @@
+/**
+ * 英文工作台文案：保存状态、知识视图、空间、目录树、编辑器与顶部操作。
+ */
 import type workspaceZh from '../zh-CN/workspace'
 
 const workspace: typeof workspaceZh = {
+  // 文档保存状态文案
   saveState: {
     saved: 'Saved',
     saving: 'Saving',
     unsaved: 'Unsaved',
   },
+  // 知识视图名称
   views: {
     rfc: 'RFC / ADR',
     rfcShort: 'RFC / ADR',
@@ -18,21 +23,26 @@ const workspace: typeof workspaceZh = {
     roadmap: 'Learning Roadmap',
     roadmapShort: 'Roadmap',
   },
+  // 空间相关文案
   space: {
     noneSelected: 'No space selected',
     switchAria: 'Switch knowledge space',
     personalGroup: 'Personal Spaces',
     teamGroup: 'Team Spaces',
+    // personalSuffix：含插值或特殊占位，翻译时需保留花括号内容
     personalSuffix: '{name} (Personal)',
+    // teamSuffix：含插值或特殊占位，翻译时需保留花括号内容
     teamSuffix: '{name} (Team)',
     manageTitle: 'Manage team spaces & members',
   },
+  // modelBadge 分组文案
   modelBadge: {
     both: 'Chat + Embedding ready',
     needEmbed: 'Embedding not configured',
     needChat: 'Chat not configured',
     unconfigured: 'Models not configured',
   },
+  // indexStatus 分组文案
   indexStatus: {
     ready: 'Indexed',
     indexing: 'Indexing',
@@ -40,6 +50,7 @@ const workspace: typeof workspaceZh = {
     failed: 'Index Failed',
     excluded: 'AI Excluded',
   },
+  // topbar 分组文案
   topbar: {
     toggleSidebar: 'Toggle sidebar',
     searchPlaceholder: 'Global & hybrid search',
@@ -49,6 +60,7 @@ const workspace: typeof workspaceZh = {
     databaseTitle: 'Frontmatter Database & Board',
     requestsTitle: 'Doc Requests & Insights',
     aiCenter: 'AI Hub',
+    // aiMenuTitle：含插值或特殊占位，翻译时需保留花括号内容
     aiMenuTitle: 'AI Hub · {status}',
     mobileQa: 'AI Q&A',
     settingsTitle: 'Settings',
@@ -56,6 +68,7 @@ const workspace: typeof workspaceZh = {
     avatarAlt: 'Avatar',
     moreMenu: 'More',
   },
+  // crumb 分组文案
   crumb: {
     workbench: 'Workspace',
     templates: 'Templates',
@@ -68,6 +81,7 @@ const workspace: typeof workspaceZh = {
     usersAndInvites: 'Users & Invites',
     publish: 'Publish',
   },
+  // 侧栏文案
   sidebar: {
     knowledgeDir: 'Documents',
     closeDir: 'Close sidebar',
@@ -82,32 +96,40 @@ const workspace: typeof workspaceZh = {
     backupReady: 'Ready',
     version: 'Version',
   },
+  // doc 分组文案
   doc: {
     titlePlaceholder: 'Untitled document',
     inheritSpace: 'Inherit space',
     listSep: ', ',
+    // onlineEditing：含插值或特殊占位，翻译时需保留花括号内容
     onlineEditing: 'Editing: {names}',
     retryIndex: 'Retry Index',
     restoreAi: 'Include in AI',
     excludeAi: 'Exclude AI',
     secretScan: 'Secret Scan',
+    // reviewCycleDays：含插值或特殊占位，翻译时需保留花括号内容
     reviewCycleDays: 'Review {days}d',
     setReviewCycle: 'Review Cycle',
     createTranslation: 'Translate',
     switchLocaleAria: 'Switch translation locale',
     deprecate: 'Deprecate',
     deprecatedBanner: 'This document is marked as Deprecated. AI citations will show a warning.',
+    // staleBanner：含插值或特殊占位，翻译时需保留花括号内容
     staleBanner: 'This document is overdue for review (due {date}). Please verify it.',
     verifyFreshness: 'Mark Verified',
+    // frontmatterSummary：含插值或特殊占位，翻译时需保留花括号内容
     frontmatterSummary: 'YAML Frontmatter ({count} fields)',
+    // indexHint：含插值或特殊占位，翻译时需保留花括号内容
     indexHint: 'Index notice: {error}',
     tocTitle: 'On this page',
     expandQaTitle: 'Expand AI Q&A',
   },
+  // welcome 分组文案
   welcome: {
     title: 'Select or create a document',
     desc: 'Supports block-level Tiptap, split Markdown source, Shiki highlighting & diffs, Mermaid diagrams, and LaTeX math.',
     newDoc: 'New Document',
+    // newDocDesc：含插值或特殊占位，翻译时需保留花括号内容
     newDocDesc: 'Start writing in {view}',
     fromTemplate: 'From Template',
     fromTemplateDesc: 'RFC, FAQ, and Runbook templates',
@@ -120,6 +142,7 @@ const workspace: typeof workspaceZh = {
     hintSplit: 'Split mode',
     hintWikilink: 'Wiki links',
   },
+  // exportMenu 分组文案
   exportMenu: {
     md: 'Markdown (.md)',
     mdBundle: 'Markdown + Assets (.zip)',
@@ -129,6 +152,7 @@ const workspace: typeof workspaceZh = {
     print: 'Browser Print / Save PDF',
     spaceZip: 'Export Space (.zip)',
   },
+  // aiMenu 分组文案
   aiMenu: {
     sectionChat: 'Chat & Retrieval',
     qaTitle: 'AI Knowledge Q&A',
@@ -147,6 +171,7 @@ const workspace: typeof workspaceZh = {
     mcpTitle: 'PAT & MCP',
     mcpDesc: 'Access tokens & external AI clients',
   },
+  // userMenu 分组文案
   userMenu: {
     themePresets: 'Color Presets',
     themeColor: 'Theme',
@@ -161,11 +186,13 @@ const workspace: typeof workspaceZh = {
     database: 'Database & Board View',
     requests: 'Doc Requests & Insights',
   },
+  // defaults 分组文案
   defaults: {
     newFolder: 'New Folder',
     untitledDoc: 'Untitled Document',
     publishSnapshotNote: 'Publish snapshot',
   },
+  // dialogs 分组文案
   dialogs: {
     createTranslationTitle: 'Create Translation Copy',
     createTranslationLabel: 'Target locale code',
@@ -179,32 +206,40 @@ const workspace: typeof workspaceZh = {
     renameRequired: 'Name is required',
     deleteFolderTitle: 'Delete Folder',
     deleteDocTitle: 'Delete Document',
+    // deleteFolderMsg：含插值或特殊占位，翻译时需保留花括号内容
     deleteFolderMsg: 'Delete folder "{title}" and all its children?',
+    // deleteDocMsg：含插值或特殊占位，翻译时需保留花括号内容
     deleteDocMsg: 'Delete document "{title}" and all its children?',
     deleteNodeFallbackMsg: 'Delete this item and all its children?',
     deleteFolderDetail: 'All child documents and folders inside will be removed.',
     deleteDocDetail: 'This item will be removed from the document tree.',
     reviewCycleTitle: 'Set Review Cycle',
+    // reviewCycleMsg：含插值或特殊占位，翻译时需保留花括号内容
     reviewCycleMsg: 'Configure a periodic review reminder for "{title}".',
     reviewCycleLabel: 'Review cycle (days)',
     reviewCycleHint: 'Enter 0 to disable review reminders.',
     reviewCycleRequired: 'Please enter the number of days',
     reviewCycleInvalid: 'Please enter an integer greater than or equal to 0',
     deprecateTitle: 'Mark as Deprecated',
+    // deprecateMsg：含插值或特殊占位，翻译时需保留花括号内容
     deprecateMsg: 'Mark "{title}" as Deprecated?',
     deprecateDetail: 'A deprecation warning will appear when reading or citing this doc.',
     deprecateConfirm: 'Mark Deprecated',
   },
+  // scan 分组文案
   scan: {
     exportTitle: 'Secrets Detected Before Export',
     publishTitle: 'Secrets Detected Before Publish',
     resultFoundTitle: 'Secret Scan Results',
     resultCleanTitle: 'Scan Passed (No Secrets Found)',
   },
+  // 通用错误提示
   errors: {
+    // exportStatus：含插值或特殊占位，翻译时需保留花括号内容
     exportStatus: 'Export failed ({status})',
     exportFailed: 'Export failed',
     loadTreeFailed: 'Failed to load document tree',
+    // wikilinkNotFound：含插值或特殊占位，翻译时需保留花括号内容
     wikilinkNotFound: 'Wiki link target "{target}" not found',
     loadDocFailed: 'Failed to load document',
     createTranslationFailed: 'Failed to create translation copy',
@@ -226,6 +261,7 @@ const workspace: typeof workspaceZh = {
     logoutFailed: 'Failed to sign out',
     syncPresetFailed: 'Failed to sync preset theme',
   },
+  // tree 分组文案
   tree: {
     empty: 'No documents in this view',
     newDoc: 'New Doc',
@@ -235,6 +271,7 @@ const workspace: typeof workspaceZh = {
     rename: 'Rename',
     moreActions: 'More actions',
   },
+  // palette 分组文案
   palette: {
     ariaLabel: 'Global hybrid search',
     placeholder: 'Search docs, error codes (e.g. ERR_CONN_RESET), functions, or questions…',
@@ -251,14 +288,19 @@ const workspace: typeof workspaceZh = {
     aiOverviewBusy: 'Generating…',
     aiOverviewTitle: 'AI Search Overview',
     aiOverviewLoading: 'Summarizing matching snippets…',
+    // aiOverviewPrompt：含插值或特殊占位，翻译时需保留花括号内容
     aiOverviewPrompt: 'User query: {query}\n\nMatched snippets:\n{context}',
     aiOverviewFailed: 'Failed to generate AI overview',
     searchFailed: 'Search failed',
     emptyHint: 'Type keywords, error codes, or a question. Use arrow keys to navigate and Enter to open.',
     noResults: 'No matching results found.',
+    // askAi：含插值或特殊占位，翻译时需保留花括号内容
     askAi: 'Ask AI: "{query}"',
+    // requestDoc：含插值或特殊占位，翻译时需保留花括号内容
     requestDoc: 'Request doc: "{query}"',
+    // requestDesc：含插值或特殊占位，翻译时需保留花括号内容
     requestDesc: 'Requested from Cmd+K with no search results: {query}',
+    // requestCreated：含插值或特殊占位，翻译时需保留花括号内容
     requestCreated: 'Doc request "{query}" created. Track or bump it on the Doc Requests page.',
     requestFailed: 'Failed to create doc request',
     staleBadge: 'May be stale',
@@ -266,6 +308,7 @@ const workspace: typeof workspaceZh = {
     footerHint: '↑↓ Navigate · Enter Open · Esc Close',
     askSummarize: 'Summarize with AI',
   },
+  // editor 分组文案
   editor: {
     modeVisual: 'Tiptap Blocks',
     modeSplit: 'Split View',
@@ -303,6 +346,7 @@ const workspace: typeof workspaceZh = {
     ocrBlockTitle: 'Screenshot OCR Extract',
     ocrFailed: 'Image upload or VLM OCR failed',
     detailsSummary: 'Details',
+    // extraActions 分组文案
     extraActions: {
       to_faq: 'Convert to FAQ',
       to_runbook: 'Convert to Runbook',
@@ -314,6 +358,7 @@ const workspace: typeof workspaceZh = {
       quiz: 'Create Tech Quiz',
       review_report: 'Generate Postmortem',
     },
+    // slash 分组文案
     slash: {
       h1: 'Heading 1',
       bullet: 'Bullet list',
@@ -327,20 +372,26 @@ const workspace: typeof workspaceZh = {
       code: 'Code block',
     },
   },
+  // preview 分组文案
   preview: {
     openapiOverview: 'API Endpoints',
     whiteboardAria: 'Embedded whiteboard sketch',
+    // wikilinkTitle：含插值或特殊占位，翻译时需保留花括号内容
     wikilinkTitle: 'Jump to: {target}',
   },
+  // collab 分组文案
   collab: {
     backlinksTitle: 'Backlinks ([[WikiLink]])',
     refreshLinks: 'Refresh Links',
+    // noBacklinks：含插值或特殊占位，翻译时需保留花括号内容
     noBacklinks: 'No other documents link here via {syntax} yet.',
+    // commentsTitle：含插值或特殊占位，翻译时需保留花括号内容
     commentsTitle: "Review Comments (supports {'@'}username)",
     resolved: 'Resolved',
     reopen: 'Reopen',
     resolve: 'Resolve',
     quotePlaceholder: 'Optional: quoted snippet',
+    // bodyPlaceholder：含插值或特殊占位，翻译时需保留花括号内容
     bodyPlaceholder: "Add a review comment, use {'@'}username to mention…",
     send: 'Send',
     deleteConfirmTitle: 'Delete Comment',

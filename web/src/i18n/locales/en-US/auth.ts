@@ -1,23 +1,31 @@
+/**
+ * 英文认证与初始化文案：登录、注册、安装向导与数据库探测提示。
+ */
 import type authZh from '../zh-CN/auth'
 
 const auth: typeof authZh = {
   brandBadge: 'Self-hosted AI Wiki',
+  // 标签页文案
   tabs: {
     login: 'Sign In',
     register: 'Register',
     inviteRegister: 'Invite Signup',
   },
+  // 登录表单文案
   login: {
     title: 'Enter Workspace',
     usernameLabel: 'Username or Email',
+    // usernamePlaceholder：含插值或特殊占位，翻译时需保留花括号内容
     usernamePlaceholder: "you{'@'}company.com",
     passwordLabel: 'Password',
     submit: 'Sign In',
     submitting: 'Signing in…',
+    // ssoButton：含插值或特殊占位，翻译时需保留花括号内容
     ssoButton: 'Sign in with {provider}',
     ssoError: 'SSO sign-in failed or was canceled. Please retry or use username and password.',
     failed: 'Sign-in failed',
   },
+  // 注册表单文案
   register: {
     title: 'Join SynapWiki',
     disabledTitle: 'Registration Disabled',
@@ -36,10 +44,12 @@ const auth: typeof authZh = {
     submitting: 'Registering…',
     failed: 'Registration failed',
   },
+  // 初始化向导文案
   setup: {
     eyebrow: 'Setup',
     title: 'Welcome to SynapWiki',
     defaultSpaceName: 'Personal Space',
+    // stepProgress：含插值或特殊占位，翻译时需保留花括号内容
     stepProgress: 'Step {current} / {total}',
     dbFromEnv: 'Database is managed via environment variables. Skipping database setup.',
     dbFromFile: 'Database configuration was loaded from local config.json.',
@@ -48,10 +58,12 @@ const auth: typeof authZh = {
     next: 'Next',
     saveAndContinue: 'Save & Continue',
     finish: 'Finish Setup',
+    // 标签页文案
     tabs: {
       init: 'Fresh Install',
       restore: 'Restore Backup',
     },
+    // restore 分组文案
     restore: {
       configureDbFirst: 'Please configure and save the database connection in Step 1 of "Fresh Install" before restoring.',
       alreadyInitialized: 'This database is already initialized and restore is locked. Please go to sign in.',
@@ -63,13 +75,16 @@ const auth: typeof authZh = {
       previewPassed: 'Manifest verification passed',
       backupTypeSpace: 'Single space',
       backupTypeFull: 'Full backup',
+      // previewVersions：含插值或特殊占位，翻译时需保留花括号内容
       previewVersions: 'Schema v{schema} / Server v{server} · App {app}',
+      // previewMeta：含插值或特殊占位，翻译时需保留花括号内容
       previewMeta: 'Created {time} · {files} files ({assets} assets) · {encryption} · {vectors}',
       encrypted: 'SWENC1 encrypted',
       plaintext: 'Plaintext archive',
       withVectors: 'Includes vectors',
       reindexAfterRestore: 'Auto-reindex after restore',
       completeTitle: 'Restore completed',
+      // completeMeta：含插值或特殊占位，翻译时需保留花括号内容
       completeMeta: 'Schema v{schema} · App v{app}',
       assetsRestored: 'Assets Restored',
       reindexQueued: 'Reindex Queued',
@@ -78,6 +93,7 @@ const auth: typeof authZh = {
       restoreBtn: 'Start Restore',
       restoring: 'Verifying & restoring…',
     },
+    // db 分组文案
     db: {
       setupToken: 'Setup Token',
       host: 'Host',
@@ -87,22 +103,28 @@ const auth: typeof authZh = {
       password: 'Password',
       sslMode: 'SSL Mode',
       dsnLabel: 'Or paste DSN',
+      // dsnPlaceholder：含插值或特殊占位，翻译时需保留花括号内容
       dsnPlaceholder: "postgres://user:pass{'@'}host:5432/db?sslmode=disable",
       testBtn: 'Test Connection & Check Extensions',
       schemaEmpty: 'Empty database',
       schemaExisting: 'Existing tables detected',
+      // installedExtensions：含插值或特殊占位，翻译时需保留花括号内容
       installedExtensions: 'Installed extensions: {list}',
+      // missingExtensions：含插值或特殊占位，翻译时需保留花括号内容
       missingExtensions: 'Missing extensions: {list}',
       copySql: 'Copy Repair SQL',
       sqlCopied: 'SQL Copied',
     },
+    // admin 分组文案
     admin: {
       alreadyInitialized: 'An initialized database was detected. Please sign in directly.',
     },
+    // 空间相关文案
     space: {
       nameLabel: 'Default Personal Space Name',
       slugLabel: 'Space Slug',
     },
+    // model 分组文案
     model: {
       hint: 'Optional: configure an initial model now, or do it later in Settings.',
       nameLabel: 'Model Name',
@@ -112,6 +134,7 @@ const auth: typeof authZh = {
       identifierLabel: 'Model Identifier',
       apiKeyLabel: 'API Key',
     },
+    // 通用错误提示
     errors: {
       dbTestFailed: 'Database check failed',
       dbSaveFailed: 'Failed to save database configuration',

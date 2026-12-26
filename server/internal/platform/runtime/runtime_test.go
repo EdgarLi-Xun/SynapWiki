@@ -1,3 +1,4 @@
+// 本文件测试数据库运行时状态机。
 package runtime
 
 import (
@@ -34,6 +35,7 @@ type testJobWorker struct {
 
 func (*testJobWorker) Work(context.Context, *river.Job[testJobArgs]) error { return nil }
 
+// TestNewWorkersRegistersProvidedWorkers 验证 New Workers Registers Provided Workers。
 func TestNewWorkersRegistersProvidedWorkers(t *testing.T) {
 	workers, err := newWorkers(func(w *river.Workers) error {
 		return river.AddWorkerSafely(w, &testJobWorker{})
@@ -46,6 +48,7 @@ func TestNewWorkersRegistersProvidedWorkers(t *testing.T) {
 	}
 }
 
+// TestSetupTokenRequiredWhenUnconfigured 验证 Setup Token Required When Unconfigured。
 func TestSetupTokenRequiredWhenUnconfigured(t *testing.T) {
 	rt := New(testConfig(t))
 	if rt.SetupToken() == "" || !rt.SetupTokenRequired() {
@@ -59,6 +62,7 @@ func TestSetupTokenRequiredWhenUnconfigured(t *testing.T) {
 	}
 }
 
+// TestSaveAndActivateLocksAfterReady 验证 Save And Activate Locks After Ready。
 func TestSaveAndActivateLocksAfterReady(t *testing.T) {
 	rt := New(testConfig(t))
 	rt.SetProbe(func(ctx context.Context, databaseURL string) (db.ProbeResult, error) {
@@ -85,6 +89,7 @@ func TestSaveAndActivateLocksAfterReady(t *testing.T) {
 	}
 }
 
+// TestConcurrentSaveRejected 验证 Concurrent Save Rejected。
 func TestConcurrentSaveRejected(t *testing.T) {
 	rt := New(testConfig(t))
 	started := make(chan struct{})
@@ -119,6 +124,7 @@ func TestConcurrentSaveRejected(t *testing.T) {
 	}
 }
 
+// TestSaveAndActivateFailureDoesNotPersistConfig 验证 Save And Activate Failure Does Not Persist Config。
 func TestSaveAndActivateFailureDoesNotPersistConfig(t *testing.T) {
 	cfg := testConfig(t)
 	rt := New(cfg)

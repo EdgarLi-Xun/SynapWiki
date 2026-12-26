@@ -1,3 +1,4 @@
+// 本文件测试文档导入解析。
 package importer
 
 import (
@@ -9,6 +10,7 @@ import (
 	"testing"
 )
 
+// TestSSRFBlocksNonPublicTargets 验证 SSRF Blocks Non Public Targets。
 func TestSSRFBlocksNonPublicTargets(t *testing.T) {
 	for _, raw := range []string{
 		"http://127.0.0.1:8080/secret",
@@ -28,6 +30,7 @@ func TestSSRFBlocksNonPublicTargets(t *testing.T) {
 	}
 }
 
+// TestHTMLToMarkdownPreservesCodeLang 验证 HTML To Markdown Preserves Code Lang。
 func TestHTMLToMarkdownPreservesCodeLang(t *testing.T) {
 	raw := `<html><head><title>排障手册</title><script>alert(1)</script></head><body><h1>连接池</h1><pre><code class="language-go">fmt.Println("ok")</code></pre></body></html>`
 	title, md := HTMLToMarkdown(raw, "fallback")
@@ -42,6 +45,7 @@ func TestHTMLToMarkdownPreservesCodeLang(t *testing.T) {
 	}
 }
 
+// TestParseDOCXAndRejectZipSlip 验证 Parse DOCX And Reject Zip Slip。
 func TestParseDOCXAndRejectZipSlip(t *testing.T) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)

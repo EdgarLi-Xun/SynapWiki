@@ -1,6 +1,9 @@
+-- sqlc schema 快照：协作、安全治理及相关表。
+
 -- +goose Up
 -- 域二/三/五剩余 9 张表（v0.5 协作与安全治理）
 
+-- 文档历史版本表。
 CREATE TABLE document_revisions (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     document_id     UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -14,14 +17,17 @@ CREATE TABLE document_revisions (
     UNIQUE (document_id, version_no)
 );
 
+-- 文档双链表。
 CREATE TABLE document_links (
     source_doc_id   UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     target_doc_id   UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     anchor_text     TEXT,
     PRIMARY KEY (source_doc_id, target_doc_id)
 );
+-- 索引 idx_doc_links_target。
 CREATE INDEX idx_doc_links_target ON document_links(target_doc_id);
 
+-- document_comments 表。
 CREATE TABLE document_comments (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     document_id       UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -36,6 +42,7 @@ CREATE TABLE document_comments (
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- document_templates 表。
 CREATE TABLE document_templates (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     space_id        UUID REFERENCES spaces(id) ON DELETE CASCADE,
@@ -47,6 +54,7 @@ CREATE TABLE document_templates (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- inbox_items 表。
 CREATE TABLE inbox_items (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -58,8 +66,10 @@ CREATE TABLE inbox_items (
     archived_at     TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 索引 idx_inbox_user_time。
 CREATE INDEX idx_inbox_user_time ON inbox_items(user_id, created_at DESC);
 
+-- code_snippets 表。
 CREATE TABLE code_snippets (
     id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     space_id         UUID NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
@@ -75,8 +85,10 @@ CREATE TABLE code_snippets (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 索引 idx_snippets_trgm。
 CREATE INDEX idx_snippets_trgm ON code_snippets USING GIN (command_template gin_trgm_ops);
 
+-- media_assets 表。
 CREATE TABLE media_assets (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     space_id        UUID REFERENCES spaces(id) ON DELETE SET NULL,
@@ -90,6 +102,7 @@ CREATE TABLE media_assets (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- git_sync_repos 表。
 CREATE TABLE git_sync_repos (
     id                     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     space_id               UUID NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
@@ -106,6 +119,7 @@ CREATE TABLE git_sync_repos (
     created_by             UUID NOT NULL REFERENCES users(id)
 );
 
+-- doc_requests 表。
 CREATE TABLE doc_requests (
     id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     space_id             UUID NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,

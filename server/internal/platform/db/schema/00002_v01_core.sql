@@ -1,3 +1,6 @@
+-- sqlc schema 快照：v0.1 核心 AI、RAG、路线图与邀请相关表。
+
+-- AI 模型配置表：多能力类型、连接信息与加密密钥。
 CREATE TABLE ai_models (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name              TEXT NOT NULL,
@@ -14,8 +17,10 @@ CREATE TABLE ai_models (
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (default_for <@ model_types)
 );
+-- 索引 idx_ai_models_model_types。
 CREATE INDEX idx_ai_models_model_types ON ai_models USING GIN (model_types);
 
+-- 文档切片表：RAG 分块文本与向量。
 CREATE TABLE document_chunks (
     id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     document_id        UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -43,26 +48,34 @@ CREATE TABLE document_chunks (
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 索引 idx_chunks_doc。
 CREATE INDEX idx_chunks_doc       ON document_chunks(document_id);
+-- 索引 idx_chunks_perm。
 CREATE INDEX idx_chunks_perm      ON document_chunks(space_id, effective_vis, doc_owner_id);
+-- 索引 idx_chunks_fts。
 CREATE INDEX idx_chunks_fts       ON document_chunks USING GIN (search_tsv);
+-- 索引 idx_chunks_code_trgm。
 CREATE INDEX idx_chunks_code_trgm ON document_chunks USING GIN (content gin_trgm_ops);
 
+-- 索引 idx_chunks_vec_1024。
 CREATE INDEX idx_chunks_vec_1024 ON document_chunks
     USING hnsw ((embedding::halfvec(1024)) halfvec_cosine_ops)
     WITH (m = 16, ef_construction = 64)
     WHERE embedding_dim = 1024;
 
+-- 索引 idx_chunks_vec_1536。
 CREATE INDEX idx_chunks_vec_1536 ON document_chunks
     USING hnsw ((embedding::halfvec(1536)) halfvec_cosine_ops)
     WITH (m = 16, ef_construction = 64)
     WHERE embedding_dim = 1536;
 
+-- 索引 idx_chunks_vec_768。
 CREATE INDEX idx_chunks_vec_768 ON document_chunks
     USING hnsw ((embedding::halfvec(768)) halfvec_cosine_ops)
     WITH (m = 16, ef_construction = 64)
     WHERE embedding_dim = 768;
 
+-- 问答会话表。
 CREATE TABLE qa_conversations (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID REFERENCES users(id) ON DELETE SET NULL,
@@ -72,6 +85,7 @@ CREATE TABLE qa_conversations (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 问答消息表。
 CREATE TABLE qa_messages (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id     UUID NOT NULL REFERENCES qa_conversations(id) ON DELETE CASCADE,
@@ -88,8 +102,10 @@ CREATE TABLE qa_messages (
     ttft_ms             INTEGER,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 索引 idx_qa_no_answer。
 CREATE INDEX idx_qa_no_answer ON qa_messages(is_no_answer, created_at DESC) WHERE is_no_answer = true OR feedback = 'down';
 
+-- 学习路线图表。
 CREATE TABLE roadmaps (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     space_id        UUID NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
@@ -104,6 +120,7 @@ CREATE TABLE roadmaps (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 路线图阶段表。
 CREATE TABLE roadmap_stages (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     roadmap_id      UUID NOT NULL REFERENCES roadmaps(id) ON DELETE CASCADE,
@@ -113,6 +130,7 @@ CREATE TABLE roadmap_stages (
     estimated_hours NUMERIC(5,1)
 );
 
+-- 路线图节点表。
 CREATE TABLE roadmap_nodes (
     id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     roadmap_id         UUID NOT NULL REFERENCES roadmaps(id) ON DELETE CASCADE,
@@ -129,6 +147,7 @@ CREATE TABLE roadmap_nodes (
     graph_pos          JSONB
 );
 
+-- user_node_progress 表。
 CREATE TABLE user_node_progress (
     user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     roadmap_id      UUID NOT NULL REFERENCES roadmaps(id) ON DELETE CASCADE,
@@ -140,8 +159,10 @@ CREATE TABLE user_node_progress (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, node_id)
 );
+-- 索引 idx_progress_roadmap。
 CREATE INDEX idx_progress_roadmap ON user_node_progress(roadmap_id, user_id);
 
+-- learning_checkins 表。
 CREATE TABLE learning_checkins (
     id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id          UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -156,8 +177,10 @@ CREATE TABLE learning_checkins (
     source_channel   TEXT NOT NULL DEFAULT 'web' CHECK (source_channel IN ('web', 'pwa', 'cli', 'mcp')),
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 索引 idx_checkins_heatmap。
 CREATE INDEX idx_checkins_heatmap ON learning_checkins(user_id, checkin_date DESC);
 
+-- 用户邀请表。
 CREATE TABLE user_invites (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     token_hash   TEXT NOT NULL UNIQUE,
@@ -169,4 +192,5 @@ CREATE TABLE user_invites (
     consumed_by  UUID REFERENCES users(id),
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 索引 idx_user_invites_expires。
 CREATE INDEX idx_user_invites_expires ON user_invites(expires_at) WHERE consumed_at IS NULL;

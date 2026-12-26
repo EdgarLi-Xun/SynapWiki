@@ -1,3 +1,4 @@
+// 本文件测试大模型客户端。
 package llm
 
 import (
@@ -12,6 +13,7 @@ import (
 	"time"
 )
 
+// TestEmbedOpenAIBatchesAndRedactsKey 验证 Embed Open AI Batches And Redacts Key。
 func TestEmbedOpenAIBatchesAndRedactsKey(t *testing.T) {
 	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +55,7 @@ func TestEmbedOpenAIBatchesAndRedactsKey(t *testing.T) {
 	}
 }
 
+// TestEmbedOllamaNativeAndErrorSanitized 验证 Embed Ollama Native And Error Sanitized。
 func TestEmbedOllamaNativeAndErrorSanitized(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/embed" {
@@ -86,6 +89,7 @@ func TestEmbedOllamaNativeAndErrorSanitized(t *testing.T) {
 	}
 }
 
+// TestChatStreamAndRerank 验证 Chat Stream And Rerank。
 func TestChatStreamAndRerank(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -133,6 +137,7 @@ func TestChatStreamAndRerank(t *testing.T) {
 	}
 }
 
+// TestChatStreamReasoningCutoffAndErrors 验证 Chat Stream Reasoning Cutoff And Errors。
 func TestChatStreamReasoningCutoffAndErrors(t *testing.T) {
 	t.Run("openai reasoning exhausts max_tokens", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -242,6 +247,7 @@ func TestChatStreamReasoningCutoffAndErrors(t *testing.T) {
 	})
 }
 
+// TestChatStreamReasoningEffortAndMaxTokens 验证 Chat Stream Reasoning Effort And Max Tokens。
 func TestChatStreamReasoningEffortAndMaxTokens(t *testing.T) {
 	captureBody := func(t *testing.T, ep Endpoint, fallbackMax int) map[string]any {
 		t.Helper()

@@ -1,3 +1,4 @@
+// 本文件测试数据库探测。
 package db
 
 import (
@@ -5,6 +6,7 @@ import (
 	"testing"
 )
 
+// TestBuildDSNFromFields 验证 Build DSN From Fields。
 func TestBuildDSNFromFields(t *testing.T) {
 	dsn, err := BuildDSN(ProbeInput{
 		Host:     "127.0.0.1",
@@ -22,6 +24,7 @@ func TestBuildDSNFromFields(t *testing.T) {
 	}
 }
 
+// TestRepairSQL 验证 Repair SQL。
 func TestRepairSQL(t *testing.T) {
 	sql := RepairSQL([]string{"vector", "ltree"})
 	if !strings.Contains(sql, "CREATE EXTENSION IF NOT EXISTS vector;") {
@@ -32,6 +35,7 @@ func TestRepairSQL(t *testing.T) {
 	}
 }
 
+// TestBuildDSNRejectsInvalidSchemeAndPort 验证 Build DSN Rejects Invalid Scheme And Port。
 func TestBuildDSNRejectsInvalidSchemeAndPort(t *testing.T) {
 	if _, err := BuildDSN(ProbeInput{DSN: "http://127.0.0.1:8080/db"}); err == nil {
 		t.Fatal("expected non-postgres dsn to fail")

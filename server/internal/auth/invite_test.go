@@ -1,3 +1,4 @@
+// 本文件测试邀请码校验与状态。
 package auth
 
 import (
@@ -5,6 +6,7 @@ import (
 	"time"
 )
 
+// TestValidateInvite 验证 Validate Invite。
 func TestValidateInvite(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	consumed := now.Add(-time.Hour)
@@ -20,6 +22,7 @@ func TestValidateInvite(t *testing.T) {
 	}
 }
 
+// TestComputeInviteStatus 验证 Compute Invite Status。
 func TestComputeInviteStatus(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	consumed := now.Add(-time.Minute)
@@ -35,6 +38,7 @@ func TestComputeInviteStatus(t *testing.T) {
 	}
 }
 
+// TestValidateInviteTTLAndRole 验证 Validate Invite TTL And Role。
 func TestValidateInviteTTLAndRole(t *testing.T) {
 	if !IsValidInviteRole("member") || !IsValidInviteRole("viewer") || IsValidInviteRole("admin") {
 		t.Fatal("unexpected invite role validation")
@@ -53,6 +57,7 @@ func TestValidateInviteTTLAndRole(t *testing.T) {
 	}
 }
 
+// TestValidateUserUpdate 验证 Validate User Update。
 func TestValidateUserUpdate(t *testing.T) {
 	member := "member"
 	admin := "admin"

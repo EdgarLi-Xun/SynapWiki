@@ -1,3 +1,4 @@
+// 本文件测试空间访问控制。
 package space
 
 import (
@@ -6,6 +7,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestPersonalSpaceAdminCannotAccessOthers 验证 Personal Space Admin Cannot Access Others。
 func TestPersonalSpaceAdminCannotAccessOthers(t *testing.T) {
 	owner := uuid.New()
 	admin := Actor{ID: uuid.New(), GlobalRole: RoleAdmin}
@@ -22,6 +24,7 @@ func TestPersonalSpaceAdminCannotAccessOthers(t *testing.T) {
 	}
 }
 
+// TestPersonalSpaceOwnerCanAccess 验证 Personal Space Owner Can Access。
 func TestPersonalSpaceOwnerCanAccess(t *testing.T) {
 	ownerID := uuid.New()
 	owner := Actor{ID: ownerID, GlobalRole: "member"}
@@ -31,6 +34,7 @@ func TestPersonalSpaceOwnerCanAccess(t *testing.T) {
 	}
 }
 
+// TestTeamVisibilityMatrix 验证 Team Visibility Matrix。
 func TestTeamVisibilityMatrix(t *testing.T) {
 	ownerID := uuid.New()
 	memberID := uuid.New()
@@ -56,6 +60,7 @@ func TestTeamVisibilityMatrix(t *testing.T) {
 	}
 }
 
+// TestViewerCannotWriteTeamSpace 验证 Viewer Cannot Write Team Space。
 func TestViewerCannotWriteTeamSpace(t *testing.T) {
 	ownerID := uuid.New()
 	viewer := Actor{ID: uuid.New(), GlobalRole: "viewer"}
@@ -65,6 +70,7 @@ func TestViewerCannotWriteTeamSpace(t *testing.T) {
 	}
 }
 
+// TestLinkAndPublicTeamReadableWhenAuthenticated 验证 Link And Public Team Readable When Authenticated。
 func TestLinkAndPublicTeamReadableWhenAuthenticated(t *testing.T) {
 	ownerID := uuid.New()
 	stranger := Actor{ID: uuid.New(), GlobalRole: "viewer"}
@@ -79,6 +85,7 @@ func TestLinkAndPublicTeamReadableWhenAuthenticated(t *testing.T) {
 	}
 }
 
+// TestOwnerMemberProtection 验证 Owner Member Protection。
 func TestOwnerMemberProtection(t *testing.T) {
 	ownerID := uuid.New()
 	otherID := uuid.New()

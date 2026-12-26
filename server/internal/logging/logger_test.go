@@ -1,3 +1,4 @@
+// 本文件测试日志初始化与脱敏。
 package logging
 
 import (
@@ -8,6 +9,7 @@ import (
 	"testing"
 )
 
+// TestParseLevel 验证 Parse Level。
 func TestParseLevel(t *testing.T) {
 	cases := map[string]slog.Level{
 		"debug":   slog.LevelDebug,
@@ -25,6 +27,7 @@ func TestParseLevel(t *testing.T) {
 	}
 }
 
+// TestRedactAndTruncate 验证 Redact And Truncate。
 func TestRedactAndTruncate(t *testing.T) {
 	raw := "Authorization: Bearer sk-secret-123 postgres://admin:p@ss123@db:5432/sw api_key=abc999 token: xyz"
 	got := Redact(raw)
@@ -38,6 +41,7 @@ func TestRedactAndTruncate(t *testing.T) {
 	}
 }
 
+// TestRotatingFileWriterRotationAndPrune 验证 Rotating File Writer Rotation And Prune。
 func TestRotatingFileWriterRotationAndPrune(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "server.log")
@@ -72,6 +76,7 @@ func TestRotatingFileWriterRotationAndPrune(t *testing.T) {
 	}
 }
 
+// TestSetupFileAndCleanup 验证 Setup File And Cleanup。
 func TestSetupFileAndCleanup(t *testing.T) {
 	prev := slog.Default()
 	defer slog.SetDefault(prev)

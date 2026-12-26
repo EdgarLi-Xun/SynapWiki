@@ -1,3 +1,4 @@
+// 本文件提供公开站点的中英文文案表，以及公开页语言解析逻辑。
 package publicsite
 
 import (
@@ -8,57 +9,105 @@ import (
 )
 
 const (
+	// LocaleZH 简体中文区域标识。
 	LocaleZH = "zh-CN"
+	// LocaleEN 英文区域标识。
 	LocaleEN = "en-US"
 )
 
+// publicTexts 汇总公开站点 SSR 页面、分享页、密码页与嵌入挂件所需的界面文案。
 type publicTexts struct {
-	Lang               string
-	ModeToggle         string
-	LangToggle         string
-	LangToggleTitle    string
-	NextLang           string
-	BlogNav            string
-	NoPublicDocs       string
-	BlogTitleSuffix    string
-	BlogHeadingSuffix  string
-	ReadMinutesPrefix  string
-	ReadMinutesSuffix  string
-	NoBlogPosts        string
-	ShareTitle         string
-	ShareNotFound      string
-	ShareAIHeading     string
+	// Lang 当前页面语言标识。
+	Lang string
+	// ModeToggle 亮暗模式切换按钮文案。
+	ModeToggle string
+	// LangToggle 语言切换按钮上显示的目标语言简称。
+	LangToggle string
+	// LangToggleTitle 语言切换按钮的 title 提示。
+	LangToggleTitle string
+	// NextLang 点击语言切换后应跳转的目标语言。
+	NextLang string
+	// BlogNav 博客导航文案。
+	BlogNav string
+	// NoPublicDocs 空间下暂无已发布公开文档时的空态文案。
+	NoPublicDocs string
+	// BlogTitleSuffix 博客列表页标题后缀。
+	BlogTitleSuffix string
+	// BlogHeadingSuffix 博客列表页主标题后缀。
+	BlogHeadingSuffix string
+	// ReadMinutesPrefix 阅读时长前缀。
+	ReadMinutesPrefix string
+	// ReadMinutesSuffix 阅读时长后缀。
+	ReadMinutesSuffix string
+	// NoBlogPosts 暂无已发布博客文章时的空态文案。
+	NoBlogPosts string
+	// ShareTitle 分享页默认标题。
+	ShareTitle string
+	// ShareNotFound 分享链接不存在或过期时的提示。
+	ShareNotFound string
+	// ShareAIHeading 分享页匿名问答区块标题。
+	ShareAIHeading string
+	// ShareAIPlaceholder 分享页问答输入框占位文案。
 	ShareAIPlaceholder string
-	ShareAISubmit      string
-	ShareAILoading     string
-	ShareAIError       string
-	PwdTitle           string
-	PwdHeader          string
-	PwdHeading         string
-	PwdPlaceholder     string
-	PwdSubmit          string
-	PwdError           string
-	WidgetOpenBtn      string
-	WidgetOpenSite     string
-	WidgetPlaceholder  string
-	WidgetNoResults    string
-	WidgetFailed       string
-	ErrRateLimited     string
-	ErrDailyTokenCap   string
-	ErrAIUnavailable   string
-	ErrShareNotFound   string
-	ErrAIQADisabled    string
-	ErrShareAuthReq    string
-	ErrInvalidJSON     string
+	// ShareAISubmit 分享页提问按钮文案。
+	ShareAISubmit string
+	// ShareAILoading 分享页问答进行中的提示。
+	ShareAILoading string
+	// ShareAIError 分享页问答失败或触发限额时的提示。
+	ShareAIError string
+	// PwdTitle 加密分享密码页的浏览器标题。
+	PwdTitle string
+	// PwdHeader 加密分享密码页页头文案。
+	PwdHeader string
+	// PwdHeading 加密分享密码页主标题。
+	PwdHeading string
+	// PwdPlaceholder 访问密码输入框占位文案。
+	PwdPlaceholder string
+	// PwdSubmit 验证密码按钮文案。
+	PwdSubmit string
+	// PwdError 密码错误或链接失效提示。
+	PwdError string
+	// WidgetOpenBtn 嵌入搜索挂件的打开按钮文案。
+	WidgetOpenBtn string
+	// WidgetOpenSite 嵌入挂件跳转站内的链接文案。
+	WidgetOpenSite string
+	// WidgetPlaceholder 嵌入挂件搜索框占位文案。
+	WidgetPlaceholder string
+	// WidgetNoResults 嵌入挂件无匹配结果提示。
+	WidgetNoResults string
+	// WidgetFailed 嵌入挂件检索失败提示。
+	WidgetFailed string
+	// ErrRateLimited 提问过于频繁时的错误文案。
+	ErrRateLimited string
+	// ErrDailyTokenCap 匿名问答日额度耗尽时的错误文案。
+	ErrDailyTokenCap string
+	// ErrAIUnavailable 实例未启用问答模型时的错误文案。
+	ErrAIUnavailable string
+	// ErrShareNotFound 分享问答接口返回的链接失效文案。
+	ErrShareNotFound string
+	// ErrAIQADisabled 分享链接未开启匿名问答时的错误文案。
+	ErrAIQADisabled string
+	// ErrShareAuthReq 尚未验证访问密码时的错误文案。
+	ErrShareAuthReq string
+	// ErrInvalidJSON 请求体无法解析时的错误文案。
+	ErrInvalidJSON string
+	// ErrInvalidQuestion 问题长度不合法时的错误文案。
 	ErrInvalidQuestion string
-	NoAnswerText       string
-	ErrNoChatModel     string
-	SystemPrompt       string
-	UserRefPrefix      string
+	// NoAnswerText 分享内容不足以作答时的诚实拒答文案。
+	NoAnswerText string
+	// ErrNoChatModel 未配置默认对话模型时的错误文案。
+	ErrNoChatModel string
+	// SystemPrompt 公开分享问答使用的系统提示词。
+	SystemPrompt string
+	// UserRefPrefix 拼进用户提示词的参考片段前缀。
+	UserRefPrefix string
+	// UserQuestionPrefix 拼进用户提示词的访客问题前缀。
 	UserQuestionPrefix string
-	ErrLLMFailed       string
+	// ErrLLMFailed 模型生成失败时的错误文案。
+	ErrLLMFailed string
 }
 
+// textsZH 公开站点简体中文文案。
 var textsZH = publicTexts{
 	Lang:               LocaleZH,
 	ModeToggle:         "亮/暗",
@@ -106,6 +155,7 @@ var textsZH = publicTexts{
 	ErrLLMFailed:       "模型生成失败，请稍后重试",
 }
 
+// textsEN 公开站点英文文案。
 var textsEN = publicTexts{
 	Lang:               LocaleEN,
 	ModeToggle:         "Light/Dark",
@@ -153,6 +203,7 @@ var textsEN = publicTexts{
 	ErrLLMFailed:       "Model generation failed. Please try again later.",
 }
 
+// normalizePublicLocale 将原始语言标签归一化为公开页支持的 zh-CN 或 en-US，无法识别时返回空字符串。
 func normalizePublicLocale(raw string) string {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	if v == "" {
@@ -167,12 +218,17 @@ func normalizePublicLocale(raw string) string {
 	return ""
 }
 
+// langPreference 表示 Accept-Language 中的一项候选语言及其权重与原始顺序。
 type langPreference struct {
+	// locale 归一化后的受支持语言标识。
 	locale string
-	q      float64
-	order  int
+	// q 语言权重，缺省为 1.0。
+	q float64
+	// order 该项在原始请求头中的出现顺序，权重相同时用于稳定排序。
+	order int
 }
 
+// parseAcceptLanguage 解析 Accept-Language，返回权重最高的受支持公开页语言。
 func parseAcceptLanguage(header string) string {
 	if strings.TrimSpace(header) == "" {
 		return ""
@@ -216,8 +272,7 @@ func parseAcceptLanguage(header string) string {
 	return prefs[0].locale
 }
 
-// resolvePublicLocale resolves the effective public page locale:
-// ?lang= query > locale cookie > Accept-Language header > zh-CN.
+// resolvePublicLocale 解析公开页最终语言：查询参数 lang > locale Cookie > Accept-Language > 默认 zh-CN。
 func resolvePublicLocale(r *http.Request) string {
 	if r != nil {
 		if loc := normalizePublicLocale(r.URL.Query().Get("lang")); loc != "" {
@@ -235,6 +290,7 @@ func resolvePublicLocale(r *http.Request) string {
 	return LocaleZH
 }
 
+// getPublicTexts 按语言返回公开站点文案表，非英文时回退中文。
 func getPublicTexts(locale string) publicTexts {
 	if normalizePublicLocale(locale) == LocaleEN {
 		return textsEN

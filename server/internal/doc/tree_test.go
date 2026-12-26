@@ -1,3 +1,4 @@
+// 本文件测试文档树路径与 slug。
 package doc
 
 import (
@@ -10,6 +11,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/platform/db/dbgen"
 )
 
+// TestLabelAndPathMove 验证 Label And Path Move。
 func TestLabelAndPathMove(t *testing.T) {
 	id := uuid.MustParse("11111111-1111-1111-1111-111111111111")
 	label := LabelFromID(id)
@@ -23,6 +25,7 @@ func TestLabelAndPathMove(t *testing.T) {
 	}
 }
 
+// TestSlugifyAndUnique 验证 Slugify And Unique。
 func TestSlugifyAndUnique(t *testing.T) {
 	if Slugify("Hello World") != "hello-world" {
 		t.Fatalf("slug = %s", Slugify("Hello World"))
@@ -43,6 +46,7 @@ func TestSlugifyAndUnique(t *testing.T) {
 	}
 }
 
+// TestUniqueSlugNonASCIIAndErrors 验证 Unique Slug Non ASCII And Errors。
 func TestUniqueSlugNonASCIIAndErrors(t *testing.T) {
 	pattern := regexp.MustCompile(`^doc-[0-9a-f]{8}$`)
 	for _, title := range []string{"未命名文档", "新建文件夹", "  ---  "} {
@@ -87,6 +91,7 @@ func TestUniqueSlugNonASCIIAndErrors(t *testing.T) {
 	}
 }
 
+// TestCreateDocumentWithRetry 验证 Create Document With Retry。
 func TestCreateDocumentWithRetry(t *testing.T) {
 	t.Run("retries slug unique violation", func(t *testing.T) {
 		attempts := 0

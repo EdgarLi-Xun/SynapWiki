@@ -1,3 +1,4 @@
+// 本文件测试注册策略设置。
 package auth
 
 import (
@@ -8,6 +9,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/config"
 )
 
+// TestRegistrationModeHelpers 验证 Registration Mode Helpers。
 func TestRegistrationModeHelpers(t *testing.T) {
 	if !IsValidRegistrationMode(RegistrationModeInviteOnly) ||
 		!IsValidRegistrationMode(RegistrationModeDisabled) ||
@@ -40,6 +42,7 @@ func TestRegistrationModeHelpers(t *testing.T) {
 	}
 }
 
+// TestGetRegistrationStatusEnvLockWithoutDB 验证 Get Registration Status Env Lock Without DB。
 func TestGetRegistrationStatusEnvLockWithoutDB(t *testing.T) {
 	svcDefault := NewService(nil, config.Config{DisableRegistration: false})
 	mode, locked, err := svcDefault.GetRegistrationStatus(context.Background())
@@ -54,6 +57,7 @@ func TestGetRegistrationStatusEnvLockWithoutDB(t *testing.T) {
 	}
 }
 
+// TestValidateCreateUserInput 验证 Validate Create User Input。
 func TestValidateCreateUserInput(t *testing.T) {
 	valid := CreateUserInput{
 		Email:       "  alice@example.com ",

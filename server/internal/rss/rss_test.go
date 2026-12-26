@@ -1,3 +1,4 @@
+// 本文件测试RSS 订阅同步。
 package rss
 
 import (
@@ -5,6 +6,7 @@ import (
 	"testing"
 )
 
+// TestParseFeedXML 验证 Parse Feed XML。
 func TestParseFeedXML(t *testing.T) {
 	rssXML := []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>Tech</title>

@@ -74,6 +74,8 @@ func (h *Handler) Sync(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	// 按请求语言翻译附件复制告警后再返回同步结果。
+	res.Warnings = httpx.TranslateUserMessages(r, res.Warnings)
 	// 返回 200 状态码及同步结果。
 	httpx.Data(w, http.StatusOK, res)
 }
@@ -95,6 +97,8 @@ func (h *Handler) SyncInboxBatch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	// 按请求语言翻译附件复制告警后再返回同步结果。
+	res.Warnings = httpx.TranslateUserMessages(r, res.Warnings)
 	// 返回 201 创建成功状态码及同步结果。
 	httpx.Data(w, http.StatusCreated, res)
 }

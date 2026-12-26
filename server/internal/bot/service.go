@@ -259,7 +259,7 @@ func (h *Handler) Webhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// 返回打卡成功回复文本与实际记录分钟数。
-		httpx.Data(w, http.StatusOK, map[string]any{"provider": provider, "reply": fmt.Sprintf("已完成 %d 分钟学习打卡！", mins), "duration_minutes": mins})
+		httpx.Data(w, http.StatusOK, map[string]any{"provider": provider, "reply": httpx.TranslateUserMessage(r, fmt.Sprintf("已完成 %d 分钟学习打卡！", mins)), "duration_minutes": mins})
 		return
 	}
 
@@ -286,29 +286,32 @@ func (h *Handler) Webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// /ask 命令调用对话模型基于召回片段生成答案（失败或未配置时自动降级）。
 	if cmd == "ask" {
-		reply, usedLLM := h.answerWithLLM(r.Context(), provider, arg, res.Items)
+		reply, usedLLM := h.answerWithLLM(r.Context(), r, provider, arg, res.Items)
 		httpx.Data(w, http.StatusOK, map[string]any{"provider": provider, "reply": reply, "used_llm": usedLLM})
 		return
 	}
 	// 其他命令统一返回格式化后的检索摘要列表。
-	httpx.Data(w, http.StatusOK, map[string]any{"provider": provider, "reply": formatSearchReply(res.Items)})
+	httpx.Data(w, http.StatusOK, map[string]any{"provider": provider, "reply": formatSearchReplyForLocale(res.Items, httpx.ResolveLocale(r))})
 }
 
 // answerWithLLM 使用默认对话模型基于检索片段生成回复；无命中、未配置模型或调用失败时降级返回检索摘要，bool 返回值表示是否实际使用了 LLM 生成结果。
-func (h *Handler) answerWithLLM(ctx context.Context, provider, question string, items []retriever.ChunkHit) (string, bool) {
+func (h *Handler) answerWithLLM(ctx context.Context, r *http.Request, provider, question string, items []retriever.ChunkHit) (string, bool) {
+	locale := httpx.ResolveLocale(r)
+	noHit := httpx.TranslateUserMessageForLocale(locale, "当前知识库未检索到相关记录，暂不作答。")
+	noModel := httpx.TranslateUserMessageForLocale(locale, "（未配置对话模型，返回检索摘要）\n")
 	// 未召回任何文档片段时拒答以避免模型无依据编造。
 	if len(items) == 0 {
-		return "当前知识库未检索到相关记录，暂不作答。", false
+		return noHit, false
 	}
 	// 未注入模型服务或 LLM 客户端时降级返回检索摘要。
 	if h.models == nil || h.llmCli == nil {
-		return "（未配置对话模型，返回检索摘要）\n" + formatSearchReply(items), false
+		return noModel + formatSearchReplyForLocale(items, locale), false
 	}
 	// 获取当前默认对话模型配置。
 	chatModel, found, err := h.models.DefaultChat(ctx)
 	// 查询失败或尚未配置默认对话模型时降级返回检索摘要。
 	if err != nil || !found {
-		return "（未配置对话模型，返回检索摘要）\n" + formatSearchReply(items), false
+		return noModel + formatSearchReplyForLocale(items, locale), false
 	}
 	// 将检索命中结果转换为从 1 开始编号的引用列表。
 	citations := make([]qa.Citation, 0, len(items))
@@ -348,7 +351,7 @@ func (h *Handler) answerWithLLM(ctx context.Context, provider, question string, 
 	// 调用出错或模型返回全空白内容时记录告警并降级返回检索摘要。
 	if err != nil || strings.TrimSpace(buf.String()) == "" {
 		slog.Warn("bot llm ask fallback to search", "provider", provider, "err", err)
-		return "（对话模型调用失败，返回检索摘要）\n" + formatSearchReply(items), false
+		return httpx.TranslateUserMessageForLocale(locale, "（对话模型调用失败，返回检索摘要）\n") + formatSearchReplyForLocale(items, locale), false
 	}
 	// 组装最终回复正文、可选脱敏提示与参考来源列表。
 	var out strings.Builder
@@ -356,10 +359,18 @@ func (h *Handler) answerWithLLM(ctx context.Context, provider, question string, 
 	out.WriteString(truncateRunes(strings.TrimSpace(buf.String()), 4000))
 	// 发生过云端脱敏时向用户附加脱敏计数说明。
 	if redactedCount > 0 {
-		fmt.Fprintf(&out, "\n\n（已对发往云端模型的 %d 处敏感片段执行脱敏）", redactedCount)
+		if locale == httpx.LocaleEN {
+			fmt.Fprintf(&out, "\n\n(%d sensitive excerpts sent to the cloud model were redacted.)", redactedCount)
+		} else {
+			fmt.Fprintf(&out, "\n\n（已对发往云端模型的 %d 处敏感片段执行脱敏）", redactedCount)
+		}
 	}
 	// 追加参考来源标题清单。
-	out.WriteString("\n\n参考来源：")
+	if locale == httpx.LocaleEN {
+		out.WriteString("\n\nSources:")
+	} else {
+		out.WriteString("\n\n参考来源：")
+	}
 	// 逐条输出带编号的引用文档标题。
 	for _, c := range citations {
 		fmt.Fprintf(&out, "\n[%d] %s", c.Index, c.Title)
@@ -370,9 +381,14 @@ func (h *Handler) answerWithLLM(ctx context.Context, provider, question string, 
 
 // formatSearchReply 将检索命中切片格式化为适合群机器人展示的纯文本列表。
 func formatSearchReply(items []retriever.ChunkHit) string {
+	return formatSearchReplyForLocale(items, httpx.LocaleZH)
+}
+
+// formatSearchReplyForLocale 按语言将检索命中切片格式化为适合群机器人展示的纯文本列表。
+func formatSearchReplyForLocale(items []retriever.ChunkHit, locale string) string {
 	// 无命中结果时返回统一空态提示。
 	if len(items) == 0 {
-		return "未检索到相关文档。"
+		return httpx.TranslateUserMessageForLocale(locale, "未检索到相关文档。")
 	}
 	// 使用字符串构建器拼接编号摘要条目。
 	var b strings.Builder

@@ -1,6 +1,14 @@
 <script setup lang="ts">
+/**
+ * 路线图面板组件。
+ * 负责路线图总览、详情学习（列表/拓扑/时间轴）、阶段与节点维护、学习打卡与热力图、
+ * 节点笔记、AI 自测、间隔复习、导入复制以及团队同步。
+ */
+// 引入 Vue 计算属性、生命周期、响应式引用与侦听器
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+// 引入国际化文案钩子
 import { useI18n } from 'vue-i18n'
+// 引入路线图面板图标
 import {
   ArrowLeft,
   ArrowRight,
@@ -26,145 +34,264 @@ import {
   Users,
   X,
 } from 'lucide-vue-next'
+// 引入 Markdown 解析器
 import { marked } from 'marked'
+// 引入日期时间格式化工具
 import { formatDate, formatDateTime } from '../../i18n'
+// 引入统一 HTTP 客户端与错误类型
 import { api, ApiClientError } from '../../lib/api'
+// 引入 HTML 消毒工具
 import { sanitizeHtml } from '../../lib/sanitize'
+// 引入 SSE 流式请求工具
 import { postSSE } from '../../lib/sse'
+// 引入空间状态仓库
 import { useSpaceStore } from '../../stores/space'
+// 引入团队同步弹窗及来源类型
 import TeamSyncModal, { type SyncSourceKind } from '../modals/TeamSyncModal.vue'
+// 引入路线图拓扑图组件
 import RoadmapGraph from './RoadmapGraph.vue'
+// 引入路线图导入弹窗
 import RoadmapImportModal from './RoadmapImportModal.vue'
+// 引入路线图笔记弹窗
 import RoadmapNotesModal from './RoadmapNotesModal.vue'
+// 引入路线图自测弹窗及记录类型
 import RoadmapQuizModal, { type QuizRecordItem } from './RoadmapQuizModal.vue'
+// 引入统一确认框工具
 import { confirmDialog } from '../ui/dialog'
 
+/** 路线图总览卡片数据结构 */
 type RoadmapSummary = {
+  /** 唯一标识 */
   id: string
+  /** 标题 */
   title: string
+  /** 描述，可为空 */
   description: string | null
+  /** 是否团队共享 */
   is_team_shared?: boolean
+  /** 默认展示视图 */
   default_view?: string
+  /** 节点总数 */
   node_count: number
+  /** 已掌握节点数 */
   mastered_count: number
+  /** 最近更新时间 */
   updated_at?: string
 }
 
+/** 节点关联文档摘要 */
 type LinkedDocSummary = {
+  /** 唯一标识 */
   id: string
+  /** 所属空间 ID */
   space_id: string
+  /** 标题 */
   title: string
+  /** 文档类型 */
   doc_type: 'rfc' | 'tech_doc' | 'faq' | 'blog'
+  /** 文档状态 */
   status: string
 }
 
+/** 路线图节点详情数据结构 */
 type NodeView = {
+  /** 唯一标识 */
   id: string
+  /** 所属阶段 ID，未分阶段时为空 */
   stage_id: string | null
+  /** 标题 */
   title: string
+  /** 学习目标 Markdown */
   goal_md?: string | null
+  /** 难度：必学 / 进阶 / 实战 / 源码精读 */
   difficulty: 'required' | 'advanced' | 'project' | 'source_code'
+  /** 预估学时 */
   estimated_hours: number | null
+  /** 关联文档 ID 列表 */
   linked_doc_ids: string[]
+  /** 关联文档摘要列表 */
   linked_docs?: LinkedDocSummary[]
+  /** 前置节点 ID 列表 */
   prerequisite_ids?: string[]
+  /** 拓扑图坐标 */
   graph_pos?: { x: number; y: number } | null
+  /** 外部参考资源 */
   external_resources: { title?: string; url?: string }[]
+  /** 学习进度：未开始 / 学习中 / 已掌握 / 需复习 */
   progress_status: 'todo' | 'learning' | 'mastered' | 'review'
+  /** 自测记录数量 */
   quiz_count?: number
+  /** 笔记数量 */
   note_count?: number
 }
 
+/** 节点笔记同步目标摘要 */
 type NodeNoteSyncSummary = {
+  /** 唯一标识 */
   id: string
+  /** 同步目标类型：文档或收集箱 */
   target_kind: 'document' | 'inbox'
+  /** 同步目标文档类型 */
   target_doc_type?: 'rfc' | 'tech_doc' | 'faq' | 'blog'
+  /** 同步目标标题 */
   target_title: string
+  /** 同步目标是否已删除 */
   target_deleted: boolean
 }
 
+/** 节点笔记摘要 */
 type NodeNoteSummary = {
+  /** 唯一标识 */
   id: string
+  /** 关联节点 ID，路线图级笔记可为空 */
   node_id: string | null
+  /** 标题 */
   title: string
+  /** Markdown 正文 */
   content_md: string
+  /** 可见性：私有或路线图共享 */
   visibility: 'private' | 'roadmap'
+  /** 同步记录列表 */
   syncs?: NodeNoteSyncSummary[]
+  /** 最近更新时间 */
   updated_at: string
 }
 
+/** 路线图阶段及其节点列表 */
 type StageView = {
+  /** 唯一标识 */
   id: string
+  /** 标题 */
   title: string
+  /** 描述，可为空 */
   description?: string | null
+  /** 预估学时 */
   estimated_hours: number | null
+  /** 阶段内节点列表 */
   nodes: NodeView[]
 }
 
+/** 当前打开的路线图详情 */
 type RoadmapDetail = {
+  /** 唯一标识 */
   id: string
+  /** 标题 */
   title: string
+  /** 描述，可为空 */
   description: string | null
+  /** 是否团队共享 */
   is_team_shared?: boolean
+  /** 阶段列表 */
   stages: StageView[]
+  /** 未分阶段节点列表 */
   unstaged_nodes: NodeView[]
+  /** 节点总数 */
   total_nodes: number
+  /** 已掌握节点数 */
   mastered_nodes: number
+  /** 笔记数量 */
   note_count?: number
+  /** 最近更新时间 */
   updated_at?: string
 }
 
+/** 学习打卡记录 */
 type CheckinView = {
+  /** 唯一标识 */
   id: string
+  /** 用户 ID */
   user_id?: string
+  /** 作者展示名 */
   author_name?: string
+  /** 当前用户是否可编辑 */
   can_edit?: boolean
+  /** 可见性：私有或路线图共享 */
   visibility?: 'private' | 'roadmap'
+  /** 打卡日期 */
   checkin_date: string
+  /** 学习时长（分钟） */
   duration_minutes: number
+  /** 打卡反思 Markdown */
   reflection_md: string
+  /** 产出链接列表 */
   artifact_urls: string[]
+  /** 打卡提升生成的文档 ID */
   promoted_doc_id?: string | null
 }
 
+/** 团队成员学习进度 */
 type TeamProgressItem = {
+  /** 用户 ID */
   user_id: string
+  /** 成员展示名 */
   display_name: string
+  /** 已掌握节点数 */
   mastered_count: number
+  /** 学习中节点数 */
   learning_count: number
+  /** 节点总数 */
   total_nodes: number
 }
 
+/** 总览筛选状态：全部 / 未开始 / 学习中 / 已完成 */
 type RoadmapStatusKey = 'all' | 'todo' | 'learning' | 'done'
 
+/** 详情页按阶段分组后的节点区块 */
 type NodeSectionGroup = {
+  /** 唯一标识 */
   id: string
+  /** 标题 */
   title: string
+  /** 描述，可为空 */
   description?: string | null
+  /** 预估学时 */
   estimated_hours: number | null
+  /** 是否为未分阶段虚拟分组 */
   isUnstaged: boolean
+  /** 阶段内节点列表 */
   nodes: NodeView[]
 }
 
+// 当前知识空间 ID
 const props = defineProps<{ spaceId: string }>()
+// 从笔记打开文档时向工作台抛出文档 ID
 const emit = defineEmits<{ openDoc: [id: string] }>()
+// 空间状态仓库
 const spaces = useSpaceStore()
+// 国际化翻译函数
 const { t } = useI18n()
 
+// 当前空间对象
 const currentSpace = computed(() =>
   [...spaces.personal, ...spaces.team].find((s) => s.id === props.spaceId) ?? null,
 )
+// 当前是否为个人空间
 const isCurrentPersonalSpace = computed(() => currentSpace.value?.space_type === 'personal')
+// 当前是否为团队空间
 const isCurrentTeamSpace = computed(() => currentSpace.value?.space_type === 'team')
+// 当前用户是否可写当前团队空间
 const canWriteCurrentTeamSpace = computed(() => isCurrentTeamSpace.value && currentSpace.value?.can_write !== false)
 
+// 团队空间打卡列表范围：仅自己或整条路线图
 const checkinScope = ref<'mine' | 'roadmap'>('mine')
+// 提交打卡时是否共享到路线图
 const checkinShareToRoadmap = ref(false)
+// 团队同步弹窗开关
 const teamSyncOpen = ref(false)
+// 当前团队同步来源类型
 const teamSyncKind = ref<SyncSourceKind>('roadmap')
+// 当前团队同步来源 ID
 const teamSyncSourceId = ref<string | undefined>(undefined)
+// 当前团队同步来源标题
 const teamSyncTitle = ref('')
 
+/**
+ * 打开团队同步弹窗并记录同步来源
+ * @param kind 同步来源类型
+ * @param sourceId 来源对象 ID
+ * @param title 来源标题
+ * @returns void
+ */
 function openTeamSync(kind: SyncSourceKind, sourceId: string, title: string) {
   teamSyncKind.value = kind
   teamSyncSourceId.value = sourceId
@@ -172,6 +299,11 @@ function openTeamSync(kind: SyncSourceKind, sourceId: string, title: string) {
   teamSyncOpen.value = true
 }
 
+/**
+ * 团队同步完成后刷新提示，并在打卡同步后重载打卡列表
+ * @param payload 同步结果，含目标 ID 与类型
+ * @returns void
+ */
 function onTeamSynced(payload: { targetId: string; targetKind: string }) {
   notice.value = payload.targetKind === 'roadmap' ? t('roadmap.panel.syncedRoadmapNotice') : t('roadmap.panel.syncedNotice')
   if (teamSyncKind.value === 'checkin' && activeId.value) {
@@ -179,6 +311,11 @@ function onTeamSynced(payload: { targetId: string; targetKind: string }) {
   }
 }
 
+/**
+ * 按当前范围加载指定路线图的打卡记录
+ * @param roadmapId 路线图 ID
+ * @returns Promise<void>
+ */
 async function loadCheckins(roadmapId: string) {
   try {
     const scope = isCurrentTeamSpace.value ? checkinScope.value : 'mine'
@@ -188,6 +325,11 @@ async function loadCheckins(roadmapId: string) {
   }
 }
 
+/**
+ * 切换打卡列表范围并重新加载
+ * @param scope mine 仅自己，roadmap 整条路线图
+ * @returns Promise<void>
+ */
 async function switchCheckinScope(scope: 'mine' | 'roadmap') {
   checkinScope.value = scope
   if (activeId.value) {
@@ -195,6 +337,11 @@ async function switchCheckinScope(scope: 'mine' | 'roadmap') {
   }
 }
 
+/**
+ * 切换单条打卡在私有与路线图共享之间的可见性
+ * @param c 目标打卡记录
+ * @returns Promise<void>
+ */
 async function toggleCheckinVisibility(c: CheckinView) {
   const next = c.visibility === 'roadmap' ? 'private' : 'roadmap'
   error.value = ''
@@ -210,6 +357,11 @@ async function toggleCheckinVisibility(c: CheckinView) {
   }
 }
 
+/**
+ * 切换单条自测记录在私有与路线图共享之间的可见性
+ * @param rec 目标自测记录
+ * @returns Promise<void>
+ */
 async function toggleQuizVisibility(rec: QuizRecordItem) {
   if (!activeId.value || !selectedNode.value) return
   const next = rec.visibility === 'roadmap' ? 'private' : 'roadmap'
@@ -232,43 +384,86 @@ async function toggleQuizVisibility(rec: QuizRecordItem) {
   }
 }
 
+// 当前空间下的路线图总览列表
 const roadmaps = ref<RoadmapSummary[]>([])
+// 当前打开的路线图 ID，空表示总览
 const activeId = ref<string | null>(null)
+// 当前路线图详情
 const detail = ref<RoadmapDetail | null>(null)
+// 详情加载中
 const detailLoading = ref(false)
+// 总览列表加载中
 const listLoading = ref(false)
+// 当前路线图打卡列表
 const checkins = ref<CheckinView[]>([])
+// 团队共学进度列表
 const teamProgress = ref<TeamProgressItem[]>([])
+// 个人学习热力图原始数据
 const heatmap = ref<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number } | null>(null)
-type DueReview = { roadmap_id: string; roadmap_title: string; node_id: string; node_title: string; difficulty: string; review_stage: number; next_review_at: string }
+/** 到期待复习节点 */
+type DueReview = {
+  /** 所属路线图 ID */
+  roadmap_id: string
+  /** 所属路线图标题 */
+  roadmap_title: string
+  /** 节点 ID */
+  node_id: string
+  /** 节点标题 */
+  node_title: string
+  /** 难度：必学 / 进阶 / 实战 / 源码精读 */
+  difficulty: string
+  /** 间隔复习阶段 */
+  review_stage: number
+  /** 下次复习时间 */
+  next_review_at: string
+}
+// 到期待复习节点列表
 const dueReviews = ref<DueReview[]>([])
+// 正在提交复习评分的节点 ID
 const reviewingId = ref('')
+// 详情展示模式：列表 / 拓扑图 / 时间轴
 const displayMode = ref<'list' | 'graph' | 'timeline'>('list')
+// 每周学习目标分钟数，默认读取本地存储
 const weeklyGoalMin = ref<number>(Number(localStorage.getItem('roadmap_weekly_goal_min') || 180) || 180)
+/** 热力图可选周数范围 */
 type HeatRangeWeeks = 12 | 26 | 52
 
+/** 热力图单日格子 */
 type HeatCell = {
+  /** 日期 YYYY-MM-DD */
   date: string
+  /** 星期名称 */
   weekday: string
+  /** 热力强度等级 0-4 */
   level: 0 | 1 | 2 | 3 | 4
+  /** 当日学习分钟数 */
   minutes: number
+  /** 当日打卡次数 */
   count: number
+  /** 是否为未来日期 */
   isFuture: boolean
+  /** 是否为今天 */
   isToday: boolean
 }
 
+/** 热力图单周数据 */
 type HeatWeek = {
+  /** 周序号 */
   index: number
+  /** 该周展示的月份标签，空表示不显示 */
   monthLabel: string
+  /** 该周 7 天格子 */
   cells: HeatCell[]
 }
 
+// 热力图周数选项
 const heatRangeOptions = computed<{ weeks: HeatRangeWeeks; label: string }[]>(() => [
   { weeks: 12, label: t('roadmap.heatmap.ranges.w12') },
   { weeks: 26, label: t('roadmap.heatmap.ranges.w26') },
   { weeks: 52, label: t('roadmap.heatmap.ranges.w52') },
 ])
 
+// 热力图左侧短星期标签，空串用于对齐占位
 const weekdayShortLabels = computed(() => [
   t('roadmap.heatmap.weekdayShort.mon'),
   '',
@@ -278,6 +473,7 @@ const weekdayShortLabels = computed(() => [
   '',
   '',
 ])
+// 热力图完整星期名称
 const weekdayNames = computed(() => [
   t('roadmap.heatmap.weekdayFull.mon'),
   t('roadmap.heatmap.weekdayFull.tue'),
@@ -287,6 +483,7 @@ const weekdayNames = computed(() => [
   t('roadmap.heatmap.weekdayFull.sat'),
   t('roadmap.heatmap.weekdayFull.sun'),
 ])
+// 热力图强度等级对应提示文案
 const heatLevelTitles = computed<Record<0 | 1 | 2 | 3 | 4, string>>(() => ({
   0: t('roadmap.heatmap.levels.l0'),
   1: t('roadmap.heatmap.levels.l1'),
@@ -295,6 +492,11 @@ const heatLevelTitles = computed<Record<0 | 1 | 2 | 3 | 4, string>>(() => ({
   4: t('roadmap.heatmap.levels.l4'),
 }))
 
+/**
+ * 将日期格式化为本地 YYYY-MM-DD
+ * @param dt 日期对象
+ * @returns 本地日期字符串
+ */
 function formatLocalDate(dt: Date): string {
   const y = dt.getFullYear()
   const m = String(dt.getMonth() + 1).padStart(2, '0')
@@ -302,47 +504,77 @@ function formatLocalDate(dt: Date): string {
   return `${y}-${m}-${d}`
 }
 
+// 热力图详情展开开关
 const heatmapOpen = ref(false)
+// 当前热力图展示周数
 const heatmapWeeks = ref<HeatRangeWeeks>(52)
+// 当前悬停的热力图格子
 const hoveredHeatCell = ref<HeatCell | null>(null)
+// 总览搜索关键词
 const searchQuery = ref('')
+// 总览状态筛选
 const statusFilter = ref<RoadmapStatusKey>('all')
+// 新建路线图输入栏开关
 const createOpen = ref(false)
+// 新建路线图输入框引用
 const createInputRef = ref<HTMLInputElement | null>(null)
+// 新建阶段表单开关
 const stageFormOpen = ref(false)
+// 新建节点表单开关
 const nodeFormOpen = ref(false)
+// 各阶段折叠状态
 const collapsedStages = ref<Record<string, boolean>>({})
 
+// 当前选中节点 ID
 const selectedNodeId = ref<string | null>(null)
+// 当前选中节点的笔记列表
 const nodeNotes = ref<NodeNoteSummary[]>([])
+// 节点笔记加载中
 const nodeNotesLoading = ref(false)
+// 节点笔记加载错误
 const nodeNotesError = ref('')
+// 节点笔记请求序号，用于丢弃过期响应
 let nodeNotesToken = 0
 
+// 自测卡片开关
 const quizOpen = ref(false)
+// 自测卡片是否放大
 const quizExpanded = ref(false)
+// 当前自测对应节点
 const quizNode = ref<NodeView | null>(null)
+// 当前节点自测历史
 const quizRecords = ref<QuizRecordItem[]>([])
+// 当前选中的自测记录 ID，draft 表示生成中草稿
 const quizSelectedId = ref<string | null>(null)
+// 正在流式生成的自测草稿
 const quizDraft = ref('')
+// 自测错误提示
 const quizError = ref('')
+// 自测生成中
 const quizBusy = ref(false)
+// 自测历史加载中
 const quizLoadingList = ref(false)
+// 自测卡片 DOM 引用
 const quizCardRef = ref<HTMLElement | null>(null)
+// 自测流式请求中止控制器
 let quizAbort: AbortController | null = null
+// 自测历史请求序号，用于丢弃过期响应
 let quizListToken = 0
 
+// 当前选中的已保存自测记录
 const activeQuizRecord = computed(() =>
   quizSelectedId.value && quizSelectedId.value !== 'draft'
     ? quizRecords.value.find((r) => r.id === quizSelectedId.value) ?? null
     : null,
 )
 
+// 自测卡片当前展示文本
 const quizDisplayText = computed(() => {
   if (quizSelectedId.value === 'draft') return quizDraft.value
   return activeQuizRecord.value?.content_md ?? ''
 })
 
+// 自测节点难度与预估学时摘要
 const quizNodeMeta = computed(() => {
   const n = quizNode.value
   if (!n) return ''
@@ -351,31 +583,53 @@ const quizNodeMeta = computed(() => {
   return parts.join(' · ')
 })
 
+// 页面级错误提示
 const error = ref('')
+// 页面级成功或同步提示
 const notice = ref('')
+// 导入路线图弹窗开关
 const importOpen = ref(false)
 
+// 新建路线图标题
 const newRMTitle = ref('')
+// 新建阶段标题
 const newStageTitle = ref('')
+// 新建节点标题
 const newNodeTitle = ref('')
+// 新建节点所属阶段 ID，空表示未分阶段
 const newNodeStage = ref('')
+// 新建节点难度
 const newNodeDiff = ref<'required' | 'advanced' | 'project' | 'source_code'>('required')
+// 新建节点预估学时
 const newNodeHours = ref<number | undefined>(2)
+// 新建节点外部参考链接
 const newNodeURL = ref('')
 
+// 打卡表单开关
 const checkinOpen = ref(false)
+// 本次打卡关联节点 ID，空表示路线图级打卡
 const checkinNodeId = ref<string | null>(null)
+// 本次打卡学习分钟数
 const checkinMinutes = ref(45)
+// 本次打卡产出链接
 const checkinArtifact = ref('')
+// 本次打卡反思 Markdown
 const checkinReflection = ref('')
+// 打卡后是否同时保存为笔记
 const checkinSaveNote = ref(false)
+// 保存笔记后是否同步为文档
 const checkinSyncDoc = ref(false)
+// 打卡同步文档类型
 const checkinSyncDocType = ref<'blog' | 'rfc' | 'tech_doc' | 'faq'>('tech_doc')
 
+// 笔记弹窗开关
 const notesModalOpen = ref(false)
+// 打开笔记弹窗时预选节点
 const notesInitialNodeId = ref<string | null>(null)
+// 打开笔记弹窗时预选笔记
 const notesInitialNoteId = ref<string | null>(null)
 
+// 文档类型短标签
 const docTypeShortLabels = computed<Record<string, string>>(() => ({
   blog: t('roadmap.docTypes.blog.short'),
   rfc: t('roadmap.docTypes.rfc.short'),
@@ -383,6 +637,7 @@ const docTypeShortLabels = computed<Record<string, string>>(() => ({
   faq: t('roadmap.docTypes.faq.short'),
 }))
 
+// 节点难度文案
 const diffLabels = computed<Record<string, string>>(() => ({
   required: t('roadmap.difficulty.required'),
   advanced: t('roadmap.difficulty.advanced'),
@@ -390,6 +645,7 @@ const diffLabels = computed<Record<string, string>>(() => ({
   source_code: t('roadmap.difficulty.source_code'),
 }))
 
+// 节点进度状态文案
 const statusLabels = computed<Record<string, string>>(() => ({
   todo: t('roadmap.status.todo'),
   learning: t('roadmap.status.learning'),
@@ -397,6 +653,7 @@ const statusLabels = computed<Record<string, string>>(() => ({
   review: t('roadmap.status.review'),
 }))
 
+// 总览筛选选项
 const filterOptions = computed<{ key: RoadmapStatusKey; label: string }[]>(() => [
   { key: 'all', label: t('common.actions.all') },
   { key: 'learning', label: t('roadmap.cardStatus.learning') },
@@ -404,6 +661,11 @@ const filterOptions = computed<{ key: RoadmapStatusKey; label: string }[]>(() =>
   { key: 'done', label: t('roadmap.cardStatus.done') },
 ])
 
+/**
+ * 将 Markdown 渲染为消毒后的 HTML
+ * @param raw 原始 Markdown
+ * @returns 可安全插入的 HTML
+ */
 function renderMarkdown(raw?: string | null): string {
   const src = (raw || '').trim()
   if (!src) return ''
@@ -411,6 +673,11 @@ function renderMarkdown(raw?: string | null): string {
   return sanitizeHtml(typeof parsed === 'string' ? parsed : '')
 }
 
+/**
+ * 去掉 Markdown 标记，得到纯文本摘要
+ * @param raw 原始 Markdown
+ * @returns 纯文本
+ */
 function stripMarkdown(raw?: string | null): string {
   const src = (raw || '').trim()
   if (!src) return ''
@@ -426,6 +693,11 @@ function stripMarkdown(raw?: string | null): string {
     .trim()
 }
 
+/**
+ * 仅允许 http/https 外链，非法地址返回 null
+ * @param raw 原始 URL
+ * @returns 安全 URL 或 null
+ */
 function safeExternalUrl(raw?: string): string | null {
   if (!raw) return null
   try {
@@ -437,11 +709,21 @@ function safeExternalUrl(raw?: string): string | null {
   return null
 }
 
+/**
+ * 计算路线图卡片掌握百分比
+ * @param rm 路线图摘要
+ * @returns 0-100 的整数百分比
+ */
 function cardPct(rm: RoadmapSummary): number {
   if (!rm.node_count) return 0
   return Math.round((rm.mastered_count / rm.node_count) * 100)
 }
 
+/**
+ * 根据掌握进度计算总览卡片状态
+ * @param rm 路线图摘要
+ * @returns 状态键与展示文案
+ */
 function cardStatus(rm: RoadmapSummary): { key: 'todo' | 'learning' | 'done'; label: string } {
   if (rm.node_count > 0 && rm.mastered_count >= rm.node_count) {
     return { key: 'done', label: t('roadmap.cardStatus.done') }
@@ -452,6 +734,11 @@ function cardStatus(rm: RoadmapSummary): { key: 'todo' | 'learning' | 'done'; la
   return { key: 'todo', label: t('roadmap.cardStatus.todo') }
 }
 
+/**
+ * 将更新时间格式化为相对时间或日期
+ * @param iso ISO 时间字符串
+ * @returns 本地化时间文案
+ */
 function formatUpdatedAt(iso?: string): string {
   if (!iso) return ''
   const dt = new Date(iso)
@@ -466,15 +753,26 @@ function formatUpdatedAt(iso?: string): string {
   return formatDate(dt, { year: 'numeric', month: '2-digit', day: '2-digit' })
 }
 
+/**
+ * 计算团队成员掌握百分比
+ * @param m 成员进度
+ * @returns 0-100 的整数百分比
+ */
 function memberPct(m: TeamProgressItem): number {
   if (!m.total_nodes) return 0
   return Math.round((m.mastered_count / m.total_nodes) * 100)
 }
 
+/**
+ * 取成员展示名首字母作为头像占位
+ * @param name 展示名
+ * @returns 大写首字母，空名时返回 ?
+ */
 function memberInitial(name: string): string {
   return (name.trim()[0] || '?').toUpperCase()
 }
 
+// 最近 7 天累计学习分钟数
 const thisWeekMinutes = computed(() => {
   const days = heatmap.value?.days ?? []
   const cutoff = new Date()
@@ -483,11 +781,13 @@ const thisWeekMinutes = computed(() => {
   return days.filter((d) => d.date >= cutKey).reduce((acc, d) => acc + d.minutes, 0)
 })
 
+// 本周学习时长相对周目标的完成百分比
 const weeklyPct = computed(() => {
   if (!weeklyGoalMin.value) return 0
   return Math.min(100, Math.round((thisWeekMinutes.value / weeklyGoalMin.value) * 100))
 })
 
+// 按搜索词和状态过滤后的路线图列表
 const filteredRoadmaps = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   return roadmaps.value.filter((rm) => {
@@ -500,17 +800,20 @@ const filteredRoadmaps = computed(() => {
   })
 })
 
+// 当前路线图全部节点（含未分阶段）
 const allGraphNodes = computed(() => {
   if (!detail.value) return []
   return [...detail.value.stages.flatMap((s) => s.nodes), ...detail.value.unstaged_nodes]
 })
 
+// 当前选中节点对象
 const selectedNode = computed(() =>
   selectedNodeId.value
     ? allGraphNodes.value.find((n) => n.id === selectedNodeId.value) ?? null
     : null,
 )
 
+// 笔记弹窗可选节点列表
 const noteNodeOptions = computed(() => {
   if (!detail.value) return []
   const out: { id: string; title: string; stageTitle?: string }[] = []
@@ -525,11 +828,13 @@ const noteNodeOptions = computed(() => {
   return out
 })
 
+// 当前路线图整体掌握百分比
 const progressPct = computed(() => {
   if (!detail.value || detail.value.total_nodes === 0) return 0
   return Math.round((detail.value.mastered_nodes / detail.value.total_nodes) * 100)
 })
 
+// 当前路线图详情
 const detailStatus = computed(() => {
   if (!detail.value) return { key: 'todo' as const, label: t('roadmap.cardStatus.todo') }
   if (detail.value.total_nodes > 0 && detail.value.mastered_nodes >= detail.value.total_nodes) {
@@ -541,6 +846,7 @@ const detailStatus = computed(() => {
   return { key: 'todo' as const, label: t('roadmap.cardStatus.todo') }
 })
 
+// 详情页阶段分组，末尾可附加未分阶段区块
 const nodeSections = computed<NodeSectionGroup[]>(() => {
   if (!detail.value) return []
   const list: NodeSectionGroup[] = detail.value.stages.map((st) => ({
@@ -564,6 +870,7 @@ const nodeSections = computed<NodeSectionGroup[]>(() => {
   return list
 })
 
+// 按周展开的热力图格子
 const heatWeekGrid = computed<HeatWeek[]>(() => {
   const map = new Map((heatmap.value?.days ?? []).map((d) => [d.date, d]))
   const now = new Date()
@@ -621,6 +928,7 @@ const heatWeekGrid = computed<HeatWeek[]>(() => {
   return weeks
 })
 
+// 个人学习热力图原始数据
 const heatmapStats = computed(() => {
   let totalMinutes = 0
   let activeDays = 0
@@ -636,6 +944,11 @@ const heatmapStats = computed(() => {
   return { totalMinutes, activeDays, maxMinutes }
 })
 
+/**
+ * 统计一组节点的掌握进度
+ * @param nodes 节点列表
+ * @returns 已掌握数、总数与百分比
+ */
 function sectionProgress(nodes: NodeView[]) {
   const total = nodes.length
   const done = nodes.filter((n) => n.progress_status === 'mastered').length
@@ -643,6 +956,11 @@ function sectionProgress(nodes: NodeView[]) {
   return { done, total, pct }
 }
 
+/**
+ * 切换指定阶段的折叠状态
+ * @param stageId 阶段 ID
+ * @returns void
+ */
 function toggleStageCollapse(stageId: string) {
   collapsedStages.value = {
     ...collapsedStages.value,
@@ -650,39 +968,68 @@ function toggleStageCollapse(stageId: string) {
   }
 }
 
+/**
+ * 将每周学习目标钳制到合法范围并写入本地存储
+ * @returns void
+ */
 function saveWeeklyGoal() {
   const val = Math.max(15, Math.min(2400, Number(weeklyGoalMin.value) || 180))
   weeklyGoalMin.value = val
   localStorage.setItem('roadmap_weekly_goal_min', String(val))
 }
 
+/**
+ * 清空总览搜索词并恢复全部状态筛选
+ * @returns void
+ */
 function resetFilters() {
   searchQuery.value = ''
   statusFilter.value = 'all'
 }
 
+/**
+ * 展开新建路线图输入栏并聚焦输入框
+ * @returns Promise<void>
+ */
 async function openCreatePanel() {
   createOpen.value = true
   await nextTick()
   createInputRef.value?.focus()
 }
 
+/**
+ * 打开新建节点表单，并预填所属阶段
+ * @param stageId 阶段 ID，未分阶段时为 __unstaged__
+ * @returns void
+ */
 function openNodeFormForStage(stageId: string) {
   newNodeStage.value = stageId === '__unstaged__' ? '' : stageId
   nodeFormOpen.value = true
   stageFormOpen.value = false
 }
 
+/**
+ * 切换新建阶段表单，打开时关闭节点表单
+ * @returns void
+ */
 function toggleStageForm() {
   stageFormOpen.value = !stageFormOpen.value
   if (stageFormOpen.value) nodeFormOpen.value = false
 }
 
+/**
+ * 切换新建节点表单，打开时关闭阶段表单
+ * @returns void
+ */
 function toggleNodeForm() {
   nodeFormOpen.value = !nodeFormOpen.value
   if (nodeFormOpen.value) stageFormOpen.value = false
 }
 
+/**
+ * 清空详情页状态并关闭相关浮层，回到总览前调用
+ * @returns void
+ */
 function resetDetailState() {
   activeId.value = null
   detail.value = null
@@ -702,11 +1049,19 @@ function resetDetailState() {
   checkinShareToRoadmap.value = false
 }
 
+/**
+ * 返回总览并重新加载列表
+ * @returns Promise<void>
+ */
 async function backToOverview() {
   resetDetailState()
   await loadList()
 }
 
+/**
+ * 加载当前空间路线图列表与个人热力图
+ * @returns Promise<void>
+ */
 async function loadList() {
   if (!props.spaceId) return
   listLoading.value = true
@@ -728,6 +1083,11 @@ async function loadList() {
   }
 }
 
+/**
+ * 打开指定路线图详情，并并行加载打卡与团队进度
+ * @param id 路线图 ID
+ * @returns Promise<void>
+ */
 async function openRoadmap(id: string) {
   const switching = activeId.value !== id
   activeId.value = id
@@ -763,6 +1123,12 @@ async function openRoadmap(id: string) {
   }
 }
 
+/**
+ * 导入完成后刷新列表并打开新路线图
+ * @param id 新路线图 ID
+ * @param warning 可选警告文案
+ * @returns Promise<void>
+ */
 async function onRoadmapImported(id: string, warning?: string) {
   notice.value = warning || ''
   createOpen.value = false
@@ -770,6 +1136,11 @@ async function onRoadmapImported(id: string, warning?: string) {
   await openRoadmap(id)
 }
 
+/**
+ * 将路线图复制到当前空间并打开副本
+ * @param id 源路线图 ID
+ * @returns Promise<void>
+ */
 async function forkRoadmap(id: string) {
   error.value = ''
   try {
@@ -784,6 +1155,10 @@ async function forkRoadmap(id: string) {
   }
 }
 
+/**
+ * 按标题创建路线图并进入详情
+ * @returns Promise<void>
+ */
 async function createRoadmap() {
   const title = newRMTitle.value.trim()
   if (!title) return
@@ -802,6 +1177,11 @@ async function createRoadmap() {
   }
 }
 
+/**
+ * 确认后删除路线图，若正在查看则回到总览
+ * @param id 路线图 ID
+ * @returns Promise<void>
+ */
 async function deleteRoadmap(id: string) {
   const title = detail.value?.id === id ? detail.value.title : roadmaps.value.find((r) => r.id === id)?.title
   const confirmed = await confirmDialog({
@@ -826,6 +1206,10 @@ async function deleteRoadmap(id: string) {
   }
 }
 
+/**
+ * 在当前路线图下新建阶段
+ * @returns Promise<void>
+ */
 async function createStage() {
   if (!activeId.value || !newStageTitle.value.trim()) return
   error.value = ''
@@ -842,6 +1226,10 @@ async function createStage() {
   }
 }
 
+/**
+ * 在当前路线图下新建节点
+ * @returns Promise<void>
+ */
 async function createNode() {
   if (!activeId.value || !newNodeTitle.value.trim()) return
   error.value = ''
@@ -867,6 +1255,12 @@ async function createNode() {
   }
 }
 
+/**
+ * 更新节点学习进度并刷新详情与列表
+ * @param nodeId 节点 ID
+ * @param status 目标进度状态
+ * @returns Promise<void>
+ */
 async function updateProgress(nodeId: string, status: string) {
   if (!activeId.value) return
   error.value = ''
@@ -882,6 +1276,11 @@ async function updateProgress(nodeId: string, status: string) {
   }
 }
 
+/**
+ * 删除节点，若当前选中该节点则关闭侧栏
+ * @param nodeId 节点 ID
+ * @returns Promise<void>
+ */
 async function deleteNode(nodeId: string) {
   if (!activeId.value) return
   error.value = ''
@@ -895,12 +1294,20 @@ async function deleteNode(nodeId: string) {
   }
 }
 
+/**
+ * 中止正在进行的自测流式生成
+ * @returns void
+ */
 function stopQuizGeneration() {
   quizAbort?.abort()
   quizAbort = null
   quizBusy.value = false
 }
 
+/**
+ * 关闭自测卡片并清空自测状态
+ * @returns void
+ */
 function closeQuiz() {
   stopQuizGeneration()
   quizListToken++
@@ -914,6 +1321,10 @@ function closeQuiz() {
   quizLoadingList.value = false
 }
 
+/**
+ * 关闭节点侧栏、笔记与自测面板
+ * @returns void
+ */
 function closeNodePanel() {
   nodeNotesToken++
   selectedNodeId.value = null
@@ -923,10 +1334,17 @@ function closeNodePanel() {
   closeQuiz()
 }
 
+// 组件卸载前中止未完成的自测生成
 onBeforeUnmount(() => {
   stopQuizGeneration()
 })
 
+/**
+ * 回写节点笔记数量，保证列表徽章即时更新
+ * @param nodeId 节点 ID
+ * @param value 最新笔记数
+ * @returns void
+ */
 function setNodeNoteCount(nodeId: string, value: number) {
   if (!detail.value) return
   const allNodes = [
@@ -939,6 +1357,11 @@ function setNodeNoteCount(nodeId: string, value: number) {
   }
 }
 
+/**
+ * 生成笔记同步目标的短标签
+ * @param sync 同步摘要
+ * @returns 展示文案
+ */
 function noteSyncLabel(sync: NodeNoteSyncSummary): string {
   if (sync.target_kind === 'inbox') return t('roadmap.docTypes.inbox')
   if (sync.target_doc_type && docTypeShortLabels.value[sync.target_doc_type]) {
@@ -947,10 +1370,21 @@ function noteSyncLabel(sync: NodeNoteSyncSummary): string {
   return t('roadmap.docTypes.doc')
 }
 
+/**
+ * 过滤掉目标已删除的同步记录
+ * @param note 笔记摘要
+ * @returns 仍有效的同步列表
+ */
 function activeNoteSyncs(note: NodeNoteSummary): NodeNoteSyncSummary[] {
   return (note.syncs ?? []).filter((s) => !s.target_deleted)
 }
 
+/**
+ * 拉取指定节点笔记，并用请求序号丢弃过期响应
+ * @param roadmapId 路线图 ID
+ * @param nodeId 节点 ID
+ * @returns Promise<void>
+ */
 async function fetchNodeNotes(roadmapId: string, nodeId: string) {
   const token = ++nodeNotesToken
   nodeNotesLoading.value = true
@@ -972,6 +1406,12 @@ async function fetchNodeNotes(roadmapId: string, nodeId: string) {
   }
 }
 
+/**
+ * 选中节点并按需加载笔记与自测历史
+ * @param node 目标节点
+ * @param options.loadQuiz 是否同时打开自测历史，默认 true
+ * @returns Promise<void>
+ */
 async function selectNode(node: NodeView, options?: { loadQuiz?: boolean }) {
   if (!activeId.value) return
   const roadmapId = activeId.value
@@ -990,6 +1430,12 @@ async function selectNode(node: NodeView, options?: { loadQuiz?: boolean }) {
   }
 }
 
+/**
+ * 回写节点自测数量，支持直接赋值或增减
+ * @param nodeId 节点 ID
+ * @param deltaOrValue 增量或绝对值
+ * @returns void
+ */
 function setNodeQuizCount(nodeId: string, deltaOrValue: { delta?: number; value?: number }) {
   if (!detail.value) return
   const allNodes = [
@@ -1005,6 +1451,11 @@ function setNodeQuizCount(nodeId: string, deltaOrValue: { delta?: number; value?
   }
 }
 
+/**
+ * 格式化自测记录时间
+ * @param raw 原始时间字符串
+ * @returns 本地化时间
+ */
 function formatQuizTime(raw: string): string {
   return formatDateTime(raw, {
     month: '2-digit',
@@ -1015,6 +1466,13 @@ function formatQuizTime(raw: string): string {
   })
 }
 
+/**
+ * 拉取节点自测历史并与本地草稿合并
+ * @param roadmapId 路线图 ID
+ * @param nodeId 节点 ID
+ * @param selectLatestIfIdle 空闲时是否自动选中最新记录
+ * @returns Promise<void>
+ */
 async function fetchQuizHistory(roadmapId: string, nodeId: string, selectLatestIfIdle: boolean) {
   const token = ++quizListToken
   quizLoadingList.value = true
@@ -1043,6 +1501,11 @@ async function fetchQuizHistory(roadmapId: string, nodeId: string, selectLatestI
   }
 }
 
+/**
+ * 打开节点自测历史卡片并加载记录
+ * @param node 目标节点
+ * @returns Promise<void>
+ */
 async function openNodeQuizHistory(node: NodeView) {
   if (!activeId.value) return
   const switching = quizNode.value?.id !== node.id
@@ -1062,6 +1525,11 @@ async function openNodeQuizHistory(node: NodeView) {
   await fetchQuizHistory(activeId.value, node.id, true)
 }
 
+/**
+ * 为节点发起 SSE 自测生成，并实时写入草稿
+ * @param node 目标节点
+ * @returns Promise<void>
+ */
 async function generateQuizForNode(node: NodeView) {
   if (!activeId.value) return
   const roadmapId = activeId.value
@@ -1133,6 +1601,11 @@ async function generateQuizForNode(node: NodeView) {
   }
 }
 
+/**
+ * 确认后选中节点并开始生成自测
+ * @param node 目标节点
+ * @returns Promise<void>
+ */
 async function openNodeQuiz(node: NodeView) {
   const existingCount = node.quiz_count ?? 0
   const confirmed = await confirmDialog({
@@ -1150,6 +1623,11 @@ async function openNodeQuiz(node: NodeView) {
   await generateQuizForNode(node)
 }
 
+/**
+ * 确认后删除一条自测记录并更新计数
+ * @param quizId 自测记录 ID
+ * @returns Promise<void>
+ */
 async function deleteQuizRecord(quizId: string) {
   if (!activeId.value || !quizNode.value) return
   const ok = await confirmDialog({
@@ -1174,22 +1652,43 @@ async function deleteQuizRecord(quizId: string) {
   }
 }
 
+/**
+ * 打开打卡表单，可关联到指定节点
+ * @param nodeId 节点 ID，空表示路线图级打卡
+ * @returns void
+ */
 function openCheckin(nodeId: string | null) {
   checkinNodeId.value = nodeId
   checkinOpen.value = true
 }
 
+/**
+ * 打开笔记弹窗，可预选节点或笔记
+ * @param nodeId 预选节点 ID
+ * @param noteId 预选笔记 ID
+ * @returns void
+ */
 function openNotesModal(nodeId: string | null = null, noteId: string | null = null) {
   notesInitialNodeId.value = nodeId
   notesInitialNoteId.value = noteId
   notesModalOpen.value = true
 }
 
+/**
+ * 打开笔记弹窗，可预选节点或笔记
+ * @param nodeId 预选节点 ID
+ * @param noteId 预选笔记 ID
+ * @returns void
+ */
 function openNotesModalForNode(node: NodeView) {
   void selectNode(node)
   openNotesModal(node.id)
 }
 
+/**
+ * 笔记变更后刷新详情，并在仍选中同一节点时重载笔记
+ * @returns Promise<void>
+ */
 async function onNotesChanged() {
   if (!activeId.value) return
   const roadmapId = activeId.value
@@ -1204,11 +1703,21 @@ async function onNotesChanged() {
   }
 }
 
+/**
+ * 从笔记弹窗打开文档，并关闭弹窗
+ * @param docId 文档 ID
+ * @returns void
+ */
 function onOpenDocFromNotes(docId: string) {
   notesModalOpen.value = false
   emit('openDoc', docId)
 }
 
+/**
+ * 将打卡转为笔记并打开笔记弹窗
+ * @param checkinId 打卡 ID
+ * @returns Promise<void>
+ */
 async function convertCheckinToNote(checkinId: string) {
   if (!activeId.value) return
   error.value = ''
@@ -1225,6 +1734,10 @@ async function convertCheckinToNote(checkinId: string) {
   }
 }
 
+/**
+ * 提交学习打卡，并按选项保存笔记或同步文档
+ * @returns Promise<void>
+ */
 async function submitCheckin() {
   if (!activeId.value) return
   error.value = ''
@@ -1291,6 +1804,7 @@ async function submitCheckin() {
   }
 }
 
+// 空间切换时重置详情、筛选并重新加载列表与待复习项
 watch(() => props.spaceId, () => {
   resetDetailState()
   checkinScope.value = 'mine'
@@ -1299,6 +1813,10 @@ watch(() => props.spaceId, () => {
   statusFilter.value = 'all'
   void loadList()
 })
+/**
+ * 加载当前空间到期待复习节点
+ * @returns Promise<void>
+ */
 async function loadDueReviews() {
   try {
     const qs = props.spaceId ? `?space_id=${encodeURIComponent(props.spaceId)}` : ''
@@ -1308,6 +1826,12 @@ async function loadDueReviews() {
   }
 }
 
+/**
+ * 提交节点间隔复习评分并刷新待复习列表
+ * @param it 待复习项
+ * @param rating 复习评分
+ * @returns Promise<void>
+ */
 async function submitNodeReview(it: DueReview, rating: 'again' | 'hard' | 'good' | 'easy') {
   reviewingId.value = it.node_id
   try {
@@ -1323,6 +1847,7 @@ async function submitNodeReview(it: DueReview, rating: 'again' | 'hard' | 'good'
   }
 }
 
+// 挂载后加载路线图列表与待复习节点
 onMounted(() => {
   void loadList()
   void loadDueReviews()
@@ -1331,7 +1856,9 @@ onMounted(() => {
 
 <template>
   <div class="rm-wrap">
+        <!-- 页面错误提示 -->
     <p v-if="error" class="rm-err">{{ error }}</p>
+        <!-- 页面成功或同步提示 -->
     <p v-if="notice" class="rm-notice">
       <span>{{ notice }}</span>
       <button type="button" class="rm-icon-btn" :aria-label="t('roadmap.panel.closeNoticeAria')" @click="notice = ''"><X :size="13" /></button>
@@ -1808,7 +2335,7 @@ onMounted(() => {
           </div>
         </section>
 
-        <RoadmapGraph v-if="displayMode === 'graph'" :roadmap-id="detail.id" :nodes="allGraphNodes" />
+        <RoadmapGraph v-if="displayMode === 'graph'" :roadmap-id="detail.id" :nodes="allGraphNodes" :status-labels="statusLabels" />
 
         <section v-else-if="displayMode === 'timeline'" class="rm-timeline">
           <div v-for="(st, idx) in detail.stages" :key="st.id" class="rm-tl-item">

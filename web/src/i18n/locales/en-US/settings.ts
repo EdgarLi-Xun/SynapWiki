@@ -1,14 +1,20 @@
+/**
+ * 英文设置页文案：模型、令牌、评测、团队、用户、备份、安全、审计、同步与外观。
+ */
 import type settingsZh from '../zh-CN/settings'
 
 const settings: typeof settingsZh = {
   title: 'Settings',
+  // 导航文案
   nav: {
+    // 导航分组名称
     groups: {
       ai: 'AI & Access',
       spaces: 'Spaces & Permissions',
       governance: 'Data & Governance',
       preferences: 'Preferences & Usage',
     },
+    // 导航项名称
     items: {
       models: 'Models',
       tokens: 'PAT & MCP',
@@ -24,78 +30,100 @@ const settings: typeof settingsZh = {
       usage: 'Usage & Appearance',
     },
   },
+  // 角色名称
   roles: {
     admin: 'Admin',
     member: 'Member',
     viewer: 'Viewer',
   },
+  // 空间类型名称
   spaceTypes: {
     personal: 'Personal',
     team: 'Team',
   },
+  // common 分组文案
   common: {
     copiedClipboard: 'Copied to clipboard',
   },
+  // 模型管理文案
   models: {
     title: 'Model Management',
     subtitle: 'A single model entry can enable Chat, Embedding, Rerank, and VLM simultaneously, with independent defaults per capability. API keys are encrypted with AES-256-GCM and never exposed in plaintext.',
     addModel: 'Add Model',
     readOnlyHint: 'Read-only view. Only administrators can add, edit, delete, or probe models.',
     slotsAria: 'Default capability slots overview',
+    // slotCount：含插值或特殊占位，翻译时需保留花括号内容
     slotCount: '{count}',
     slotUnconfigured: 'Not configured',
     slotAutoSelected: 'Auto',
     listLabel: 'Models:',
+    // allCount：含插值或特殊占位，翻译时需保留花括号内容
     allCount: 'All ({count})',
     emptyAll: 'No models configured yet. Click "Add Model" to get started.',
+    // emptyFiltered：含插值或特殊占位，翻译时需保留花括号内容
     emptyFiltered: 'No models support {type}. Click "Add Model" to add one, or edit an existing model to enable this capability.',
     local: 'Local',
     cloud: 'Cloud',
     testConnection: 'Test',
     hasApiKey: 'API Key saved',
     noApiKey: 'No API Key',
+    // dimension：含插值或特殊占位，翻译时需保留花括号内容
     dimension: 'Dim {dim}',
     defaultTag: 'Default',
+    // unsetDefaultTitle：含插值或特殊占位，翻译时需保留花括号内容
     unsetDefaultTitle: 'Click to unset {type} default',
+    // setDefaultTitle：含插值或特殊占位，翻译时需保留花括号内容
     setDefaultTitle: 'Click to set as {type} default',
     badgeHint: 'Click a capability badge to toggle its default',
+    // probeOk：含插值或特殊占位，翻译时需保留花括号内容
     probeOk: 'OK · {ms} ms',
+    // probeDetectedDim：含插值或特殊占位，翻译时需保留花括号内容
     probeDetectedDim: 'Detected dim {dim}',
     probeFailed: 'Probe failed',
+    // types 分组文案
     types: {
+      // chat 分组文案
       chat: {
         label: 'Chat',
         desc: 'Streaming Q&A and writing assistance',
         formDesc: 'Streaming Q&A & writing',
       },
+      // embedding 分组文案
       embedding: {
         label: 'Embedding',
         desc: 'Chunk vectorization for retrieval',
         formDesc: 'Vector chunk retrieval',
       },
+      // rerank 分组文案
       rerank: {
         label: 'Rerank',
         desc: 'Optional, hybrid search reranking',
         formDesc: 'Hybrid search reranking',
       },
+      // vlm 分组文案
       vlm: {
         label: 'VLM Vision',
         desc: 'Optional, screenshot OCR & diagrams',
         formDesc: 'OCR & architecture vision',
       },
     },
+    // routes 分组文案
     routes: {
       title: 'Task Routing & Fallback Chain (Optional)',
+      // primaryPrefix：含插值或特殊占位，翻译时需保留花括号内容
       primaryPrefix: 'Primary: {name}',
       fallbackNone: 'Fallback: None',
+      // fallbackPrefix：含插值或特殊占位，翻译时需保留花括号内容
       fallbackPrefix: 'Fallback: {name}',
       saveBtn: 'Save Route',
+      // summary：含插值或特殊占位，翻译时需保留花括号内容
       summary: 'Primary {primary} → Fallback {fallback}',
       empty: 'No custom routes configured. Each capability uses its default model.',
       selectPrimaryErr: 'Please select a primary model',
       savedNotice: 'Model routing rule saved',
       saveFailed: 'Failed to save model route',
       deleteFailed: 'Failed to delete model route',
+      // tasks 分组文案
       tasks: {
         chat: 'Chat Q&A',
         deep_synthesis: 'Deep Synthesis',
@@ -105,22 +133,31 @@ const settings: typeof settingsZh = {
         rerank: 'Rerank',
       },
     },
+    // notices 分组文案
     notices: {
       loadFailed: 'Failed to load model configurations',
       created: 'Model configuration created',
+      // createdReindex：含插值或特殊占位，翻译时需保留花括号内容
       createdReindex: 'Model created. Default embedding changed; queued reindexing for {count} documents.',
       updated: 'Model configuration updated',
+      // updatedReindex：含插值或特殊占位，翻译时需保留花括号内容
       updatedReindex: 'Model updated. Default embedding changed; queued reindexing for {count} documents.',
       saveFailed: 'Failed to save model configuration',
+      // setDefault：含插值或特殊占位，翻译时需保留花括号内容
       setDefault: 'Set "{name}" as the default {type} model',
+      // unsetDefault：含插值或特殊占位，翻译时需保留花括号内容
       unsetDefault: 'Removed "{name}" as the default {type} model',
+      // defaultReindex：含插值或特殊占位，翻译时需保留花括号内容
       defaultReindex: '{base}; queued reindexing for {count} documents',
       toggleDefaultFailed: 'Failed to toggle default model',
       deleteTitle: 'Delete Model Configuration',
+      // deleteMsgSingle：含插值或特殊占位，翻译时需保留花括号内容
       deleteMsgSingle: 'Delete model "{name}"?',
+      // deleteMsgMulti：含插值或特殊占位，翻译时需保留花括号内容
       deleteMsgMulti: 'Delete model "{name}"? It is enabled for {types} and will be removed from all associated capabilities.',
       deleteFailed: 'Failed to delete model',
     },
+    // form 分组文案
     form: {
       createTitle: 'Add Model',
       editTitle: 'Edit Model Configuration',
@@ -130,6 +167,7 @@ const settings: typeof settingsZh = {
       enableType: 'Enable',
       setDefault: 'Set default',
       minOneType: 'At least one capability type must remain enabled',
+      // multiTypeHint：含插值或特殊占位，翻译时需保留花括号内容
       multiTypeHint: '{count} capabilities enabled and sharing the Base URL and model ID below. Verify the upstream model ID supports all selected protocols.',
       displayName: 'Display Name',
       displayNamePlaceholder: 'e.g. Local Ollama bge-m3',
@@ -150,6 +188,7 @@ const settings: typeof settingsZh = {
       saveConfig: 'Save Configuration',
     },
   },
+  // tokens 分组文案
   tokens: {
     title: 'Personal Access Tokens',
     subtitlePrefix: 'Used by clients like Cursor and Claude Code to connect to the Streamable HTTP',
@@ -170,6 +209,7 @@ const settings: typeof settingsZh = {
     generateBtn: 'Generate Token',
     generating: 'Generating…',
     empty: 'No access tokens yet.',
+    // limitedSpaces：含插值或特殊占位，翻译时需保留花括号内容
     limitedSpaces: '{count} restricted spaces',
     allSpaces: 'All accessible spaces',
     neverUsed: 'Never',
@@ -183,13 +223,16 @@ const settings: typeof settingsZh = {
     createFailed: 'Failed to create access token',
     createdNotice: 'Token created. Copy and store the plaintext token now (it will not be shown again).',
     revokeTitle: 'Revoke Access Token',
+    // revokeMessage：含插值或特殊占位，翻译时需保留花括号内容
     revokeMessage: 'Revoke token "{name}"?',
     revokeDetail: 'Connected MCP clients using this token will lose access immediately.',
     revokeConfirm: 'Revoke',
     revokeFailed: 'Failed to revoke token',
   },
+  // rageval 分组文案
   rageval: {
     title: 'RAG Evaluation Suite',
+    // subtitle：含插值或特殊占位，翻译时需保留花括号内容
     subtitle: 'Maintain benchmark questions with expected keywords or no-answer flags to measure Hit{\'@\'}K, MRR, and abstention accuracy.',
     modeHybrid: 'hybrid',
     modeLexical: 'lexical',
@@ -209,18 +252,23 @@ const settings: typeof settingsZh = {
     expectNoAnswerPill: 'Expect abstention',
     passed: 'Passed',
     failed: 'Failed',
+    // matchedRank：含插值或特殊占位，翻译时需保留花括号内容
     matchedRank: 'Rank: {rank}',
     unmatched: 'Not matched',
+    // topDocs：含插值或特殊占位，翻译时需保留花括号内容
     topDocs: 'Top docs: {titles}',
     loadFailed: 'Failed to load evaluation cases',
     createdNotice: 'RAG evaluation case added',
     createFailed: 'Failed to add evaluation case',
     deleteTitle: 'Delete Evaluation Case',
+    // deleteMessage：含插值或特殊占位，翻译时需保留花括号内容
     deleteMessage: 'Delete evaluation question "{question}"?',
     deleteFailed: 'Failed to delete case',
+    // runDoneNotice：含插值或特殊占位，翻译时需保留花括号内容
     runDoneNotice: 'Evaluation complete: {passed} / {total} passed',
     runFailed: 'Failed to run evaluation',
   },
+  // teams 分组文案
   teams: {
     title: 'Teams & Spaces',
     subtitle: 'Create and configure shared team spaces and manage membership. Personal spaces are strictly isolated and cannot accept other members.',
@@ -240,6 +288,7 @@ const settings: typeof settingsZh = {
     saveSettingsBtn: 'Save Settings',
     teamSectionTitle: 'Shared Team Spaces',
     personalSectionTitle: 'Personal Private Spaces',
+    // spaceCount：含插值或特殊占位，翻译时需保留花括号内容
     spaceCount: '{count}',
     emptyTeam: 'No accessible team spaces yet. Click "New Team Space" to collaborate.',
     emptyPersonal: 'No personal private spaces.',
@@ -249,6 +298,7 @@ const settings: typeof settingsZh = {
     collapseMembers: 'Hide Members',
     manageMembers: 'Members',
     membersTitle: 'Space Members',
+    // membersCount：含插值或特殊占位，翻译时需保留花括号内容
     membersCount: '{count} members',
     selectUserAria: 'Select user to add',
     allUsersJoined: 'All existing users are already in this space.',
@@ -259,21 +309,25 @@ const settings: typeof settingsZh = {
     loadingMembers: 'Loading members…',
     emptyMembers: 'No explicit member records.',
     ownerTag: 'Owner',
+    // joinedAt：含插值或特殊占位，翻译时需保留花括号内容
     joinedAt: 'Joined {date}',
     changeRoleAria: 'Change member role',
     isolatedTag: 'Private · No members allowed',
+    // visibility 分组文案
     visibility: {
       private: 'Invite-only',
       internal: 'Internal',
       link: 'Link',
       public: 'Public',
     },
+    // visibilityCreate 分组文案
     visibilityCreate: {
       internal: 'Internal (readable by all signed-in members)',
       private: 'Invite-only',
       link: 'Link-visible (workspace still requires membership)',
       public: 'Public',
     },
+    // 知识视图名称
     views: {
       tech_doc: 'Tech Doc',
       rfc: 'RFC',
@@ -281,37 +335,48 @@ const settings: typeof settingsZh = {
       blog: 'Blog',
       roadmap: 'Roadmap',
     },
+    // memberRoles 分组文案
     memberRoles: {
       admin: 'Space Admin',
       editor: 'Editor',
       viewer: 'Viewer',
     },
+    // notices 分组文案
     notices: {
       loadFailed: 'Failed to load spaces',
       requiredNameSlug: 'Please enter both space name and slug',
+      // created：含插值或特殊占位，翻译时需保留花括号内容
       created: 'Created team space "{name}"',
       createFailed: 'Failed to create team space',
       nameRequired: 'Space name cannot be empty',
+      // updated：含插值或特殊占位，翻译时需保留花括号内容
       updated: 'Updated settings for "{name}"',
       updateFailed: 'Failed to update space settings',
       loadMembersFailed: 'Failed to load members',
+      // memberAdded：含插值或特殊占位，翻译时需保留花括号内容
       memberAdded: 'Added member to "{name}"',
       addMemberFailed: 'Failed to add member',
+      // roleChanged：含插值或特殊占位，翻译时需保留花括号内容
       roleChanged: 'Changed role of "{name}" to {role}',
       changeRoleFailed: 'Failed to update member role',
       removeMemberTitle: 'Remove Space Member',
+      // removeMemberMsg：含插值或特殊占位，翻译时需保留花括号内容
       removeMemberMsg: 'Remove "{displayName} ({\'@\'}{username})" from space "{space}"?',
       removeMemberDetail: 'This member will lose access to member-only documents in this team space.',
       removeMemberConfirm: 'Remove',
+      // memberRemoved：含插值或特殊占位，翻译时需保留花括号内容
       memberRemoved: 'Removed "{name}" from "{space}"',
       removeMemberFailed: 'Failed to remove member',
       deleteSpaceTitle: 'Delete Team Space',
+      // deleteSpaceMsg：含插值或特殊占位，翻译时需保留花括号内容
       deleteSpaceMsg: 'Permanently delete team space "{name} ({slug})"?',
       deleteSpaceDetail: 'All documents, roadmaps, member bindings, and share links in this space will be permanently deleted.',
+      // spaceDeleted：含插值或特殊占位，翻译时需保留花括号内容
       spaceDeleted: 'Deleted team space "{name}"',
       deleteSpaceFailed: 'Failed to delete team space',
     },
   },
+  // users 分组文案
   users: {
     title: 'Users & Invites',
     subtitle: 'Manage global user roles and registration invites. Role changes are saved immediately and take full effect once the target session refreshes (within 15 minutes by default).',
@@ -325,11 +390,13 @@ const settings: typeof settingsZh = {
     policyDesc: 'Admins can always create accounts directly and switch between Disabled, Invite-only, and Open registration.',
     lockedNoticePrefix: 'This deployment sets',
     lockedNoticeSuffix: 'to lock registration off. Update the environment variable and restart the server to change it.',
+    // registrationModes 分组文案
     registrationModes: {
       disabled: 'Disabled',
       invite_only: 'Invite-only',
       open: 'Open',
     },
+    // modeCards 分组文案
     modeCards: {
       disabledTitle: 'Disabled (Admin-created only)',
       disabledDesc: 'Blocks /register and the registration endpoint. You can still pre-generate invite links for later use.',
@@ -341,6 +408,7 @@ const settings: typeof settingsZh = {
     createUserTitle: 'Create User Directly',
     createUserDesc: 'No invite code required. Automatically creates an isolated personal space (inaccessible even to admins).',
     emailLabel: 'Email',
+    // emailPlaceholder：含插值或特殊占位，翻译时需保留花括号内容
     emailPlaceholder: 'alice{\'@\'}company.com',
     usernameLabel: 'Username',
     displayNameLabel: 'Display Name',
@@ -359,19 +427,23 @@ const settings: typeof settingsZh = {
     expiry30d: '30 days',
     generateInviteBtn: 'Generate Invite Link',
     generatingInvite: 'Generating…',
+    // generatedInviteHead：含插值或特殊占位，翻译时需保留花括号内容
     generatedInviteHead: 'New invite ({role} · expires {expiresAt})',
     copyInviteUrl: 'Copy Link',
     copyInviteCode: 'Copy Code',
     inviteLinkLabel: 'invite link',
     inviteTokenLabel: 'invite code',
     inviteRecordsTitle: 'Invite History',
+    // inviteStatuses 分组文案
     inviteStatuses: {
       active: 'Active',
       consumed: 'Consumed',
       expired: 'Expired',
     },
     emptyInvites: 'No invite records match this filter.',
+    // inviteMeta：含插值或特殊占位，翻译时需保留花括号内容
     inviteMeta: 'Created by {creator} on {createdAt} · Expires {expiresAt}',
+    // inviteConsumer：含插值或特殊占位，翻译时需保留花括号内容
     inviteConsumer: 'Used by {consumer}',
     revokeBtn: 'Revoke',
     usersListTitle: 'Users',
@@ -379,13 +451,17 @@ const settings: typeof settingsZh = {
     emptyUsers: 'No matching users.',
     editDisplayNameAria: 'Edit display name',
     selfBadge: 'You',
+    // userMeta：含插值或特殊占位，翻译时需保留花括号内容
     userMeta: '{email} · Joined {date}',
     resetPwdTitle: 'Reset password and revoke all existing sessions',
     resetPwdBtn: 'Reset Password',
     changeRoleAria: 'Change global role',
+    // notices 分组文案
     notices: {
       loadFailed: 'Failed to load users and invites',
+      // copied：含插值或特殊占位，翻译时需保留花括号内容
       copied: 'Copied {label}',
+      // copyFailed：含插值或特殊占位，翻译时需保留花括号内容
       copyFailed: 'Copy failed. Please copy the {label} manually.',
       disableRegTitle: 'Disable Registration',
       disableRegMsg: 'Close public and invite registration so only admins can create accounts?',
@@ -399,35 +475,43 @@ const settings: typeof settingsZh = {
       regOpen: 'Registration set to Open (default role: Viewer)',
       regInviteOnly: 'Registration set to Invite-only',
       regUpdateFailed: 'Failed to update registration policy',
+      // userCreated：含插值或特殊占位，翻译时需保留花括号内容
       userCreated: 'Created user "{displayName}" ({\'@\'}{username}) with a personal private space.',
       createUserFailed: 'Failed to create user',
       inviteCreated: 'New invite link generated. Copy and share it with the invitee.',
       createInviteFailed: 'Failed to generate invite link',
       revokeInviteTitle: 'Revoke Invite Link',
+      // revokeInviteMsg：含插值或特殊占位，翻译时需保留花括号内容
       revokeInviteMsg: 'Revoke invite link with prefix "{prefix}"?',
       revokeInviteDetail: 'The link will stop working immediately.',
       revokeInviteConfirm: 'Revoke',
       inviteRevoked: 'Invite link revoked',
       revokeInviteFailed: 'Failed to revoke invite link',
       displayNameEmpty: 'Display name cannot be empty',
+      // displayNameUpdated：含插值或特殊占位，翻译时需保留花括号内容
       displayNameUpdated: 'Updated display name for "{name}"',
       updateDisplayNameFailed: 'Failed to update display name',
       resetPwdTitle: 'Reset User Password',
+      // resetPwdMsg：含插值或特殊占位，翻译时需保留花括号内容
       resetPwdMsg: 'Set a new password for "{displayName} ({\'@\'}{username})". All existing sessions will be signed out immediately.',
       resetPwdLabel: 'New Password (8-128 chars)',
       resetPwdPlaceholder: 'Enter at least 8 characters',
       resetPwdConfirm: 'Reset Password',
       resetPwdLengthErr: 'Password must be between 8 and 128 characters',
+      // resetPwdDone：含插值或特殊占位，翻译时需保留花括号内容
       resetPwdDone: 'Password reset for "{name}". Existing sessions have been revoked.',
       resetPwdFailed: 'Failed to reset password',
       selfRoleTitle: 'Confirm Own Role Change',
+      // selfRoleMsg：含插值或特殊占位，翻译时需保留花括号内容
       selfRoleMsg: 'Change your own role from Admin to "{role}"?',
       selfRoleDetail: 'You will lose global system settings and user management access once applied.',
       selfRoleConfirm: 'Change Role',
+      // roleUpdated：含插值或特殊占位，翻译时需保留花括号内容
       roleUpdated: 'Updated global role of "{name}" to {role} (fully effective after session refresh)',
       changeRoleFailed: 'Failed to update role',
     },
   },
+  // backups 分组文案
   backups: {
     title: 'Backups & Restore',
     subtitlePart1: 'Streams database NDJSON, attachments',
@@ -458,6 +542,7 @@ const settings: typeof settingsZh = {
     policyEnabled: 'Enable scheduled automatic backups and retention rotation',
     intervalHours: 'Interval (hours)',
     retentionCount: 'Retention count',
+    // encryptPassLabel：含插值或特殊占位，翻译时需保留花括号内容
     encryptPassLabel: 'Encryption Passphrase (AES-256-GCM, {state})',
     encryptPassSet: 'set, leave blank to keep',
     encryptPassUnset: 'leave blank for plaintext',
@@ -465,6 +550,7 @@ const settings: typeof settingsZh = {
     remoteTypeLabel: 'Remote Target',
     remoteNone: 'Local disk only',
     remoteAccessKey: 'Access Key / Username',
+    // remoteSecretKey：含插值或特殊占位，翻译时需保留花括号内容
     remoteSecretKey: 'Secret Key / Password ({state})',
     remoteSecretSet: 'saved, leave blank to keep',
     remoteSecretRequired: 'required',
@@ -474,20 +560,24 @@ const settings: typeof settingsZh = {
     encryptedTag: 'AES-256-GCM encrypted',
     verifyBtn: 'Verify',
     verifying: 'Verifying…',
+    // types 分组文案
     types: {
       full: 'Full',
       space: 'Space',
       incremental: 'Incremental',
       pre_restore_snapshot: 'Pre-restore',
     },
+    // 状态名称
     statuses: {
       pending: 'Pending',
       running: 'Running',
       ready: 'Ready',
       failed: 'Failed',
     },
+    // notices 分组文案
     notices: {
       selectMergeFile: 'Please select a single-space backup archive (.sw-backup.tar.gz or .enc)',
+      // mergeSuccess：含插值或特殊占位，翻译时需保留花括号内容
       mergeSuccess: 'Merged "{space}": {docs} docs, {assets} assets, {roadmaps} roadmaps (imported as internal drafts; reindexing queued).',
       mergeFailed: 'Merge import failed',
       loadFailed: 'Failed to load backup records',
@@ -495,16 +585,19 @@ const settings: typeof settingsZh = {
       policySaveFailed: 'Failed to save backup policy',
       incrementalDone: 'Incremental differential backup completed.',
       incrementalFailed: 'Failed to create incremental backup',
+      // verifyOk：含插值或特殊占位，翻译时需保留花括号内容
       verifyOk: 'Verified: {name} ({count} files match SHA-256).',
       verifyAnomaly: 'Integrity verification found issues',
       verifyFailed: 'Failed to verify backup integrity',
       selectSpace: 'Please select a target space to back up',
       queued: 'Backup job queued. Refresh shortly to check status.',
       triggerFailed: 'Failed to trigger backup',
+      // downloadFailed：含插值或特殊占位，翻译时需保留花括号内容
       downloadFailed: 'Download failed ({status})',
       downloadErr: 'Download failed',
     },
   },
+  // security 分组文案
   security: {
     title: 'Security & Document Freshness',
     subtitle: 'Configure Secret Scanning gates and cloud LLM redaction proxies per space, and review stale or expired documents.',
@@ -517,24 +610,31 @@ const settings: typeof settingsZh = {
     brandAccentTitle: 'Space brand accent color',
     staleCardTitle: 'Documents Due for Review',
     emptyStale: 'All accessible documents are up to date.',
+    // docStatus：含插值或特殊占位，翻译时需保留花括号内容
     docStatus: 'Status {status}',
+    // nextReview：含插值或特殊占位，翻译时需保留花括号内容
     nextReview: 'Review due {date}',
     verifyBtn: 'Mark Verified',
+    // settingLabels 分组文案
     settingLabels: {
       custom_domain: 'custom domain',
       brand_logo: 'public site logo',
       brand_accent: 'brand accent color',
     },
+    // notices 分组文案
     notices: {
+      // savedSetting：含插值或特殊占位，翻译时需保留花括号内容
       savedSetting: 'Saved {label} for "{space}"',
       saveFailed: 'Save failed (space admin permission required)',
       loadFailed: 'Failed to load security and freshness status',
+      // policyUpdated：含插值或特殊占位，翻译时需保留花括号内容
       policyUpdated: 'Updated security policy for "{space}"',
       policyUpdateFailed: 'Failed to update space security policy (space admin permission required)',
       verified: 'Marked as verified and renewed review cycle',
       verifyFailed: 'Failed to renew review cycle',
     },
   },
+  // audit 分组文案
   audit: {
     title: 'Audit Logs',
     subtitle: 'Admin-only append-only security audit trail covering auth, permissions, models, spaces, document publish/delete, secret-scan overrides, backups, and integrations (credentials redacted).',
@@ -566,9 +666,11 @@ const settings: typeof settingsZh = {
     copyRequestId: 'Copy Request ID',
     resourceIdLabel: 'Resource',
     detailsLabel: 'Details (Redacted)',
+    // pagerTotal：含插值或特殊占位，翻译时需保留花括号内容
     pagerTotal: '{total} records · Page {page} / {totalPages}',
     prevPage: 'Previous',
     nextPage: 'Next',
+    // categories 分组文案
     categories: {
       auth: 'Auth & Accounts',
       security: 'Security & Tokens',
@@ -579,11 +681,13 @@ const settings: typeof settingsZh = {
       integration: 'Integrations & Sharing',
       audit: 'Audit Admin',
     },
+    // outcomes 分组文案
     outcomes: {
       success: 'Success',
       failure: 'Failure',
       denied: 'Denied',
     },
+    // notices 分组文案
     notices: {
       loadFailed: 'Failed to load audit logs',
       copiedRequestId: 'Request ID copied',
@@ -593,6 +697,7 @@ const settings: typeof settingsZh = {
       exportErr: 'Failed to export audit logs',
     },
   },
+  // gitsync 分组文案
   gitsync: {
     title: 'Git Repository Sync',
     subtitle: 'Bind public Git repositories to shallow-clone documents on Webhook events and queue vector reindexing. Auth tokens are encrypted and never echoed back.',
@@ -613,31 +718,37 @@ const settings: typeof settingsZh = {
     empty: 'No Git sync configurations in this space yet.',
     branchMeta: 'Branch',
     subpathMeta: 'Path',
+    // lastSyncedAt：含插值或特殊占位，翻译时需保留花括号内容
     lastSyncedAt: 'Last synced {time}',
     webhookSupport: '(supports',
     syncNowBtn: 'Sync Now',
     syncing: 'Syncing…',
+    // 状态名称
     statuses: {
       idle: 'Idle',
       running: 'Syncing',
       ok: 'OK',
       failed: 'Failed',
     },
+    // notices 分组文案
     notices: {
       loadFailed: 'Failed to load Git sync configurations',
       created: 'Git sync created. Save the one-time Webhook Secret immediately.',
       createFailed: 'Failed to create sync config (requires space admin permission and public URL)',
       deleteTitle: 'Delete Git Sync Configuration',
+      // deleteMsg：含插值或特殊占位，翻译时需保留花括号内容
       deleteMsg: 'Delete auto-sync configuration for "{url}"?',
       deleteDetail: 'Associated webhooks will no longer trigger pulls or indexing.',
       deleted: 'Git sync configuration deleted',
       deleteFailed: 'Failed to delete sync configuration',
       updated: 'Git sync configuration updated',
       updateFailed: 'Failed to update configuration',
+      // synced：含插值或特殊占位，翻译时需保留花括号内容
       synced: 'Sync complete: imported {count} documents',
       syncFailed: 'Manual sync failed',
     },
   },
+  // rss 分组文案
   rss: {
     title: 'RSS / Atom Feed Sync',
     subtitle: 'Periodically poll public tech blogs or changelogs (with SSRF protection), deduplicating entries into blog drafts or inbox notes.',
@@ -654,25 +765,32 @@ const settings: typeof settingsZh = {
     empty: 'No RSS/Atom feeds configured in this space.',
     kindInbox: 'Inbox',
     kindDraft: 'Draft',
+    // everyMinutes：含插值或特殊占位，翻译时需保留花括号内容
     everyMinutes: 'Every {minutes}m',
     paused: 'Paused',
+    // lastPolledAt：含插值或特殊占位，翻译时需保留花括号内容
     lastPolledAt: 'Last polled: {time}',
+    // errorPrefix：含插值或特殊占位，翻译时需保留花括号内容
     errorPrefix: 'Error: {error}',
     pollNowBtn: 'Poll Now',
     polling: 'Polling…',
     pauseBtn: 'Pause',
+    // notices 分组文案
     notices: {
       loadFailed: 'Failed to load RSS subscriptions',
       created: 'RSS/Atom feed added',
       createFailed: 'Failed to add feed (public URL and space admin permission required)',
       toggleFailed: 'Failed to toggle status',
+      // polled：含插值或特殊占位，翻译时需保留花括号内容
       polled: 'Polled "{name}": {count} new items imported',
       pollFailed: 'Poll failed',
       deleteTitle: 'Delete RSS Feed',
+      // deleteMsg：含插值或特殊占位，翻译时需保留花括号内容
       deleteMsg: 'Delete subscription "{name}"?',
       deleteFailed: 'Failed to delete subscription',
     },
   },
+  // profile 分组文案
   profile: {
     title: 'Profile & Security',
     subtitle: 'Manage your avatar, display name, username, email, and login password.',
@@ -695,6 +813,7 @@ const settings: typeof settingsZh = {
     confirmPasswordLabel: 'Confirm New Password',
     updatePasswordBtn: 'Update Password',
     passwordHint: 'Updating your password refreshes the current browser session immediately. Tokens issued on other devices may remain valid until natural expiry.',
+    // notices 分组文案
     notices: {
       invalidAvatarType: 'Only PNG, JPEG, GIF, or WebP images are supported',
       avatarTooLarge: 'Avatar image must not exceed 2 MB',
@@ -715,6 +834,7 @@ const settings: typeof settingsZh = {
       passwordUpdateFailed: 'Failed to update password',
     },
   },
+  // usage 分组文案
   usage: {
     title: 'Token Usage & Appearance',
     subtitle: 'View 14-day RAG Q&A volume, TTFT latency, and feedback; customize language, appearance mode, theme preset, density, and code font.',
@@ -726,6 +846,7 @@ const settings: typeof settingsZh = {
     todayTokensPrefix: "Today's Tokens: ",
     capReached: 'Soft cap reached; monitor quota usage',
     capWarning: 'Over 80% of daily soft cap',
+    // dailyBarMeta：含插值或特殊占位，翻译时需保留花括号内容
     dailyBarMeta: '{tokens} tok · {requests} req',
     emptyDaily: 'No Q&A records in the last 14 days.',
     appearanceTitle: 'Appearance & Code Font',
@@ -733,6 +854,7 @@ const settings: typeof settingsZh = {
     langSynced: 'Interface language updated and synced',
     langLocal: 'Interface language applied locally',
     modeLabel: 'Appearance Mode',
+    // modeSystemCurrent：含插值或特殊占位，翻译时需保留花括号内容
     modeSystemCurrent: '{mode} ({resolved})',
     presetLabel: 'Theme Preset',
     accentLabel: 'Accent Color',
@@ -746,6 +868,7 @@ const settings: typeof settingsZh = {
     monoFontLabel: 'Code Monospace Font',
     shikiLightLabel: 'Light Shiki Code Theme',
     shikiDarkLabel: 'Dark Shiki Code Theme',
+    // previewMetaDensity：含插值或特殊占位，翻译时需保留花括号内容
     previewMetaDensity: 'Density: {density}',
     previewMetaFont: 'Font:',
     previewBtn: 'Primary Button Preview',
@@ -755,6 +878,7 @@ const settings: typeof settingsZh = {
     customThemeDescPart3: ', and',
     customThemeDescPart4: ' rules are automatically stripped; arbitrary JS is blocked).',
     customCssLabel: 'Custom CSS (max 16 KB)',
+    // customCssPlaceholder：含插值或特殊占位，翻译时需保留花括号内容
     customCssPlaceholder: ':root {\'{\'} --radius-card: 14px; {\'}\'}',
     applyCss: 'Apply CSS',
     clearCss: 'Clear CSS',
@@ -762,6 +886,7 @@ const settings: typeof settingsZh = {
     themeJsonPlaceholder: 'Paste theme JSON or click "Export Theme JSON"',
     exportThemeJson: 'Export Theme JSON',
     importThemeJson: 'Import Theme JSON',
+    // notices 分组文案
     notices: {
       loadUsageFailed: 'Failed to load usage stats',
       modeSynced: 'Appearance mode updated and synced',

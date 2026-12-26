@@ -1,3 +1,4 @@
+// 本文件测试单空间合并导入。
 package backup
 
 import (
@@ -53,6 +54,7 @@ func buildTestArchive(t *testing.T, dir string, files map[string]string, tamper 
 	return outPath
 }
 
+// TestExtractAndVerifyManifest 验证 Extract And Verify Manifest。
 func TestExtractAndVerifyManifest(t *testing.T) {
 	dir := t.TempDir()
 	okArchive := buildTestArchive(t, dir, map[string]string{
@@ -78,6 +80,7 @@ func TestExtractAndVerifyManifest(t *testing.T) {
 	}
 }
 
+// TestRewriteAssetRefsAndTreePath 验证 Rewrite Asset Refs And Tree Path。
 func TestRewriteAssetRefsAndTreePath(t *testing.T) {
 	oldID := "11111111-1111-1111-1111-111111111111"
 	newID := "22222222-2222-2222-2222-222222222222"

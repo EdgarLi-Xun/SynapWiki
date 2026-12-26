@@ -1,9 +1,14 @@
+/**
+ * 简体中文工作台文案：保存状态、知识视图、空间、目录树、编辑器与顶部操作。
+ */
 export default {
+  // 文档保存状态文案
   saveState: {
     saved: '已保存',
     saving: '保存中',
     unsaved: '未保存',
   },
+  // 知识视图名称
   views: {
     rfc: '技术方案 RFC / ADR',
     rfcShort: '技术方案',
@@ -16,21 +21,26 @@ export default {
     roadmap: '学习路线图 Roadmap',
     roadmapShort: '学习路线图',
   },
+  // 空间相关文案
   space: {
     noneSelected: '未选择空间',
     switchAria: '切换知识空间',
     personalGroup: '个人私有空间',
     teamGroup: '团队共享空间',
+    // personalSuffix：含插值或特殊占位，翻译时需保留花括号内容
     personalSuffix: '{name}（个人）',
+    // teamSuffix：含插值或特殊占位，翻译时需保留花括号内容
     teamSuffix: '{name}（团队）',
     manageTitle: '管理团队空间与成员',
   },
+  // modelBadge 分组文案
   modelBadge: {
     both: 'Chat + Embedding 已配置',
     needEmbed: '待配置 Embedding',
     needChat: '待配置 Chat',
     unconfigured: '模型待配置',
   },
+  // indexStatus 分组文案
   indexStatus: {
     ready: '已索引',
     indexing: '索引中',
@@ -38,6 +48,7 @@ export default {
     failed: '索引失败',
     excluded: '已排除 AI',
   },
+  // topbar 分组文案
   topbar: {
     toggleSidebar: '切换目录',
     searchPlaceholder: '全局搜索与混合检索',
@@ -47,6 +58,7 @@ export default {
     databaseTitle: 'Frontmatter 数据库与看板视图',
     requestsTitle: '求补档与知识洞察',
     aiCenter: 'AI 中心',
+    // aiMenuTitle：含插值或特殊占位，翻译时需保留花括号内容
     aiMenuTitle: 'AI 功能菜单 · {status}',
     mobileQa: 'AI 问答',
     settingsTitle: '系统设置',
@@ -54,6 +66,7 @@ export default {
     avatarAlt: '头像',
     moreMenu: '更多菜单',
   },
+  // crumb 分组文案
   crumb: {
     workbench: '工作台',
     templates: '模板',
@@ -66,6 +79,7 @@ export default {
     usersAndInvites: '用户与邀请',
     publish: '发布',
   },
+  // 侧栏文案
   sidebar: {
     knowledgeDir: '知识目录',
     closeDir: '关闭目录',
@@ -80,32 +94,40 @@ export default {
     backupReady: '已就绪',
     version: '版本',
   },
+  // doc 分组文案
   doc: {
     titlePlaceholder: '输入文档标题',
     inheritSpace: '继承空间',
     listSep: '、',
+    // onlineEditing：含插值或特殊占位，翻译时需保留花括号内容
     onlineEditing: '在线编辑：{names}',
     retryIndex: '重试索引',
     restoreAi: '恢复 AI 索引',
     excludeAi: '排除 AI',
     secretScan: '密钥扫描',
+    // reviewCycleDays：含插值或特殊占位，翻译时需保留花括号内容
     reviewCycleDays: '复审 {days} 天',
     setReviewCycle: '设复审周期',
     createTranslation: '创建译本',
     switchLocaleAria: '切换语言版本',
     deprecate: '标为废弃',
     deprecatedBanner: '此文档已标记为废弃（Deprecated），AI 问答引用时会自动告警。',
+    // staleBanner：含插值或特殊占位，翻译时需保留花括号内容
     staleBanner: '此文档已超过复审周期（应复审 {date}），请核验内容。',
     verifyFreshness: '验证仍有效',
+    // frontmatterSummary：含插值或特殊占位，翻译时需保留花括号内容
     frontmatterSummary: 'YAML Frontmatter 属性（{count} 项）',
+    // indexHint：含插值或特殊占位，翻译时需保留花括号内容
     indexHint: '索引提示：{error}',
     tocTitle: '本页大纲',
     expandQaTitle: '展开 AI 问答',
   },
+  // welcome 分组文案
   welcome: {
     title: '选择或新建一篇文档',
     desc: '支持块级 Tiptap、源码分屏对照、Shiki 高亮与 Diff、Mermaid 图表与 LaTeX 公式。',
     newDoc: '新建文档',
+    // newDocDesc：含插值或特殊占位，翻译时需保留花括号内容
     newDocDesc: '在「{view}」下开始写作',
     fromTemplate: '从模板创建',
     fromTemplateDesc: 'RFC、排障 FAQ、Runbook 模板',
@@ -118,6 +140,7 @@ export default {
     hintSplit: '源码分屏',
     hintWikilink: '双链引用',
   },
+  // exportMenu 分组文案
   exportMenu: {
     md: 'Markdown (.md)',
     mdBundle: 'Markdown + 资源包 (.zip)',
@@ -127,6 +150,7 @@ export default {
     print: '浏览器打印 / 另存 PDF',
     spaceZip: '导出整个空间 (.zip)',
   },
+  // aiMenu 分组文案
   aiMenu: {
     sectionChat: '对话与检索',
     qaTitle: 'AI 知识库问答',
@@ -145,6 +169,7 @@ export default {
     mcpTitle: 'PAT 与 MCP 接入',
     mcpDesc: '访问令牌与外部 AI 客户端',
   },
+  // userMenu 分组文案
   userMenu: {
     themePresets: '主题配色',
     themeColor: '主题色',
@@ -159,11 +184,13 @@ export default {
     database: '数据库与看板视图',
     requests: '求补档与知识洞察',
   },
+  // defaults 分组文案
   defaults: {
     newFolder: '新建文件夹',
     untitledDoc: '未命名文档',
     publishSnapshotNote: '发布快照',
   },
+  // dialogs 分组文案
   dialogs: {
     createTranslationTitle: '创建多语言翻译副本',
     createTranslationLabel: '目标语言代码',
@@ -177,32 +204,40 @@ export default {
     renameRequired: '名称不能为空',
     deleteFolderTitle: '删除文件夹',
     deleteDocTitle: '删除文档',
+    // deleteFolderMsg：含插值或特殊占位，翻译时需保留花括号内容
     deleteFolderMsg: '确认删除文件夹「{title}」及其子节点？',
+    // deleteDocMsg：含插值或特殊占位，翻译时需保留花括号内容
     deleteDocMsg: '确认删除文档「{title}」及其子节点？',
     deleteNodeFallbackMsg: '确认删除该节点及其子节点？',
     deleteFolderDetail: '该文件夹下的子文档与子文件夹将一并移除。',
     deleteDocDetail: '移除后该节点将从当前目录树中删除。',
     reviewCycleTitle: '设置复审周期',
+    // reviewCycleMsg：含插值或特殊占位，翻译时需保留花括号内容
     reviewCycleMsg: '为「{title}」配置定期复审提醒周期。',
     reviewCycleLabel: '复审周期（天）',
     reviewCycleHint: '填写 0 表示关闭复审提醒。',
     reviewCycleRequired: '请输入复审周期天数',
     reviewCycleInvalid: '请输入大于或等于 0 的整数',
     deprecateTitle: '标记为已废弃',
+    // deprecateMsg：含插值或特殊占位，翻译时需保留花括号内容
     deprecateMsg: '确认将「{title}」标记为已废弃（Deprecated）？',
     deprecateDetail: '标记后该文档在阅读与检索中将显示废弃提示。',
     deprecateConfirm: '确认标记',
   },
+  // scan 分组文案
   scan: {
     exportTitle: '导出前检测到敏感凭证',
     publishTitle: '发布前检测到敏感凭证',
     resultFoundTitle: '敏感凭证扫描结果',
     resultCleanTitle: '扫描通过（未发现敏感凭证）',
   },
+  // 通用错误提示
   errors: {
+    // exportStatus：含插值或特殊占位，翻译时需保留花括号内容
     exportStatus: '导出失败 ({status})',
     exportFailed: '导出失败',
     loadTreeFailed: '加载目录树失败',
+    // wikilinkNotFound：含插值或特殊占位，翻译时需保留花括号内容
     wikilinkNotFound: '未找到双链目标文档「{target}」',
     loadDocFailed: '加载文档失败',
     createTranslationFailed: '创建翻译副本失败',
@@ -224,6 +259,7 @@ export default {
     logoutFailed: '退出失败',
     syncPresetFailed: '同步预设配色失败',
   },
+  // tree 分组文案
   tree: {
     empty: '当前视图暂无文档',
     newDoc: '新建文档',
@@ -233,6 +269,7 @@ export default {
     rename: '重命名',
     moreActions: '更多操作',
   },
+  // palette 分组文案
   palette: {
     ariaLabel: '全局混合搜索',
     placeholder: '搜索文档、错误码（如 ERR_CONN_RESET）、函数名或自然语言…',
@@ -249,14 +286,19 @@ export default {
     aiOverviewBusy: '速览生成中…',
     aiOverviewTitle: 'AI 搜索速览',
     aiOverviewLoading: '正在提炼命中片段要点…',
+    // aiOverviewPrompt：含插值或特殊占位，翻译时需保留花括号内容
     aiOverviewPrompt: '用户检索：{query}\n\n命中片段：\n{context}',
     aiOverviewFailed: '生成 AI 速览失败',
     searchFailed: '搜索失败',
     emptyHint: '输入关键词、错误码或问题开始检索。支持方向键选择，Enter 直达文档。',
     noResults: '未检索到匹配内容。',
+    // askAi：含插值或特殊占位，翻译时需保留花括号内容
     askAi: '向 AI 助手提问「{query}」',
+    // requestDoc：含插值或特殊占位，翻译时需保留花括号内容
     requestDoc: '求补档「{query}」',
+    // requestDesc：含插值或特殊占位，翻译时需保留花括号内容
     requestDesc: '检索无果时从 Cmd+K 发起：{query}',
+    // requestCreated：含插值或特殊占位，翻译时需保留花括号内容
     requestCreated: '已发起求补档「{query}」，可在「求补档」页面查看或催更。',
     requestFailed: '发起求补档失败',
     staleBadge: '可能过期',
@@ -264,6 +306,7 @@ export default {
     footerHint: '↑↓ 选择 · Enter 打开 · Esc 关闭',
     askSummarize: '用 AI 总结回答',
   },
+  // editor 分组文案
   editor: {
     modeVisual: '块级 Tiptap',
     modeSplit: '分屏对照',
@@ -290,7 +333,7 @@ export default {
     insertBelow: '插入下方',
     fmTitle: '标题',
     fmStatus: '状态',
-    fmOwner: 'Owner',
+    fmOwner: '负责人',
     fmTags: '标签',
     fmTechStack: '技术栈',
     selectFirstError: '请先在编辑器中选中需要处理的文字或代码块',
@@ -301,6 +344,7 @@ export default {
     ocrBlockTitle: '截图 OCR 提取',
     ocrFailed: '图片上传或 VLM OCR 识别失败',
     detailsSummary: '详情',
+    // extraActions 分组文案
     extraActions: {
       to_faq: '转排障 FAQ',
       to_runbook: '转 Runbook 手册',
@@ -312,6 +356,7 @@ export default {
       quiz: '出技术自测题',
       review_report: '生成复盘报告',
     },
+    // slash 分组文案
     slash: {
       h1: '一级标题',
       bullet: '无序列表',
@@ -325,20 +370,26 @@ export default {
       code: '代码块',
     },
   },
+  // preview 分组文案
   preview: {
     openapiOverview: 'API 端点概览',
     whiteboardAria: '内嵌白板草图',
+    // wikilinkTitle：含插值或特殊占位，翻译时需保留花括号内容
     wikilinkTitle: '跳转到：{target}',
   },
+  // collab 分组文案
   collab: {
     backlinksTitle: '反向链接（[[WikiLink]]）',
     refreshLinks: '刷新双链',
+    // noBacklinks：含插值或特殊占位，翻译时需保留花括号内容
     noBacklinks: '暂无其他文档通过 {syntax} 引用本文档。',
+    // commentsTitle：含插值或特殊占位，翻译时需保留花括号内容
     commentsTitle: "评审批注（支持 {'@'}用户名）",
     resolved: '已解决',
     reopen: '重开',
     resolve: '解决',
     quotePlaceholder: '可选：引用正文片段',
+    // bodyPlaceholder：含插值或特殊占位，翻译时需保留花括号内容
     bodyPlaceholder: "输入批注意见，可 {'@'}成员用户名…",
     send: '发送',
     deleteConfirmTitle: '删除批注',

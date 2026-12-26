@@ -1,3 +1,4 @@
+# 生产 Compose：同时启动 pgvector 数据库与 SynapWiki 应用容器。
 services:
   db:
     image: pgvector/pgvector:pg17

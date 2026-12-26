@@ -1,3 +1,4 @@
+// 本文件测试Obsidian 导入。
 package importer
 
 import (
@@ -5,6 +6,7 @@ import (
 	"testing"
 )
 
+// TestRewriteObsidianImages 验证 Rewrite Obsidian Images。
 func TestRewriteObsidianImages(t *testing.T) {
 	byPath := map[string]string{"assets/arch.png": "/api/v1/assets/1111"}
 	byBase := map[string]string{"arch.png": "/api/v1/assets/1111", "logo.webp": "/api/v1/assets/2222"}

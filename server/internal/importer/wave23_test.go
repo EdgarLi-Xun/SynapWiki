@@ -1,3 +1,4 @@
+// 本文件测试导入器后续波次能力。
 package importer
 
 import (
@@ -7,6 +8,7 @@ import (
 	"testing"
 )
 
+// TestConfluenceStorageToMarkdown 验证 Confluence Storage To Markdown。
 func TestConfluenceStorageToMarkdown(t *testing.T) {
 	raw := `<h1>架构说明</h1><ac:structured-macro ac:name="code"><ac:parameter ac:name="language">go</ac:parameter><ac:plain-text-body><![CDATA[fmt.Println("hi")]]></ac:plain-text-body></ac:structured-macro><p>正文内容</p>`
 	title, md := ConfluenceStorageToMarkdown("fallback", raw)
@@ -18,6 +20,7 @@ func TestConfluenceStorageToMarkdown(t *testing.T) {
 	}
 }
 
+// TestParseConfluenceZIPWithEntities 验证 Parse Confluence ZIP With Entities。
 func TestParseConfluenceZIPWithEntities(t *testing.T) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -44,6 +47,7 @@ func TestParseConfluenceZIPWithEntities(t *testing.T) {
 	}
 }
 
+// TestParseSubtitleToMarkdown 验证 Parse Subtitle To Markdown。
 func TestParseSubtitleToMarkdown(t *testing.T) {
 	srt := "1\n00:00:01,000 --> 00:00:04,000\n你好世界\n\n2\n00:00:05,000 --> 00:00:08,000\n<b>第二句</b>\n"
 	md, err := ParseSubtitleToMarkdown(srt)

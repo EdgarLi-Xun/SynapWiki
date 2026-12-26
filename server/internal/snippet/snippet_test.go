@@ -1,7 +1,9 @@
+// 本文件测试命令片段。
 package snippet
 
 import "testing"
 
+// TestExtractVariables 验证 Extract Variables。
 func TestExtractVariables(t *testing.T) {
 	vars := ExtractVariables("kubectl logs -n {{ns:default}} {{pod}} --tail={{lines:200}} {{ns:other}}")
 	if len(vars) != 3 {

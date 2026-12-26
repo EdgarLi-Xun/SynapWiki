@@ -1,3 +1,4 @@
+// 本文件测试配置加载与校验。
 package config
 
 import (
@@ -6,6 +7,7 @@ import (
 	"testing"
 )
 
+// TestResolveDatabasePriority 验证 Resolve Database Priority。
 func TestResolveDatabasePriority(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -43,6 +45,7 @@ func TestResolveDatabasePriority(t *testing.T) {
 	}
 }
 
+// TestWriteDatabaseURLPermissions 验证 Write Database URL Permissions。
 func TestWriteDatabaseURLPermissions(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
@@ -58,6 +61,7 @@ func TestWriteDatabaseURLPermissions(t *testing.T) {
 	}
 }
 
+// TestDisableRegistrationEnv 验证 Disable Registration Env。
 func TestDisableRegistrationEnv(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -85,6 +89,7 @@ func TestDisableRegistrationEnv(t *testing.T) {
 	}
 }
 
+// TestLoggingAndAuditEnvDefaultsAndOverrides 验证 Logging And Audit Env Defaults And Overrides。
 func TestLoggingAndAuditEnvDefaultsAndOverrides(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

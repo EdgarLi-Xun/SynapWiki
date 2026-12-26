@@ -1,8 +1,13 @@
+/**
+ * 英文弹窗文案：导入、分享、同步、扫描、修订、回收站、收集箱与模板。
+ */
 import type modalsZh from '../zh-CN/modals'
 
 const modals: typeof modalsZh = {
+  // 导入弹窗文案
   import: {
     title: 'Multi-Source Import',
+    // 标签页文案
     tabs: {
       file: 'Local Files',
       obsidian: 'Obsidian Vault',
@@ -23,19 +28,25 @@ const modals: typeof modalsZh = {
     importing: 'Importing…',
     submit: 'Start Import',
     errSelectFile: 'Please select at least one file',
+    // msgFileImported：含插值或特殊占位，翻译时需保留花括号内容
     msgFileImported: 'Imported {count} document(s) and queued for indexing',
     errSelectObsidian: 'Please select an Obsidian Vault .zip file',
+    // msgObsidianImported：含插值或特殊占位，翻译时需保留花括号内容
     msgObsidianImported: 'Imported {count} document(s) from Obsidian Vault with image rewriting and wikilink sync',
     errSelectConfluence: 'Please select a Confluence export package (.zip / .html / .xml)',
+    // msgConfluenceImported：含插值或特殊占位，翻译时需保留花括号内容
     msgConfluenceImported: 'Imported {count} document(s) from Confluence and converted code macros',
     msgUrlImported: 'Web page content imported successfully',
+    // msgGitImported：含插值或特殊占位，翻译时需保留花括号内容
     msgGitImported: 'Imported {count} Markdown document(s) from the Git repository',
     errFailed: 'Import failed',
   },
+  // inbox 分组文案
   inbox: {
     ariaLabel: 'Quick Inbox',
     title: 'Quick Inbox',
     defaultSyncTitle: 'Inbox Sync',
+    // defaultBatchSyncTitle：含插值或特殊占位，翻译时需保留花括号内容
     defaultBatchSyncTitle: 'Inbox Summary {date}',
     msgSynced: 'Synced to team space (original note kept in Inbox)',
     msgOcrDone: 'Screenshot OCR complete. Review and click "Capture" to save.',
@@ -54,13 +65,16 @@ const modals: typeof modalsZh = {
     filterPlaceholder: 'Filter by tag…',
     clusterTitlePlaceholder: 'Archived/synced document title (optional)',
     useAI: 'AI Organize',
+    // syncSelected：含插值或特殊占位，翻译时需保留花括号内容
     syncSelected: 'Sync {count} to Team',
+    // archiveSelected：含插值或特殊占位，翻译时需保留花括号内容
     archiveSelected: 'Archive {count}',
     empty: 'No unarchived inbox items.',
     syncItemTitle: 'Sync to team space (keeps original note)',
     syncItemAria: 'Sync note to team',
     deleteItemAria: 'Delete note',
   },
+  // revisions 分组文案
   revisions: {
     title: 'Revision History & Line Diff',
     notePlaceholder: 'Snapshot note (optional)',
@@ -74,40 +88,53 @@ const modals: typeof modalsZh = {
     errDiffFailed: 'Failed to load diff',
     errRollbackFailed: 'Rollback failed',
     rollbackTitle: 'Rollback Revision',
+    // rollbackMessageTarget：含插值或特殊占位，翻译时需保留花括号内容
     rollbackMessageTarget: 'Roll back the current document to v{version} ({title})?',
     rollbackMessageGeneric: 'Roll back the current document to this historical revision?',
     rollbackDetail: 'The current content will be replaced with the content of this revision.',
     rollbackConfirm: 'Confirm Rollback',
   },
+  // secretScan 分组文案
   secretScan: {
     defaultTitle: 'Secret Scanning Alert',
+    // summary：含插值或特殊占位，翻译时需保留花括号内容
     summary: 'Local Secret Scanning detected {count} suspected secret(s) in {ms} (masked previews only).',
+    // location：含插值或特殊占位，翻译时需保留花括号内容
     location: 'Line {line}, Column {column}',
     backToEdit: 'Back to Redact',
     bypass: 'Acknowledge Risk & Audit Bypass',
+    // severity 分组文案
     severity: {
       high: 'High',
       medium: 'Medium',
       low: 'Low',
     },
   },
+  // share 分组文案
   share: {
+    // title：含插值或特殊占位，翻译时需保留花括号内容
     title: 'Visibility & Sharing ({target})',
     targetSpace: 'Space',
     targetDocument: 'Document',
+    // vis 分组文案
     vis: {
+      // private 分组文案
       private: {
         title: 'Private',
         desc: 'Only the creator can read, edit, and run AI search.',
       },
+      // internal 分组文案
       internal: {
         title: 'Internal',
         desc: 'Visible to space members with permission-isolated search.',
       },
+      // link 分组文案
       link: {
         title: 'Link Only',
+        // desc：含插值或特殊占位，翻译时需保留花括号内容
         desc: "Accessible via /s/{'{'}token{'}'} with an optional password.",
       },
+      // public 分组文案
       public: {
         title: 'Public',
         desc: 'Public SSR site with /llms.txt and RSS feeds.',
@@ -125,6 +152,7 @@ const modals: typeof modalsZh = {
     allowAiQa: 'Allow anonymous AI Q&A for visitors (off by default; enforces 10 req/min IP limit and daily token circuit breaker)',
     passwordPlaceholder: 'Optional access password',
     expiryAria: 'Share link expiration',
+    // expiry 分组文案
     expiry: {
       never: 'Never expires',
       h24: '24 hours',
@@ -136,6 +164,7 @@ const modals: typeof modalsZh = {
     customExpiryAria: 'Custom expiration time',
     encryptedBadge: 'Password',
     expiredBadge: 'Expired',
+    // expiresUntil：含插值或特殊占位，翻译时需保留花括号内容
     expiresUntil: 'Until {date}',
     revokedBadge: 'Revoked',
     secretScanTitle: 'Secrets Detected Before Publishing/Sharing',
@@ -147,16 +176,19 @@ const modals: typeof modalsZh = {
     errRevokeFailed: 'Failed to revoke link',
     msgCopied: 'Copied to clipboard',
   },
+  // teamSync 分组文案
   teamSync: {
     title: 'Sync to Team Space',
     description: 'Your personal space stays strictly isolated. Syncing creates or updates a tracked copy in the selected team space and automatically copies referenced personal images.',
     noWritableTeams: 'No writable team space is available. Create or join one under Team & Space Management first.',
     targetSpaceLabel: 'Target Team Space',
+    // spaceOption：含插值或特殊占位，翻译时需保留花括号内容
     spaceOption: '{name} ({visibility})',
     visPublic: 'Public',
     visInternal: 'Internal',
     visRestricted: 'Restricted',
     docTypeLabel: 'Document Type',
+    // 文档类型名称
     docTypes: {
       tech_doc: 'Tech Docs',
       faq: 'Troubleshooting FAQ',
@@ -170,11 +202,13 @@ const modals: typeof modalsZh = {
     autoSyncLabel: 'Auto-sync to this team target when the source changes',
     syncing: 'Syncing…',
     submit: 'Create & Sync to Team',
+    // linkedTitle：含插值或特殊占位，翻译时需保留花括号内容
     linkedTitle: 'Synced Team Targets ({count})',
     refreshing: 'Refreshing…',
     noLinks: 'No team sync records yet.',
     fallbackSpaceName: 'Team Space',
     fallbackTeamName: 'Team',
+    // lastSynced：含插值或特殊占位，翻译时需保留花括号内容
     lastSynced: 'Last synced: {time}',
     autoSyncShort: 'Auto-sync',
     pushUpdate: 'Push Update',
@@ -182,6 +216,7 @@ const modals: typeof modalsZh = {
     unlinkButtonTitle: 'Unlink (keeps team copy)',
     unlinkButtonAria: 'Unlink',
     secretScanTitle: 'Secrets Detected Before Team Sync',
+    // sourceKind 分组文案
     sourceKind: {
       document: 'Personal Doc',
       roadmap: 'Roadmap',
@@ -194,13 +229,16 @@ const modals: typeof modalsZh = {
       qa_conversation: 'AI Q&A Thread',
       qa_message: 'AI Q&A Answer',
     },
+    // syncState 分组文案
     syncState: {
       synced: 'Synced',
       out_of_date: 'Out of date',
       conflict: 'Conflict',
       target_deleted: 'Target deleted',
     },
+    // msgSynced：含插值或特殊占位，翻译时需保留花括号内容
     msgSynced: 'Synced to team space "{space}"',
+    // msgSyncedWithAssets：含插值或特殊占位，翻译时需保留花括号内容
     msgSyncedWithAssets: 'Synced to team space "{space}" and copied {count} attachment(s)',
     conflictTitle: 'Team Target Conflict Detected',
     conflictMessage: 'The team copy has been modified independently since the last sync.',
@@ -210,24 +248,28 @@ const modals: typeof modalsZh = {
     errSelectTeamSpace: 'Please select a writable team space',
     errToggleAutoSyncFailed: 'Failed to update auto-sync setting',
     unlinkTitle: 'Unlink Team Sync',
+    // unlinkMessage：含插值或特殊占位，翻译时需保留花括号内容
     unlinkMessage: 'Unlink from "{space} · {title}"?',
     unlinkDetail: 'The synced copy and attachments in the team space will be kept; only future linked updates will stop.',
     unlinkConfirm: 'Unlink',
     msgUnlinked: 'Sync link removed',
     errUnlinkFailed: 'Failed to unlink',
   },
+  // templates 分组文案
   templates: {
     title: 'New Document from Template',
     docTitlePlaceholder: 'Document title (defaults to template name)',
     branchPlaceholder: 'Branch variable (default main)',
     newTemplate: 'New Template',
     newNamePlaceholder: 'Custom template name',
+    // 文档类型名称
     docTypes: {
       tech_doc: 'Tech Doc',
       rfc: 'RFC / ADR',
       faq: 'Troubleshooting FAQ',
       blog: 'Tech Blog',
     },
+    // contentPlaceholder：含插值或特殊占位，翻译时需保留花括号内容
     contentPlaceholder: "Supports {'{'}{'{'}date{'}'}{'}'} / {'{'}{'{'}author{'}'}{'}'} / {'{'}{'{'}space{'}'}{'}'} / {'{'}{'{'}branch{'}'}{'}'}",
     saveTemplate: 'Save Template',
     deleteAria: 'Delete template',
@@ -238,19 +280,23 @@ const modals: typeof modalsZh = {
     syncTitle: 'Sync this template to a team space',
     sync: 'Sync',
     deleteTitle: 'Delete Template',
+    // deleteMessage：含插值或特殊占位，翻译时需保留花括号内容
     deleteMessage: 'Delete template "{name}"?',
     errLoadFailed: 'Failed to load templates',
     errApplyFailed: 'Failed to apply template',
     errCreateFailed: 'Failed to create template',
     errDeleteFailed: 'Failed to delete template (creator only)',
   },
+  // trash 分组文案
   trash: {
     ariaLabel: 'Document Trash',
     title: 'Trash',
     empty: 'Trash is empty.',
+    // deletedAt：含插值或特殊占位，翻译时需保留花括号内容
     deletedAt: 'Deleted {time}',
     purge: 'Delete Permanently',
     purgeTitle: 'Delete Permanently',
+    // purgeMessage：含插值或特殊占位，翻译时需保留花括号内容
     purgeMessage: 'Permanently delete "{title}"?',
     purgeDetail: 'This cannot be undone. Folders and their trashed subtrees will be deleted permanently.',
     purgeConfirm: 'Delete Permanently',

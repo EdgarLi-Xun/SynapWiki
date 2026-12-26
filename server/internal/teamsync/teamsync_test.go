@@ -1,3 +1,4 @@
+// 本文件测试团队同步。
 package teamsync
 
 import (
@@ -11,6 +12,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/space"
 )
 
+// TestValidateTeamTarget 验证 Validate Team Target。
 func TestValidateTeamTarget(t *testing.T) {
 	personal := space.Space{ID: uuid.New(), SpaceType: space.TypePersonal, Visibility: space.VisPrivate, OwnerID: uuid.New()}
 	if err := ValidateTeamTarget(personal, true); !errors.Is(err, ErrTargetNotTeam) {
@@ -26,6 +28,7 @@ func TestValidateTeamTarget(t *testing.T) {
 	}
 }
 
+// TestValidateSourceKindAndDocType 验证 Validate Source Kind And Doc Type。
 func TestValidateSourceKindAndDocType(t *testing.T) {
 	for _, kind := range []string{
 		SourceDocument, SourceRoadmap, SourceCheckin, SourceQuiz,
@@ -50,6 +53,7 @@ func TestValidateSourceKindAndDocType(t *testing.T) {
 	}
 }
 
+// TestComputeSyncState 验证 Compute Sync State。
 func TestComputeSyncState(t *testing.T) {
 	h1 := ComputeHash("v1")
 	h2 := ComputeHash("v2")
@@ -72,6 +76,7 @@ func TestComputeSyncState(t *testing.T) {
 	}
 }
 
+// TestExtractAndRewriteAssetURLs 验证 Extract And Rewrite Asset UR Ls。
 func TestExtractAndRewriteAssetURLs(t *testing.T) {
 	a := uuid.New()
 	b := uuid.New()
@@ -94,6 +99,7 @@ func TestExtractAndRewriteAssetURLs(t *testing.T) {
 	}
 }
 
+// TestMarkdownBuildersAndErrorCodes 验证 Markdown Builders And Error Codes。
 func TestMarkdownBuildersAndErrorCodes(t *testing.T) {
 	ct, cm := BuildCheckinMarkdown("Go 进阶", "Context", "2026-12-25", 50, []string{"https://example.com/pr/1"}, "学到了 cancelCause")
 	if ct != "Context · 打卡 2026-12-25" || !strings.Contains(cm, "50 分钟") || !strings.Contains(cm, "cancelCause") {

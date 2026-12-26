@@ -1,3 +1,4 @@
+// 本文件测试路线图核心流程。
 package roadmap
 
 import (
@@ -11,6 +12,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
 )
 
+// TestComputeStreak 验证 Compute Streak。
 func TestComputeStreak(t *testing.T) {
 	today := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 	active := map[string]bool{
@@ -28,6 +30,7 @@ func TestComputeStreak(t *testing.T) {
 	}
 }
 
+// TestBuildNodeQuizPromptAndStreamErrors 验证 Build Node Quiz Prompt And Stream Errors。
 func TestBuildNodeQuizPromptAndStreamErrors(t *testing.T) {
 	if _, err := BuildNodeQuizPrompt("   ", "required", nil, nil); err == nil {
 		t.Fatal("expected empty node title rejected")
@@ -59,6 +62,7 @@ func TestBuildNodeQuizPromptAndStreamErrors(t *testing.T) {
 	}
 }
 
+// TestRemapNodeIDs 验证 Remap Node I Ds。
 func TestRemapNodeIDs(t *testing.T) {
 	a, b, missing := uuid.New(), uuid.New(), uuid.New()
 	na, nb := uuid.New(), uuid.New()
@@ -68,6 +72,7 @@ func TestRemapNodeIDs(t *testing.T) {
 	}
 }
 
+// TestNextReviewInterval 验证 Next Review Interval。
 func TestNextReviewInterval(t *testing.T) {
 	if s, d, st, ok := NextReviewInterval(2, "again"); !ok || s != 0 || d != 1 || st != "review" {
 		t.Fatalf("again got (%d,%d,%s,%v)", s, d, st, ok)

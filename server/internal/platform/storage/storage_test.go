@@ -1,3 +1,4 @@
+// 本文件测试本地附件存储。
 package storage
 
 import (
@@ -14,6 +15,7 @@ var minimalPNG = []byte{
 	0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89,
 }
 
+// TestSaveAndOpenImage 验证 Save And Open Image。
 func TestSaveAndOpenImage(t *testing.T) {
 	store, err := NewLocalDisk(t.TempDir())
 	if err != nil {
@@ -39,6 +41,7 @@ func TestSaveAndOpenImage(t *testing.T) {
 	}
 }
 
+// TestRejectPathTraversalAndUnknownType 验证 Reject Path Traversal And Unknown Type。
 func TestRejectPathTraversalAndUnknownType(t *testing.T) {
 	store, err := NewLocalDisk(t.TempDir())
 	if err != nil {

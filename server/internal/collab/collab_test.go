@@ -1,7 +1,9 @@
+// 本文件测试双链、修订与评论协作。
 package collab
 
 import "testing"
 
+// TestExtractWikiLinksAndMentions 验证 Extract Wiki Links And Mentions。
 func TestExtractWikiLinksAndMentions(t *testing.T) {
 	md := "# Title\nSee [[pgvector-guide]] and [[RFC-001|缓存方案]].\n```\n[[ignored-in-code]]\n```\nDuplicate [[PGVECTOR-GUIDE]]."
 	links := ExtractWikiLinks(md)
@@ -17,6 +19,7 @@ func TestExtractWikiLinksAndMentions(t *testing.T) {
 	}
 }
 
+// TestComputeLineDiff 验证 Compute Line Diff。
 func TestComputeLineDiff(t *testing.T) {
 	diff := ComputeLineDiff("a\nb\nc", "a\nb2\nc\nd")
 	adds, dels, sames := 0, 0, 0

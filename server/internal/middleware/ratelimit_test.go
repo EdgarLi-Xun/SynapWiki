@@ -1,3 +1,4 @@
+// 本文件测试请求限流。
 package middleware
 
 import (
@@ -7,6 +8,7 @@ import (
 	"time"
 )
 
+// TestRateLimiterWindowAndReset 验证 Rate Limiter Window And Reset。
 func TestRateLimiterWindowAndReset(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	rl := NewRateLimiter(2, time.Minute)
@@ -45,6 +47,7 @@ func TestRateLimiterWindowAndReset(t *testing.T) {
 	}
 }
 
+// TestDailyTokenGuard 验证 Daily Token Guard。
 func TestDailyTokenGuard(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	g := NewDailyTokenGuard(100)

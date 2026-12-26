@@ -1,3 +1,4 @@
+// 本文件测试问答服务与拒答逻辑。
 package qa
 
 import (
@@ -9,6 +10,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
 )
 
+// TestBuildRAGPromptsGroundedAndFallback 验证 Build RAG Prompts Grounded And Fallback。
 func TestBuildRAGPromptsGroundedAndFallback(t *testing.T) {
 	msgs := BuildRAGPrompts("如何排查 ERR_CONN_RESET", []Citation{
 		{Index: 1, Title: "Redis 排障", HeadingPath: "Infra > 连接池", Snippet: "检查 MaxActive", StaleWarning: true},
@@ -26,6 +28,7 @@ func TestBuildRAGPromptsGroundedAndFallback(t *testing.T) {
 	}
 }
 
+// TestBuildAssistPrompts 验证 Build Assist Prompts。
 func TestBuildAssistPrompts(t *testing.T) {
 	if _, err := BuildAssistPrompts("unknown", "hello", ""); err == nil {
 		t.Fatal("expected invalid action error")
@@ -39,6 +42,7 @@ func TestBuildAssistPrompts(t *testing.T) {
 	}
 }
 
+// TestStreamErrorPayload 验证 Stream Error Payload。
 func TestStreamErrorPayload(t *testing.T) {
 	code, msg := streamErrorPayload(fmt.Errorf("wrap: %w", llm.ErrReasoningCutoff), "fallback")
 	if code != "LLM_REASONING_EXHAUSTED" || !strings.Contains(msg, "思考内容耗尽") {
@@ -56,6 +60,7 @@ func TestStreamErrorPayload(t *testing.T) {
 	}
 }
 
+// TestParseSubQueriesAndSynthesisPrompts 验证 Parse Sub Queries And Synthesis Prompts。
 func TestParseSubQueriesAndSynthesisPrompts(t *testing.T) {
 	qs := ParseSubQueries("```json\n[\"Redis 连接池\", \"pgvector 调优\", \"Redis 连接池\"]\n```", "fallback", 4)
 	if len(qs) != 2 || qs[0] != "Redis 连接池" || qs[1] != "pgvector 调优" {

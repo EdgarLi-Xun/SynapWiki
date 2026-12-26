@@ -6,6 +6,7 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <title>SynapWiki</title>
+    <!-- 首屏同步主题、强调色与界面语言，避免 Vue 挂载前闪烁 -->
     <script>
       (function () {
         try {
@@ -37,6 +38,7 @@
     </script>
   </head>
   <body>
+    <!-- Vue 应用挂载点 -->
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -36,6 +36,8 @@ const props = defineProps<{
   roadmapId: string
   /** 待渲染的路线图节点列表 */
   nodes: GraphNodeInput[]
+  /** 进度状态到当前语言文案的映射；缺省时回退原始状态码 */
+  statusLabels?: Record<string, string>
 }>()
 
 // 计算转换后的 VueFlow 节点数组
@@ -48,8 +50,8 @@ const flowNodes = computed<Node[]>(() =>
     position: n.graph_pos && typeof n.graph_pos.x === 'number'
       ? { x: n.graph_pos.x, y: n.graph_pos.y }
       : { x: (idx % 3) * 240 + 20, y: Math.floor(idx / 3) * 110 + 20 },
-    // 拼接节点标题与进度状态作为展示文案
-    data: { label: `${n.title} [${n.progress_status}]` },
+    // 拼接节点标题与当前语言的进度状态作为展示文案
+    data: { label: `${n.title} [${props.statusLabels?.[n.progress_status] || n.progress_status}]` },
   })),
 )
 

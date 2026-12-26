@@ -95,6 +95,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	// 按请求语言翻译维度告警后再返回模型列表。
+	localizePublicModels(r, items)
 	// 返回 HTTP 200 及模型配置列表。
 	httpx.Data(w, http.StatusOK, items)
 }
@@ -143,11 +145,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			PublicModel
 			// ReindexQueued 本次切换默认 Embedding 模型触发的异步重建入队数。
 			ReindexQueued int `json:"reindex_queued"`
-		}{PublicModel: item, ReindexQueued: reindexQueued})
+		}{PublicModel: localizePublicModel(r, item), ReindexQueued: reindexQueued})
 		return
 	}
 	// 未触发重建时直接返回 HTTP 201 及脱敏模型对象。
-	httpx.Data(w, http.StatusCreated, item)
+	httpx.Data(w, http.StatusCreated, localizePublicModel(r, item))
 }
 
 // Update 更新模型配置（Admin）。
@@ -201,11 +203,11 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 			PublicModel
 			// ReindexQueued 本次切换默认 Embedding 模型触发的异步重建入队数。
 			ReindexQueued int `json:"reindex_queued"`
-		}{PublicModel: item, ReindexQueued: reindexQueued})
+		}{PublicModel: localizePublicModel(r, item), ReindexQueued: reindexQueued})
 		return
 	}
 	// 未触发重建时直接返回 HTTP 200 及更新后的脱敏模型对象。
-	httpx.Data(w, http.StatusOK, item)
+	httpx.Data(w, http.StatusOK, localizePublicModel(r, item))
 }
 
 // Delete 删除模型配置（Admin）。
@@ -284,8 +286,49 @@ func (h *Handler) Test(w http.ResponseWriter, r *http.Request) {
 		Summary:      "测试模型连通性",
 		Details:      map[string]any{"ok": result.OK, "latency_ms": result.LatencyMs, "model_type": targetType},
 	})
-	// 返回 HTTP 200 及探活结果详情。
-	httpx.Data(w, http.StatusOK, result)
+	// 按请求语言翻译探活失败信息和维度告警后再返回。
+	httpx.Data(w, http.StatusOK, localizeTestResult(r, result))
+}
+
+// localizePublicModels 批量翻译模型列表中的维度告警。
+func localizePublicModels(r *http.Request, items []PublicModel) {
+	for i := range items {
+		items[i] = localizePublicModel(r, items[i])
+	}
+}
+
+// localizePublicModel 按请求语言翻译单个模型的维度告警。
+func localizePublicModel(r *http.Request, item PublicModel) PublicModel {
+	item.DimWarning = httpx.TranslateUserMessage(r, item.DimWarning)
+	return item
+}
+
+// localizeTestResult 按请求语言翻译探活结果中的错误信息和维度告警。
+func localizeTestResult(r *http.Request, result TestResult) TestResult {
+	result.Message = localizeProbeMessage(r, result.Message)
+	result.DimWarning = httpx.TranslateUserMessage(r, result.DimWarning)
+	for key, item := range result.Results {
+		item.Message = localizeProbeMessage(r, item.Message)
+		item.DimWarning = httpx.TranslateUserMessage(r, item.DimWarning)
+		result.Results[key] = item
+	}
+	return result
+}
+
+// localizeProbeMessage 翻译探活失败信息；多协议拼接时逐段翻译。
+func localizeProbeMessage(r *http.Request, message string) string {
+	if message == "" {
+		return message
+	}
+	parts := strings.Split(message, "; ")
+	for i, part := range parts {
+		if proto, rest, ok := strings.Cut(part, ": "); ok && (proto == "chat" || proto == "embedding" || proto == "rerank" || proto == "vlm") {
+			parts[i] = proto + ": " + httpx.TranslateUserMessage(r, rest)
+			continue
+		}
+		parts[i] = httpx.TranslateUserMessage(r, part)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // writeErr 将模型配置领域错误映射为统一的 HTTP 状态码与错误响应体。

@@ -1,3 +1,4 @@
+// 本文件测试备份与恢复。
 package backup
 
 import (
@@ -10,6 +11,7 @@ import (
 	"testing"
 )
 
+// TestValidateArchivePathAndLocalName 验证 Validate Archive Path And Local Name。
 func TestValidateArchivePathAndLocalName(t *testing.T) {
 	for _, bad := range []string{"", "../etc/passwd", "/etc/passwd", `data\..\secret`, "C:/windows/win.ini"} {
 		if _, err := ValidateArchivePath(bad); err == nil {
@@ -30,6 +32,7 @@ func TestValidateArchivePathAndLocalName(t *testing.T) {
 	}
 }
 
+// TestSHA256AndExtractRejectsTraversal 验证 256 And Extract Rejects Traversal。
 func TestSHA256AndExtractRejectsTraversal(t *testing.T) {
 	dir := t.TempDir()
 	sample := filepath.Join(dir, "sample.txt")
@@ -65,6 +68,7 @@ func TestSHA256AndExtractRejectsTraversal(t *testing.T) {
 	}
 }
 
+// TestNormalizeLegacyAIModelRow 验证 Normalize Legacy AI Model Row。
 func TestNormalizeLegacyAIModelRow(t *testing.T) {
 	// 旧版默认 embedding 记录
 	out, err := normalizeLegacyAIModelRow([]byte(`{"id":"1","model_type":"embedding","is_default":true}`))

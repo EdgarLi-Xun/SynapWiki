@@ -1,3 +1,4 @@
+// 本文件测试公开站点 llms 输出、模板、缓存与语言解析。
 package publicsite
 
 import (
@@ -13,6 +14,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/version"
 )
 
+// TestBuildLLMsOutputs 验证 Build LL Ms Outputs。
 func TestBuildLLMsOutputs(t *testing.T) {
 	sp := publicSpace{Slug: "backend", Name: "Backend Wiki", Description: "Go & PG"}
 	docs := []publicDoc{
@@ -28,6 +30,7 @@ func TestBuildLLMsOutputs(t *testing.T) {
 	}
 }
 
+// TestSanitizeBrandAccentAndTemplates 验证 Sanitize Brand Accent And Templates。
 func TestSanitizeBrandAccentAndTemplates(t *testing.T) {
 	if got := sanitizeBrandAccent(" #10B981 "); got != "#10B981" {
 		t.Fatalf("expected valid hex, got %q", got)
@@ -52,6 +55,7 @@ func TestSanitizeBrandAccentAndTemplates(t *testing.T) {
 	}
 }
 
+// TestLogoWikiLinksAndShareAskTemplate 验证 Logo Wiki Links And Share Ask Template。
 func TestLogoWikiLinksAndShareAskTemplate(t *testing.T) {
 	if got := sanitizeLogoURL("https://example.com/logo.png"); got == "" {
 		t.Fatal("expected https logo accepted")
@@ -82,6 +86,7 @@ func TestLogoWikiLinksAndShareAskTemplate(t *testing.T) {
 	}
 }
 
+// TestPublicCacheLRUAndInvalidateSpace 验证 Public Cache LRU And Invalidate Space。
 func TestPublicCacheLRUAndInvalidateSpace(t *testing.T) {
 	h := NewHandler(nil, config.Config{}, nil)
 	for i := 0; i < maxPublicCacheEntries; i++ {
@@ -107,6 +112,7 @@ func TestPublicCacheLRUAndInvalidateSpace(t *testing.T) {
 	}
 }
 
+// TestPublicLocaleResolutionAndEnglishTemplates 验证 Public Locale Resolution And English Templates。
 func TestPublicLocaleResolutionAndEnglishTemplates(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/p/eng", nil)
 	if got := resolvePublicLocale(req); got != LocaleZH {

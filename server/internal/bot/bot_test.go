@@ -1,3 +1,4 @@
+// 本文件测试群机器人接入。
 package bot
 
 import (
@@ -10,6 +11,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/rag/retriever"
 )
 
+// TestParseCommandAndFailClosed 验证 Parse Command And Fail Closed。
 func TestParseCommandAndFailClosed(t *testing.T) {
 	if c, a := ParseCommand("/search pgvector"); c != "search" || a != "pgvector" {
 		t.Fatalf("got %q %q", c, a)
@@ -35,6 +37,7 @@ func TestParseCommandAndFailClosed(t *testing.T) {
 	}
 }
 
+// TestFormatSearchReplyAndTruncate 验证 Format Search Reply And Truncate。
 func TestFormatSearchReplyAndTruncate(t *testing.T) {
 	if got := formatSearchReply(nil); got != "未检索到相关文档。" {
 		t.Fatalf("empty reply = %q", got)
@@ -48,6 +51,7 @@ func TestFormatSearchReplyAndTruncate(t *testing.T) {
 	}
 }
 
+// TestParseCheckinArgsAndInboundPayloads 验证 Parse Checkin Args And Inbound Payloads。
 func TestParseCheckinArgsAndInboundPayloads(t *testing.T) {
 	if mins, note := ParseCheckinArgs("45m read grpc"); mins != 45 || note != "read grpc" {
 		t.Fatalf("45m got (%d, %q)", mins, note)

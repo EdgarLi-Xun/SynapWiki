@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+# 多阶段构建：先编译前端，再交叉编译 Go 服务，最后放入精简运行镜像。
 
 FROM --platform=$BUILDPLATFORM node:22-alpine AS web-builder
 WORKDIR /src/web

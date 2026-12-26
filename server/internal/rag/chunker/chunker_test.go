@@ -1,3 +1,4 @@
+// 本文件测试Markdown 语义分块。
 package chunker
 
 import (
@@ -5,6 +6,7 @@ import (
 	"testing"
 )
 
+// TestChunkEmptyAndFrontmatter 验证 Chunk Empty And Frontmatter。
 func TestChunkEmptyAndFrontmatter(t *testing.T) {
 	empty := ChunkMarkdown(Options{SpaceName: "Backend"}, "   \n\n  ")
 	if len(empty.Chunks) != 0 {
@@ -27,6 +29,7 @@ func TestChunkEmptyAndFrontmatter(t *testing.T) {
 	}
 }
 
+// TestProtectsFencedCodeTableAndMath 验证 Protects Fenced Code Table And Math。
 func TestProtectsFencedCodeTableAndMath(t *testing.T) {
 	var codeLines []string
 	for i := 0; i < 60; i++ {
@@ -74,6 +77,7 @@ func TestProtectsFencedCodeTableAndMath(t *testing.T) {
 	}
 }
 
+// TestHeadingStackResetsOnHigherLevel 验证 Heading Stack Resets On Higher Level。
 func TestHeadingStackResetsOnHigherLevel(t *testing.T) {
 	md := "# A\n\n## A1\n\ncontent a1\n\n### A1a\n\ncontent a1a\n\n# B\n\ncontent b\n"
 	res := ChunkMarkdown(Options{SpaceName: "S"}, md)

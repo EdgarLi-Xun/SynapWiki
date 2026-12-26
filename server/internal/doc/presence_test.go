@@ -1,3 +1,4 @@
+// 本文件测试文档在线协作状态。
 package doc
 
 import (
@@ -7,6 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestPresenceRegistryTTLAndFiltering 验证 Presence Registry TTL And Filtering。
 func TestPresenceRegistryTTLAndFiltering(t *testing.T) {
 	reg := &presenceRegistry{rooms: map[uuid.UUID]map[uuid.UUID]ActiveEditor{}}
 	docID := uuid.New()

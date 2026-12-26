@@ -38,47 +38,47 @@ const (
 // RSS 订阅领域哨兵错误定义。
 var (
 	// ErrNotFound 目标订阅或所属空间不存在或对当前操作者不可见。
-	ErrNotFound  = errors.New("subscription not found")
+	ErrNotFound = errors.New("subscription not found")
 	// ErrForbidden 当前操作者缺少目标空间的管理权限。
 	ErrForbidden = errors.New("forbidden")
 	// ErrInvalid 订阅名称、目标类型、公网 URL 等输入参数不合法。
-	ErrInvalid   = errors.New("invalid subscription")
+	ErrInvalid = errors.New("invalid subscription")
 )
 
 // Subscription 表示一条外部 RSS/Atom 订阅记录。
 type Subscription struct {
 	// ID 订阅记录主键 UUID。
-	ID                  uuid.UUID  `json:"id"`
+	ID uuid.UUID `json:"id"`
 	// SpaceID 订阅归属的目标空间 ID。
-	SpaceID             uuid.UUID  `json:"space_id"`
+	SpaceID uuid.UUID `json:"space_id"`
 	// Name 订阅展示名称。
-	Name                string     `json:"name"`
+	Name string `json:"name"`
 	// FeedURL 外部 RSS/Atom 源地址（须为公网 http/https URL）。
-	FeedURL             string     `json:"feed_url"`
+	FeedURL string `json:"feed_url"`
 	// TargetKind 抓取消耗目标类型，取值为 doc_draft（文档草稿）或 inbox（收件箱条目）。
-	TargetKind          string     `json:"target_kind"` // doc_draft | inbox
+	TargetKind string `json:"target_kind"` // doc_draft | inbox
 	// PollIntervalMinutes 定时轮询间隔（单位：分钟；创建/更新时最小 15 分钟）。
-	PollIntervalMinutes int        `json:"poll_interval_minutes"`
+	PollIntervalMinutes int `json:"poll_interval_minutes"`
 	// Enabled 是否启用自动轮询抓取。
-	Enabled             bool       `json:"enabled"`
+	Enabled bool `json:"enabled"`
 	// LastPolledAt 最近一次执行抓取的时间；从未抓取时为 nil。
-	LastPolledAt        *time.Time `json:"last_polled_at"`
+	LastPolledAt *time.Time `json:"last_polled_at"`
 	// LastError 最近一次抓取失败的错误摘要；成功抓取后置为 nil。
-	LastError           *string    `json:"last_error"`
+	LastError *string `json:"last_error"`
 	// CreatedBy 创建该订阅的用户 ID（后台轮询按此用户实时权限执行）。
-	CreatedBy           uuid.UUID  `json:"created_by"`
+	CreatedBy uuid.UUID `json:"created_by"`
 	// CreatedAt 订阅创建时间。
-	CreatedAt           time.Time  `json:"created_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // FeedEntry 描述解析出的单条 RSS/Atom 条目。
 type FeedEntry struct {
 	// Hash 基于条目标识（GUID/ID/链接/标题）计算的 SHA-256 十六进制去重摘要。
-	Hash      string
+	Hash string
 	// Title 条目标题（缺省时回退为链接地址）。
-	Title     string
+	Title string
 	// Link 条目原文链接地址；缺失时为空字符串。
-	Link      string
+	Link string
 	// ContentMd 由 HTML 正文或摘要转换得到的 Markdown 内容。
 	ContentMd string
 }
@@ -90,15 +90,15 @@ type xmlRSS struct {
 		// Items channel 下的 item 条目列表。
 		Items []struct {
 			// Title 条目标题元素。
-			Title       string `xml:"title"`
+			Title string `xml:"title"`
 			// Link 条目链接元素。
-			Link        string `xml:"link"`
+			Link string `xml:"link"`
 			// GUID 条目全局唯一标识元素。
-			GUID        string `xml:"guid"`
+			GUID string `xml:"guid"`
 			// Description 条目简要描述或 HTML 摘要元素。
 			Description string `xml:"description"`
 			// Content RSS content:encoded 扩展命名空间中的完整 HTML 正文。
-			Content     string `xml:"http://purl.org/rss/1.0/modules/content/ encoded"`
+			Content string `xml:"http://purl.org/rss/1.0/modules/content/ encoded"`
 		} `xml:"item"`
 	} `xml:"channel"`
 }
@@ -108,19 +108,19 @@ type xmlAtom struct {
 	// Entries Atom 文档根下的 entry 条目列表。
 	Entries []struct {
 		// ID 条目唯一标识元素。
-		ID      string `xml:"id"`
+		ID string `xml:"id"`
 		// Title 条目标题元素。
-		Title   string `xml:"title"`
+		Title string `xml:"title"`
 		// Summary 条目摘要元素。
 		Summary string `xml:"summary"`
 		// Content 条目完整正文元素。
 		Content string `xml:"content"`
 		// Links 条目关联链接集合，通过 rel 属性区分主链接。
-		Links   []struct {
+		Links []struct {
 			// Href 链接目标地址属性。
 			Href string `xml:"href,attr"`
 			// Rel 链接关系属性（如空字符串或 alternate）。
-			Rel  string `xml:"rel,attr"`
+			Rel string `xml:"rel,attr"`
 		} `xml:"link"`
 	} `xml:"entry"`
 }
@@ -254,13 +254,13 @@ func minInt(a, b int) int {
 // Service 管理外部 RSS/Atom 订阅与后台定时抓取（全程走 SSRF 防护客户端）。
 type Service struct {
 	// rt 运行时依赖，提供数据库连接池与就绪状态。
-	rt     *runtime.Runtime
+	rt *runtime.Runtime
 	// spaces 空间服务，用于校验订阅所在空间的访问、写入与管理权限。
 	spaces *space.Service
 	// docs 文档服务，用于在 target_kind 为 doc_draft 时创建博客文档。
-	docs   *doc.Service
+	docs *doc.Service
 	// inbox 收件箱服务，用于在 target_kind 为 inbox 时投递条目。
-	inbox  *inbox.Service
+	inbox *inbox.Service
 }
 
 // NewService 创建 RSS 订阅业务服务实例。
@@ -304,13 +304,13 @@ func (s *Service) List(ctx context.Context, actor space.Actor, spaceID uuid.UUID
 // CreateInput 定义新增 RSS/Atom 订阅的请求参数。
 type CreateInput struct {
 	// Name 订阅名称（去除空白后必填）。
-	Name                string `json:"name"`
+	Name string `json:"name"`
 	// FeedURL 订阅源 URL（须通过公网地址校验）。
-	FeedURL             string `json:"feed_url"`
+	FeedURL string `json:"feed_url"`
 	// TargetKind 入库目标类型：doc_draft（默认）或 inbox。
-	TargetKind          string `json:"target_kind"`
+	TargetKind string `json:"target_kind"`
 	// PollIntervalMinutes 轮询间隔分钟数（小于 15 时自动回退为 180）。
-	PollIntervalMinutes int    `json:"poll_interval_minutes"`
+	PollIntervalMinutes int `json:"poll_interval_minutes"`
 }
 
 // Create 在指定空间下创建一条新的 RSS/Atom 订阅。
@@ -360,13 +360,13 @@ func (s *Service) Create(ctx context.Context, actor space.Actor, spaceID uuid.UU
 // UpdateInput 定义更新 RSS/Atom 订阅的可选字段（nil 表示保持原值不变）。
 type UpdateInput struct {
 	// Name 可选的新订阅名称；非 nil 且去除空白后非空时生效。
-	Name                *string `json:"name"`
+	Name *string `json:"name"`
 	// TargetKind 可选的新目标类型；仅 doc_draft 或 inbox 合法值生效。
-	TargetKind          *string `json:"target_kind"`
+	TargetKind *string `json:"target_kind"`
 	// PollIntervalMinutes 可选的新轮询间隔（分钟）；仅不小于 15 时生效。
-	PollIntervalMinutes *int    `json:"poll_interval_minutes"`
+	PollIntervalMinutes *int `json:"poll_interval_minutes"`
 	// Enabled 可选的启用开关状态。
-	Enabled             *bool   `json:"enabled"`
+	Enabled *bool `json:"enabled"`
 }
 
 // Update 修改已有 RSS/Atom 订阅的配置项。
@@ -669,13 +669,13 @@ func scanSub(row scanner) (Subscription, error) {
 // Handler 暴露 RSS 订阅管理与手动触发抓取的 HTTP 接口。
 type Handler struct {
 	// svc RSS 订阅业务服务。
-	svc   *Service
+	svc *Service
 	// audit 可选的审计日志服务，用于记录创建与删除事件。
 	audit *audit.Service
 }
 
 // NewHandler 创建 RSS HTTP 处理器实例。
-func NewHandler(svc *Service) *Handler         { return &Handler{svc: svc} }
+func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
 // SetAudit 注入可选的审计日志服务。
 func (h *Handler) SetAudit(svc *audit.Service) { h.audit = svc }
@@ -704,8 +704,29 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	// 按请求语言翻译落库的最近错误摘要后再返回。
+	localizeSubscriptions(r, items)
 	// 返回 HTTP 200 与订阅数组。
 	httpx.Data(w, http.StatusOK, items)
+}
+
+// localizeSubscriptions 按请求语言翻译订阅列表中的 last_error。
+func localizeSubscriptions(r *http.Request, items []Subscription) {
+	for i := range items {
+		if items[i].LastError != nil {
+			translated := httpx.TranslateUserMessage(r, *items[i].LastError)
+			items[i].LastError = &translated
+		}
+	}
+}
+
+// localizeSubscription 按请求语言翻译单条订阅的 last_error。
+func localizeSubscription(r *http.Request, sub Subscription) Subscription {
+	if sub.LastError != nil {
+		translated := httpx.TranslateUserMessage(r, *sub.LastError)
+		sub.LastError = &translated
+	}
+	return sub
 }
 
 // Create 处理在空间下新增 RSS 订阅的 HTTP 请求并记录审计日志。
@@ -742,7 +763,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		Summary:      "新增 RSS 订阅 " + sub.Name,
 	})
 	// 返回 HTTP 201 及新创建的订阅对象。
-	httpx.Data(w, http.StatusCreated, sub)
+	httpx.Data(w, http.StatusCreated, localizeSubscription(r, sub))
 }
 
 // Update 处理更新指定 RSS 订阅配置的 HTTP 请求。
@@ -769,7 +790,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 返回 HTTP 200 与更新后的订阅对象。
-	httpx.Data(w, http.StatusOK, sub)
+	httpx.Data(w, http.StatusOK, localizeSubscription(r, sub))
 }
 
 // Delete 处理删除指定 RSS 订阅的 HTTP 请求并记录审计日志。

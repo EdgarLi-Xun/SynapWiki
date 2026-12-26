@@ -1,3 +1,4 @@
+// 本文件测试鉴权中间件。
 package middleware
 
 import (
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestRequireJWTRejectsMissingToken 验证 Require JWT Rejects Missing Token。
 func TestRequireJWTRejectsMissingToken(t *testing.T) {
 	handler := RequireJWT("0123456789abcdef0123456789abcdef")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -22,6 +24,7 @@ func TestRequireJWTRejectsMissingToken(t *testing.T) {
 	}
 }
 
+// TestRequireJWTAcceptsBearerToken 验证 Require JWT Accepts Bearer Token。
 func TestRequireJWTAcceptsBearerToken(t *testing.T) {
 	secret := "0123456789abcdef0123456789abcdef"
 	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, tokenClaims{

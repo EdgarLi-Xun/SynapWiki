@@ -1,3 +1,4 @@
+// 本文件测试个人访问令牌。
 package pat
 
 import (
@@ -7,6 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestGenerateTokenAndScopes 验证 Generate Token And Scopes。
 func TestGenerateTokenAndScopes(t *testing.T) {
 	raw, prefix, hash, err := GenerateToken()
 	if err != nil {
@@ -35,6 +37,7 @@ func TestGenerateTokenAndScopes(t *testing.T) {
 	}
 }
 
+// TestPrincipalIntersectSpaces 验证 Principal Intersect Spaces。
 func TestPrincipalIntersectSpaces(t *testing.T) {
 	s1 := uuid.New()
 	s2 := uuid.New()

@@ -46,6 +46,8 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 		// 终止响应处理。
 		return
 	}
+	// 按请求语言翻译降级原因后再返回检索结果。
+	res.DegradeReason = httpx.TranslateUserMessage(r, res.DegradeReason)
 	// 返回 HTTP 200 及检索结果负载。
 	httpx.Data(w, http.StatusOK, res)
 }

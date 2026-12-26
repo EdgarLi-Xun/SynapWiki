@@ -175,6 +175,7 @@ func truncateRunes(s string, max int) string {
 	return truncateRunesForLocale(s, max, httpx.LocaleZH)
 }
 
+// truncateRunesForLocale 按 Unicode 字符数截断长文本，并按语言附加截断提示尾注。
 func truncateRunesForLocale(s string, max int, locale string) string {
 	// 转换为 rune 切片以避免截断多字节 UTF-8 字符。
 	r := []rune(s)

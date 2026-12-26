@@ -1,3 +1,4 @@
+// 本文件测试个人资料与头像。
 package auth
 
 import (
@@ -19,6 +20,7 @@ import (
 
 func strPtr(s string) *string { return &s }
 
+// TestValidateProfileUpdate 验证 Validate Profile Update。
 func TestValidateProfileUpdate(t *testing.T) {
 	tooLongName := strings.Repeat("名", 81)
 	if _, _, _, err := ValidateProfileUpdate(UpdateProfileInput{}); err != ErrInvalidProfile {
@@ -59,6 +61,7 @@ func TestValidateProfileUpdate(t *testing.T) {
 	}
 }
 
+// TestValidatePasswordChange 验证 Validate Password Change。
 func TestValidatePasswordChange(t *testing.T) {
 	if err := ValidatePasswordChange("", "new-pass-123"); err != ErrInvalidPassword {
 		t.Fatalf("empty current err = %v", err)
@@ -77,6 +80,7 @@ func TestValidatePasswordChange(t *testing.T) {
 	}
 }
 
+// TestAvatarURLExtraction 验证 Avatar URL Extraction。
 func TestAvatarURLExtraction(t *testing.T) {
 	uid := uuid.MustParse("11111111-1111-1111-1111-111111111111")
 	otherID := uuid.MustParse("22222222-2222-2222-2222-222222222222")
@@ -103,6 +107,7 @@ func TestAvatarURLExtraction(t *testing.T) {
 	}
 }
 
+// TestToPublicUserIncludesAvatarURL 验证 To Public User Includes Avatar URL。
 func TestToPublicUserIncludesAvatarURL(t *testing.T) {
 	u := dbgen.User{
 		ID:          uuid.MustParse("11111111-1111-1111-1111-111111111111"),
@@ -124,6 +129,7 @@ func TestToPublicUserIncludesAvatarURL(t *testing.T) {
 	}
 }
 
+// TestUploadAvatarRejectsEmptyAndOversized 验证 Upload Avatar Rejects Empty And Oversized。
 func TestUploadAvatarRejectsEmptyAndOversized(t *testing.T) {
 	store, err := storage.NewLocalDisk(t.TempDir())
 	if err != nil {

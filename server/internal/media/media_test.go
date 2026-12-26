@@ -1,3 +1,4 @@
+// 本文件测试附件 OCR。
 package media
 
 import (
@@ -11,6 +12,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
 )
 
+// TestCallVisionSendsDataURIAndBearer 验证 Call Vision Sends Data URI And Bearer。
 func TestCallVisionSendsDataURIAndBearer(t *testing.T) {
 	var gotAuth string
 	var gotBody string

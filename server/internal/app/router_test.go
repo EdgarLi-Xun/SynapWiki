@@ -1,3 +1,4 @@
+// 本文件测试HTTP 路由鉴权、初始化状态与健康检查。
 package app
 
 import (
@@ -102,6 +103,7 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 	}), rt
 }
 
+// TestHealthz 验证 Healthz。
 func TestHealthz(t *testing.T) {
 	router, _ := testRouter(t)
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
@@ -122,6 +124,7 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
+// TestSetupStatusBootstrap 验证 Setup Status Bootstrap。
 func TestSetupStatusBootstrap(t *testing.T) {
 	router, _ := testRouter(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/setup/status", nil)
@@ -142,6 +145,7 @@ func TestSetupStatusBootstrap(t *testing.T) {
 	}
 }
 
+// TestSetupStatusReflectsDisableRegistrationEnv 验证 Setup Status Reflects Disable Registration Env。
 func TestSetupStatusReflectsDisableRegistrationEnv(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Config{
@@ -170,6 +174,7 @@ func TestSetupStatusReflectsDisableRegistrationEnv(t *testing.T) {
 	}
 }
 
+// TestSetupDBLockedAfterReady 验证 Setup DB Locked After Ready。
 func TestSetupDBLockedAfterReady(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()
@@ -182,6 +187,7 @@ func TestSetupDBLockedAfterReady(t *testing.T) {
 	}
 }
 
+// TestLoginRequiresRuntimeReady 验证 Login Requires Runtime Ready。
 func TestLoginRequiresRuntimeReady(t *testing.T) {
 	router, _ := testRouter(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"a","password":"b"}`))
@@ -192,6 +198,7 @@ func TestLoginRequiresRuntimeReady(t *testing.T) {
 	}
 }
 
+// TestMCPRequiresPAT 验证 MCP Requires PAT。
 func TestMCPRequiresPAT(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()
@@ -203,6 +210,7 @@ func TestMCPRequiresPAT(t *testing.T) {
 	}
 }
 
+// TestBackupsRequireAdmin 验证 Backups Require Admin。
 func TestBackupsRequireAdmin(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()
@@ -219,6 +227,7 @@ func TestBackupsRequireAdmin(t *testing.T) {
 	}
 }
 
+// TestModelsWriteRequiresAdmin 验证 Models Write Requires Admin。
 func TestModelsWriteRequiresAdmin(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()
@@ -235,6 +244,7 @@ func TestModelsWriteRequiresAdmin(t *testing.T) {
 	}
 }
 
+// TestRoadmapImportRoutesRequireAuth 验证 Roadmap Import Routes Require Auth。
 func TestRoadmapImportRoutesRequireAuth(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()
@@ -251,6 +261,7 @@ func TestRoadmapImportRoutesRequireAuth(t *testing.T) {
 	}
 }
 
+// TestUsersAndInvitesRoutesRequireAdmin 验证 Users And Invites Routes Require Admin。
 func TestUsersAndInvitesRoutesRequireAdmin(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()
@@ -295,6 +306,7 @@ func TestUsersAndInvitesRoutesRequireAdmin(t *testing.T) {
 	}
 }
 
+// TestSelfProfileRoutesRequireAuth 验证 Self Profile Routes Require Auth。
 func TestSelfProfileRoutesRequireAuth(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()
@@ -319,6 +331,7 @@ func TestSelfProfileRoutesRequireAuth(t *testing.T) {
 	}
 }
 
+// TestSpaceMemberRoutesRequireAuthAndRejectInvalidInviteInput 验证 Space Member Routes Require Auth And Reject Invalid Invite Input。
 func TestSpaceMemberRoutesRequireAuthAndRejectInvalidInviteInput(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()
@@ -361,6 +374,7 @@ func TestSpaceMemberRoutesRequireAuthAndRejectInvalidInviteInput(t *testing.T) {
 	}
 }
 
+// TestAuditLogRoutesRequireAdmin 验证 Audit Log Routes Require Admin。
 func TestAuditLogRoutesRequireAdmin(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()
@@ -390,6 +404,7 @@ func TestAuditLogRoutesRequireAdmin(t *testing.T) {
 	}
 }
 
+// TestRecovererAndRequestLoggerLevels 验证 Recoverer And Request Logger Levels。
 func TestRecovererAndRequestLoggerLevels(t *testing.T) {
 	prev := slog.Default()
 	defer slog.SetDefault(prev)
@@ -430,6 +445,7 @@ func TestRecovererAndRequestLoggerLevels(t *testing.T) {
 	}
 }
 
+// TestNewCRUDAndSecurityRoutes 验证 New CRUD And Security Routes。
 func TestNewCRUDAndSecurityRoutes(t *testing.T) {
 	router, rt := testRouter(t)
 	rt.MarkReadyForTest()

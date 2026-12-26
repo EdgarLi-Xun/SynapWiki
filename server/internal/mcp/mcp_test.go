@@ -1,3 +1,4 @@
+// 本文件测试MCP 服务端。
 package mcp
 
 import (
@@ -12,6 +13,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/pat"
 )
 
+// TestMCPRequiresBearerAndMethod 验证 MCP Requires Bearer And Method。
 func TestMCPRequiresBearerAndMethod(t *testing.T) {
 	h := NewHandler(pat.NewService(nil, nil), nil, nil, nil)
 
@@ -30,6 +32,7 @@ func TestMCPRequiresBearerAndMethod(t *testing.T) {
 	}
 }
 
+// TestMCPInitializeAndToolsList 验证 MCP Initialize And Tools List。
 func TestMCPInitializeAndToolsList(t *testing.T) {
 	h := NewHandler(nil, nil, nil, nil)
 	p := pat.Principal{UserID: uuid.New(), Role: "member", Scopes: []string{"read"}}
@@ -56,6 +59,7 @@ func TestMCPInitializeAndToolsList(t *testing.T) {
 	}
 }
 
+// TestMCPRespectsAllowedSpacesBeforeQuery 验证 MCP Respects Allowed Spaces Before Query。
 func TestMCPRespectsAllowedSpacesBeforeQuery(t *testing.T) {
 	h := NewHandler(nil, nil, nil, nil)
 	allowed := uuid.New()
@@ -73,6 +77,7 @@ func TestMCPRespectsAllowedSpacesBeforeQuery(t *testing.T) {
 	}
 }
 
+// TestMCPWriteToolsRequireScopes 验证 MCP Write Tools Require Scopes。
 func TestMCPWriteToolsRequireScopes(t *testing.T) {
 	h := NewHandler(nil, nil, nil, nil)
 	readOnly := pat.Principal{UserID: uuid.New(), Role: "member", Scopes: []string{"read", "mcp"}}

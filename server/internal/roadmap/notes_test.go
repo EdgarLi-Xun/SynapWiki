@@ -1,3 +1,4 @@
+// 本文件测试路线图笔记与同步。
 package roadmap
 
 import (
@@ -9,6 +10,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/security"
 )
 
+// TestNoteValidatorsAndTags 验证 Note Validators And Tags。
 func TestNoteValidatorsAndTags(t *testing.T) {
 	if !isValidNoteVisibility("private") || !isValidNoteVisibility("roadmap") {
 		t.Fatal("expected private and roadmap visibilities valid")
@@ -42,6 +44,7 @@ func TestNoteValidatorsAndTags(t *testing.T) {
 	}
 }
 
+// TestBuildInboxPayload 验证 Build Inbox Payload。
 func TestBuildInboxPayload(t *testing.T) {
 	if got := BuildInboxPayload("标题", "正文内容"); got != "# 标题\n\n正文内容" {
 		t.Fatalf("unexpected payload: %q", got)
@@ -57,6 +60,7 @@ func TestBuildInboxPayload(t *testing.T) {
 	}
 }
 
+// TestComputeSyncState 验证 Compute Sync State。
 func TestComputeSyncState(t *testing.T) {
 	h1 := ComputeNoteHash("v1")
 	h2 := ComputeNoteHash("v2")
@@ -82,6 +86,7 @@ func TestComputeSyncState(t *testing.T) {
 	}
 }
 
+// TestBuildCheckinNoteDraft 验证 Build Checkin Note Draft。
 func TestBuildCheckinNoteDraft(t *testing.T) {
 	title, content := BuildCheckinNoteDraft("Go 进阶", "Context 原理", "2026-12-25", 60, []string{"https://github.com/org/repo", "  "}, "掌握取消传播")
 	if title != "Context 原理 · 2026-12-25" {
@@ -102,6 +107,7 @@ func TestBuildCheckinNoteDraft(t *testing.T) {
 	}
 }
 
+// TestSyncErrorMapping 验证 Sync Error Mapping。
 func TestSyncErrorMapping(t *testing.T) {
 	scanErr := &doc.SecretScanError{Result: security.ScanResult{State: "warning"}}
 	if syncErrorCode(scanErr) != "SECRET_DETECTED" || !strings.Contains(syncErrorMessage(scanErr), "敏感凭证") {

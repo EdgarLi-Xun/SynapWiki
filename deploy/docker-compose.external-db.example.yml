@@ -1,3 +1,4 @@
+# 外接已有数据库示例：只启动应用容器，数据库连接可走环境变量或 /setup 向导。
 # Example: connect SynapWiki to an existing PostgreSQL 17 + pgvector instance.
 # Leave DATABASE_URL unset to configure the database via the /setup web wizard instead.
 services:

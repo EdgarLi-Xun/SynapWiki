@@ -1,3 +1,4 @@
+/** 前端 Tailwind 配置：扫描页面与源码，并将设计令牌映射为语义色。 */
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{vue,ts}'],

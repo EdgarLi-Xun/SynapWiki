@@ -1,3 +1,4 @@
+// 本文件测试批量导出。
 package exporter
 
 import (
@@ -5,6 +6,7 @@ import (
 	"testing"
 )
 
+// TestUniqueZipNameAndRenderHTML 验证 Unique Zip Name And Render HTML。
 func TestUniqueZipNameAndRenderHTML(t *testing.T) {
 	used := map[string]int{}
 	if a := uniqueZipName(used, "a/b", "md"); a != "a_b.md" {

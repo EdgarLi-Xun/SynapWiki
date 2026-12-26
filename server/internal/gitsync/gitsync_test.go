@@ -1,3 +1,4 @@
+// 本文件测试Git 自动同步。
 package gitsync
 
 import (
@@ -9,6 +10,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/platform/crypto"
 )
 
+// TestWebhookVerification 验证 Webhook Verification。
 func TestWebhookVerification(t *testing.T) {
 	secret := "test-webhook-secret"
 	body := []byte(`{"ref":"refs/heads/main"}`)

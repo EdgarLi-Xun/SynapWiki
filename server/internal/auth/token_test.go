@@ -1,3 +1,4 @@
+// 本文件测试JWT 签发与解析。
 package auth
 
 import (
@@ -5,6 +6,7 @@ import (
 	"time"
 )
 
+// TestIssueAndParseToken 验证 Issue And Parse Token。
 func TestIssueAndParseToken(t *testing.T) {
 	secret := "0123456789abcdef0123456789abcdef"
 	raw, err := IssueToken(secret, "user-1", "admin", TokenTypeAccess, time.Minute)
@@ -23,6 +25,7 @@ func TestIssueAndParseToken(t *testing.T) {
 	}
 }
 
+// TestParseExpiredToken 验证 Parse Expired Token。
 func TestParseExpiredToken(t *testing.T) {
 	secret := "0123456789abcdef0123456789abcdef"
 	raw, err := IssueToken(secret, "user-1", "member", TokenTypeAccess, -time.Minute)

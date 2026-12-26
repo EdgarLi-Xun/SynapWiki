@@ -1,3 +1,4 @@
+// 本文件测试文档需求与知识洞察。
 package docrequest
 
 import (
@@ -7,6 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestToggleUpvote 验证 Toggle Upvote。
 func TestToggleUpvote(t *testing.T) {
 	u1, u2 := uuid.New(), uuid.New()
 	list := ToggleUpvote(nil, u1)
@@ -23,6 +25,7 @@ func TestToggleUpvote(t *testing.T) {
 	}
 }
 
+// TestExtractHotTerms 验证 Extract Hot Terms。
 func TestExtractHotTerms(t *testing.T) {
 	terms := extractHotTerms([]string{
 		"怎么解决 ERR_CONN_RESET 报错",
@@ -37,6 +40,7 @@ func TestExtractHotTerms(t *testing.T) {
 	}
 }
 
+// TestFormatWeeklyDigestText 验证 Format Weekly Digest Text。
 func TestFormatWeeklyDigestText(t *testing.T) {
 	text := FormatWeeklyDigestText(WeeklyDigest{
 		SpaceName:      "Backend",

@@ -114,6 +114,8 @@ func (h *Handler) ListMessages(w http.ResponseWriter, r *http.Request) {
 		writeQAErr(w, r, err)
 		return
 	}
+	// 按请求语言翻译历史消息里落库的降级原因。
+	localizeMessageTraces(r, items)
 	// 以 200 状态码返回消息历史列表。
 	httpx.Data(w, http.StatusOK, items)
 }
@@ -258,6 +260,8 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 	// 预先序列化调试轨迹与引用列表以便落库。
 	traceBytes, _ := json.Marshal(res.Trace)
 	citBytes, _ := json.Marshal(citations)
+	trace := res.Trace
+	trace.DegradeReason = httpx.TranslateUserMessage(r, trace.DegradeReason)
 
 	// 推送初始 meta 元信息事件。
 	writeSSE(w, flusher, "meta", map[string]any{
@@ -268,8 +272,8 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 		"used_general_fallback": len(citations) == 0 && input.AllowGeneralFallback,
 		"has_stale":             res.HasStale,
 		"degraded":              res.Degraded,
-		"degrade_reason":        res.DegradeReason,
-		"debug_trace":           res.Trace,
+		"degrade_reason":        httpx.TranslateUserMessage(r, res.DegradeReason),
+		"debug_trace":           trace,
 	})
 	// 推送引用列表事件。
 	writeSSE(w, flusher, "citations", citations)
@@ -315,9 +319,9 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 				"used_general_fallback": len(citations) == 0 && input.AllowGeneralFallback,
 				"has_stale":             res.HasStale,
 				"degraded":              res.Degraded,
-				"degrade_reason":        res.DegradeReason,
+				"degrade_reason":        httpx.TranslateUserMessage(r, res.DegradeReason),
 				"redacted_count":        redactedCount,
-				"debug_trace":           res.Trace,
+				"debug_trace":           trace,
 			})
 		}
 	}
@@ -572,6 +576,27 @@ func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload
 	// 按 event / data 双换行帧格式写入响应并立即刷新缓冲区。
 	_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(raw))
 	flusher.Flush()
+}
+
+// localizeMessageTraces 按请求语言翻译历史消息调试轨迹中的降级原因。
+func localizeMessageTraces(r *http.Request, items []MessageView) {
+	for i := range items {
+		if len(items[i].DebugTrace) == 0 {
+			continue
+		}
+		var trace retriever.DebugTrace
+		if err := json.Unmarshal(items[i].DebugTrace, &trace); err != nil {
+			continue
+		}
+		translated := httpx.TranslateUserMessage(r, trace.DegradeReason)
+		if translated == trace.DegradeReason {
+			continue
+		}
+		trace.DegradeReason = translated
+		if raw, err := json.Marshal(trace); err == nil {
+			items[i].DebugTrace = raw
+		}
+	}
 }
 
 // writeQAErr 将问答领域错误映射为对应的 HTTP 状态码与标准错误响应。

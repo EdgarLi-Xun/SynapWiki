@@ -1781,6 +1781,7 @@ func syncErrorMessage(err error) string {
 	}
 }
 
+// syncErrorMessageENByCode 将同步错误码映射为面向用户的英文提示文案。
 func syncErrorMessageENByCode(code string) string {
 	switch code {
 	case "SECRET_SCAN_BLOCKED":

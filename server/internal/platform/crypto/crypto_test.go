@@ -1,7 +1,9 @@
+// 本文件测试加密、摘要与密码哈希。
 package crypto
 
 import "testing"
 
+// TestHashAndVerifyPassword 验证 Hash And Verify Password。
 func TestHashAndVerifyPassword(t *testing.T) {
 	hash, err := HashPassword("correct-horse")
 	if err != nil {
@@ -15,6 +17,7 @@ func TestHashAndVerifyPassword(t *testing.T) {
 	}
 }
 
+// TestAESGCMRoundTrip 验证 AESGCM Round Trip。
 func TestAESGCMRoundTrip(t *testing.T) {
 	key := make([]byte, 32)
 	for i := range key {

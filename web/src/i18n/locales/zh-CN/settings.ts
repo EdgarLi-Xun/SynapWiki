@@ -1,12 +1,18 @@
+/**
+ * 简体中文设置页文案：模型、令牌、评测、团队、用户、备份、安全、审计、同步与外观。
+ */
 export default {
   title: '系统设置',
+  // 导航文案
   nav: {
+    // 导航分组名称
     groups: {
       ai: 'AI 与接入',
       spaces: '空间与权限',
       governance: '数据与治理',
       preferences: '偏好与统计',
     },
+    // 导航项名称
     items: {
       models: '模型管理',
       tokens: 'PAT 与 MCP',
@@ -22,78 +28,100 @@ export default {
       usage: '用量与外观',
     },
   },
+  // 角色名称
   roles: {
     admin: '管理员',
     member: '成员',
     viewer: '访客',
   },
+  // 空间类型名称
   spaceTypes: {
     personal: '个人',
     team: '团队',
   },
+  // common 分组文案
   common: {
     copiedClipboard: '已复制到剪贴板',
   },
+  // 模型管理文案
   models: {
     title: '模型管理',
     subtitle: '单条模型可同时启用 Chat / Embedding / Rerank / VLM，并按能力独立指定默认模型。API Key 使用 AES-256-GCM 加密存储且永不回显明文。',
     addModel: '新增模型',
     readOnlyHint: '当前为只读视图，仅管理员可新增、编辑、删除或探活模型。',
     slotsAria: '默认能力槽位总览',
+    // slotCount：含插值或特殊占位，翻译时需保留花括号内容
     slotCount: '{count} 个',
     slotUnconfigured: '未配置',
     slotAutoSelected: '自动选用',
     listLabel: '模型列表：',
+    // allCount：含插值或特殊占位，翻译时需保留花括号内容
     allCount: '全部 ({count})',
     emptyAll: '暂无模型配置。点击「新增模型」快速接入。',
+    // emptyFiltered：含插值或特殊占位，翻译时需保留花括号内容
     emptyFiltered: '暂无支持 {type} 的模型。可点击「新增模型」添加，或在已有模型卡片点击「编辑」勾选启用。',
     local: '本地',
     cloud: '云端',
     testConnection: '测试连通',
-    hasApiKey: '已存 API Key',
-    noApiKey: '无 API Key',
+    hasApiKey: '已存 API 密钥',
+    noApiKey: '无 API 密钥',
+    // dimension：含插值或特殊占位，翻译时需保留花括号内容
     dimension: '维度 {dim}',
     defaultTag: '默认',
+    // unsetDefaultTitle：含插值或特殊占位，翻译时需保留花括号内容
     unsetDefaultTitle: '点击取消 {type} 默认',
+    // setDefaultTitle：含插值或特殊占位，翻译时需保留花括号内容
     setDefaultTitle: '点击设为 {type} 默认',
     badgeHint: '点击能力徽章可切换默认',
+    // probeOk：含插值或特殊占位，翻译时需保留花括号内容
     probeOk: '探活成功 · 延迟 {ms} ms',
+    // probeDetectedDim：含插值或特殊占位，翻译时需保留花括号内容
     probeDetectedDim: '实测维度 {dim}',
     probeFailed: '探活失败',
+    // types 分组文案
     types: {
+      // chat 分组文案
       chat: {
         label: 'Chat 对话',
         desc: '流式问答与写作辅助',
         formDesc: '流式问答与写作',
       },
+      // embedding 分组文案
       embedding: {
         label: 'Embedding 向量',
         desc: '文档分块向量化检索',
         formDesc: '分块向量化检索',
       },
+      // rerank 分组文案
       rerank: {
         label: 'Rerank 重排',
         desc: '可选，混合检索精排',
         formDesc: '混合检索精排',
       },
+      // vlm 分组文案
       vlm: {
         label: 'VLM 视觉',
         desc: '可选，截图 OCR 与架构识别',
         formDesc: 'OCR 与架构识别',
       },
     },
+    // routes 分组文案
     routes: {
       title: '按任务场景路由与降级链（可选）',
+      // primaryPrefix：含插值或特殊占位，翻译时需保留花括号内容
       primaryPrefix: '主：{name}',
       fallbackNone: '备：无降级',
+      // fallbackPrefix：含插值或特殊占位，翻译时需保留花括号内容
       fallbackPrefix: '备：{name}',
       saveBtn: '保存路由',
+      // summary：含插值或特殊占位，翻译时需保留花括号内容
       summary: '主 {primary} → 备 {fallback}',
       empty: '未配置自定义路由，默认使用各能力的默认模型。',
       selectPrimaryErr: '请选择主模型',
       savedNotice: '模型路由规则已保存',
       saveFailed: '保存模型路由失败',
       deleteFailed: '删除路由失败',
+      // tasks 分组文案
       tasks: {
         chat: 'Chat 问答',
         deep_synthesis: '深度研究 Synthesis',
@@ -103,22 +131,31 @@ export default {
         rerank: 'Rerank 重排',
       },
     },
+    // notices 分组文案
     notices: {
       loadFailed: '加载模型配置失败',
       created: '模型配置已创建',
+      // createdReindex：含插值或特殊占位，翻译时需保留花括号内容
       createdReindex: '模型配置已创建，默认 Embedding 已变更，已入队重建 {count} 篇文档向量',
       updated: '模型配置已更新',
+      // updatedReindex：含插值或特殊占位，翻译时需保留花括号内容
       updatedReindex: '模型配置已更新，默认 Embedding 已变更，已入队重建 {count} 篇文档向量',
       saveFailed: '保存模型配置失败',
+      // setDefault：含插值或特殊占位，翻译时需保留花括号内容
       setDefault: '已将「{name}」设为 {type} 默认模型',
+      // unsetDefault：含插值或特殊占位，翻译时需保留花括号内容
       unsetDefault: '已取消「{name}」的 {type} 默认标记',
+      // defaultReindex：含插值或特殊占位，翻译时需保留花括号内容
       defaultReindex: '{base}，已入队重建 {count} 篇文档向量',
       toggleDefaultFailed: '切换默认模型失败',
       deleteTitle: '删除模型配置',
+      // deleteMsgSingle：含插值或特殊占位，翻译时需保留花括号内容
       deleteMsgSingle: '确认删除模型「{name}」？',
+      // deleteMsgMulti：含插值或特殊占位，翻译时需保留花括号内容
       deleteMsgMulti: '确认删除模型「{name}」？该配置同时用于 {types}，删除后将从所有关联类型移除。',
       deleteFailed: '删除模型失败',
     },
+    // form 分组文案
     form: {
       createTitle: '新增模型',
       editTitle: '编辑模型配置',
@@ -128,6 +165,7 @@ export default {
       enableType: '启用此类型',
       setDefault: '设为默认',
       minOneType: '至少需要保留 1 种支持类型',
+      // multiTypeHint：含插值或特殊占位，翻译时需保留花括号内容
       multiTypeHint: '已启用 {count} 种能力，将共用下方 Base URL 与模型标识；请确认上游同一模型 ID 支持所选协议。',
       displayName: '显示名称',
       displayNamePlaceholder: '例如：本地 Ollama bge-m3',
@@ -148,6 +186,7 @@ export default {
       saveConfig: '保存配置',
     },
   },
+  // tokens 分组文案
   tokens: {
     title: 'PAT 访问令牌',
     subtitlePrefix: '用于 Cursor、Claude Code 等客户端接入 Streamable HTTP',
@@ -168,6 +207,7 @@ export default {
     generateBtn: '生成令牌',
     generating: '生成中…',
     empty: '暂无访问令牌。',
+    // limitedSpaces：含插值或特殊占位，翻译时需保留花括号内容
     limitedSpaces: '{count} 个限定空间',
     allSpaces: '全部可访问空间',
     neverUsed: '未使用',
@@ -181,13 +221,16 @@ export default {
     createFailed: '创建访问令牌失败',
     createdNotice: '令牌已创建，请立即复制保存完整明文（关闭后将不再显示）。',
     revokeTitle: '吊销访问令牌',
+    // revokeMessage：含插值或特殊占位，翻译时需保留花括号内容
     revokeMessage: '确认吊销令牌「{name}」？',
     revokeDetail: '吊销后关联 MCP 客户端将立即失效。',
     revokeConfirm: '确认吊销',
     revokeFailed: '吊销失败',
   },
+  // rageval 分组文案
   rageval: {
     title: 'RAG 效果评测集',
+    // subtitle：含插值或特殊占位，翻译时需保留花括号内容
     subtitle: '维护标准测试问题与期望关键词/拒答标志，量化评估混合检索 Hit{\'@\'}K、MRR 与拒答准确率。',
     modeHybrid: 'hybrid 混合检索',
     modeLexical: 'lexical 纯词法',
@@ -207,18 +250,23 @@ export default {
     expectNoAnswerPill: '期望拒答',
     passed: '通过',
     failed: '未通过',
+    // matchedRank：含插值或特殊占位，翻译时需保留花括号内容
     matchedRank: '命中排名：{rank}',
     unmatched: '未命中',
+    // topDocs：含插值或特殊占位，翻译时需保留花括号内容
     topDocs: 'Top 文档：{titles}',
     loadFailed: '加载评测用例失败',
     createdNotice: '已添加 RAG 评测用例',
     createFailed: '新增评测用例失败',
     deleteTitle: '删除评测用例',
+    // deleteMessage：含插值或特殊占位，翻译时需保留花括号内容
     deleteMessage: '确认删除评测问题「{question}」？',
     deleteFailed: '删除失败',
+    // runDoneNotice：含插值或特殊占位，翻译时需保留花括号内容
     runDoneNotice: '评测完成：共 {total} 条，通过 {passed} 条',
     runFailed: '运行评测失败',
   },
+  // teams 分组文案
   teams: {
     title: '团队与空间管理',
     subtitle: '创建与配置团队共享空间并维护成员权限。个人私有空间严格隔离，仅本人可见且严禁添加他人。',
@@ -238,6 +286,7 @@ export default {
     saveSettingsBtn: '保存设置',
     teamSectionTitle: '团队共享空间',
     personalSectionTitle: '个人私有空间',
+    // spaceCount：含插值或特殊占位，翻译时需保留花括号内容
     spaceCount: '{count} 个',
     emptyTeam: '暂无可访问的团队共享空间。点击「新建团队空间」开始协作。',
     emptyPersonal: '暂无个人私有空间。',
@@ -247,6 +296,7 @@ export default {
     collapseMembers: '收起成员',
     manageMembers: '成员管理',
     membersTitle: '空间成员',
+    // membersCount：含插值或特殊占位，翻译时需保留花括号内容
     membersCount: '{count} 人',
     selectUserAria: '选择要添加的用户',
     allUsersJoined: '全部现有用户均已加入该空间。',
@@ -257,21 +307,25 @@ export default {
     loadingMembers: '正在加载成员…',
     emptyMembers: '暂无显式成员记录。',
     ownerTag: '拥有者',
+    // joinedAt：含插值或特殊占位，翻译时需保留花括号内容
     joinedAt: '加入于 {date}',
     changeRoleAria: '调整成员角色',
     isolatedTag: '仅本人可见 · 严禁添加成员',
+    // visibility 分组文案
     visibility: {
       private: '仅受邀成员',
       internal: '团队内可见',
       link: '链接可见',
       public: '公开访问',
     },
+    // visibilityCreate 分组文案
     visibilityCreate: {
       internal: '团队内可见（全部登录成员可读）',
       private: '仅受邀成员可见',
       link: '链接可见（工作台仍限成员）',
       public: '公开访问',
     },
+    // 知识视图名称
     views: {
       tech_doc: '技术文档',
       rfc: 'RFC',
@@ -279,37 +333,48 @@ export default {
       blog: '博客',
       roadmap: '路线图',
     },
+    // memberRoles 分组文案
     memberRoles: {
       admin: '空间管理员',
       editor: '编辑者',
       viewer: '只读访客',
     },
+    // notices 分组文案
     notices: {
       loadFailed: '加载空间列表失败',
       requiredNameSlug: '请填写空间名称与英文标识（slug）',
+      // created：含插值或特殊占位，翻译时需保留花括号内容
       created: '已创建团队空间「{name}」',
       createFailed: '创建团队空间失败',
       nameRequired: '空间名称不能为空',
+      // updated：含插值或特殊占位，翻译时需保留花括号内容
       updated: '已更新空间「{name}」设置',
       updateFailed: '更新空间设置失败',
       loadMembersFailed: '加载成员列表失败',
+      // memberAdded：含插值或特殊占位，翻译时需保留花括号内容
       memberAdded: '已添加成员到「{name}」',
       addMemberFailed: '添加成员失败',
+      // roleChanged：含插值或特殊占位，翻译时需保留花括号内容
       roleChanged: '已将「{name}」角色调整为{role}',
       changeRoleFailed: '更新成员角色失败',
       removeMemberTitle: '移除空间成员',
+      // removeMemberMsg：含插值或特殊占位，翻译时需保留花括号内容
       removeMemberMsg: '确认将「{displayName}（{\'@\'}{username}）」移出空间「{space}」？',
       removeMemberDetail: '移除后该成员将不再能访问仅成员可见的团队文档。',
       removeMemberConfirm: '确认移除',
+      // memberRemoved：含插值或特殊占位，翻译时需保留花括号内容
       memberRemoved: '已将「{name}」移出「{space}」',
       removeMemberFailed: '移除成员失败',
       deleteSpaceTitle: '删除团队空间',
+      // deleteSpaceMsg：含插值或特殊占位，翻译时需保留花括号内容
       deleteSpaceMsg: '确认永久删除团队空间「{name}（{slug}）」？',
       deleteSpaceDetail: '空间下全部文档、路线图、成员绑定与分享链接将被级联删除且无法恢复。',
+      // spaceDeleted：含插值或特殊占位，翻译时需保留花括号内容
       spaceDeleted: '已删除团队空间「{name}」',
       deleteSpaceFailed: '删除团队空间失败',
     },
   },
+  // users 分组文案
   users: {
     title: '用户与邀请管理',
     subtitle: '管理全局用户角色与注册邀请链接。全局角色变更立即落库，目标用户的访问令牌刷新后（默认 15 分钟内）完整生效。',
@@ -323,11 +388,13 @@ export default {
     policyDesc: '管理员可随时直接创建账号，并可在「禁止注册」「仅邀请注册」「允许自由注册」三种策略间切换。',
     lockedNoticePrefix: '当前部署已通过环境变量',
     lockedNoticeSuffix: '强制禁止注册，界面不可修改；如需调整请修改环境变量并重启服务。',
+    // registrationModes 分组文案
     registrationModes: {
       disabled: '已禁止注册',
       invite_only: '仅邀请注册',
       open: '允许自由注册',
     },
+    // modeCards 分组文案
     modeCards: {
       disabledTitle: '禁止注册（仅管理员创建）',
       disabledDesc: '关闭 /register 入口与注册接口；仍可提前生成邀请链接，开启后恢复可用。',
@@ -339,6 +406,7 @@ export default {
     createUserTitle: '直接创建用户',
     createUserDesc: '无需邀请码，创建后自动分配独立个人私有空间（仅本人可见，Admin 亦不可越权访问）。',
     emailLabel: '邮箱',
+    // emailPlaceholder：含插值或特殊占位，翻译时需保留花括号内容
     emailPlaceholder: 'alice{\'@\'}company.com',
     usernameLabel: '用户名',
     displayNameLabel: '显示名',
@@ -357,19 +425,23 @@ export default {
     expiry30d: '30 天',
     generateInviteBtn: '生成邀请链接',
     generatingInvite: '生成中…',
+    // generatedInviteHead：含插值或特殊占位，翻译时需保留花括号内容
     generatedInviteHead: '新生成的邀请（{role} · 有效期至 {expiresAt}）',
     copyInviteUrl: '复制链接',
     copyInviteCode: '复制邀请码',
     inviteLinkLabel: '邀请链接',
     inviteTokenLabel: '邀请码',
     inviteRecordsTitle: '邀请记录',
+    // inviteStatuses 分组文案
     inviteStatuses: {
       active: '有效',
       consumed: '已使用',
       expired: '已过期',
     },
     emptyInvites: '暂无符合条件的邀请记录。',
+    // inviteMeta：含插值或特殊占位，翻译时需保留花括号内容
     inviteMeta: '由 {creator} 创建于 {createdAt} · 过期时间 {expiresAt}',
+    // inviteConsumer：含插值或特殊占位，翻译时需保留花括号内容
     inviteConsumer: '使用人 {consumer}',
     revokeBtn: '撤销',
     usersListTitle: '系统用户',
@@ -377,13 +449,17 @@ export default {
     emptyUsers: '没有匹配的用户。',
     editDisplayNameAria: '修改显示名',
     selfBadge: '当前用户',
+    // userMeta：含插值或特殊占位，翻译时需保留花括号内容
     userMeta: '{email} · 注册于 {date}',
     resetPwdTitle: '重置密码并踢下线全部旧会话',
     resetPwdBtn: '重置密码',
     changeRoleAria: '修改全局角色',
+    // notices 分组文案
     notices: {
       loadFailed: '加载用户与邀请数据失败',
+      // copied：含插值或特殊占位，翻译时需保留花括号内容
       copied: '已复制{label}',
+      // copyFailed：含插值或特殊占位，翻译时需保留花括号内容
       copyFailed: '复制失败，请手动选中复制{label}',
       disableRegTitle: '切换为禁止注册',
       disableRegMsg: '确认关闭公开与邀请注册，仅保留管理员直接创建用户？',
@@ -397,35 +473,43 @@ export default {
       regOpen: '已切换为允许自由注册（默认角色：访客 viewer）',
       regInviteOnly: '已切换为仅邀请注册',
       regUpdateFailed: '更新注册策略失败',
+      // userCreated：含插值或特殊占位，翻译时需保留花括号内容
       userCreated: '已创建用户「{displayName}」（{\'@\'}{username}），并自动生成独立个人私有空间。',
       createUserFailed: '创建用户失败',
       inviteCreated: '已生成新的邀请链接，请及时复制发送给受邀成员。',
       createInviteFailed: '生成邀请链接失败',
       revokeInviteTitle: '撤销邀请链接',
+      // revokeInviteMsg：含插值或特殊占位，翻译时需保留花括号内容
       revokeInviteMsg: '确认撤销前缀为「{prefix}」的邀请链接？',
       revokeInviteDetail: '撤销后该链接将立即失效，无法用于注册。',
       revokeInviteConfirm: '确认撤销',
       inviteRevoked: '已撤销邀请链接',
       revokeInviteFailed: '撤销邀请失败',
       displayNameEmpty: '显示名不能为空',
+      // displayNameUpdated：含插值或特殊占位，翻译时需保留花括号内容
       displayNameUpdated: '已更新「{name}」的显示名',
       updateDisplayNameFailed: '更新显示名失败',
       resetPwdTitle: '重置用户密码',
+      // resetPwdMsg：含插值或特殊占位，翻译时需保留花括号内容
       resetPwdMsg: '为用户「{displayName}（{\'@\'}{username}）」设置新密码。重置后其全部旧会话将立即失效。',
       resetPwdLabel: '新密码（8~128 位）',
       resetPwdPlaceholder: '请输入至少 8 位的新密码',
       resetPwdConfirm: '确认重置',
       resetPwdLengthErr: '密码长度需在 8~128 位之间',
+      // resetPwdDone：含插值或特殊占位，翻译时需保留花括号内容
       resetPwdDone: '已重置「{name}」的登录密码，旧会话已全部失效',
       resetPwdFailed: '重置密码失败',
       selfRoleTitle: '确认调整自己的角色',
+      // selfRoleMsg：含插值或特殊占位，翻译时需保留花括号内容
       selfRoleMsg: '确认将当前账号角色从「管理员」调整为「{role}」？',
       selfRoleDetail: '生效后你将失去全局系统设置与用户管理权限。',
       selfRoleConfirm: '确认调整',
+      // roleUpdated：含插值或特殊占位，翻译时需保留花括号内容
       roleUpdated: '已将「{name}」全局角色更新为{role}（会话刷新后完整生效）',
       changeRoleFailed: '修改角色失败',
     },
   },
+  // backups 分组文案
   backups: {
     title: '系统备份与恢复',
     subtitlePart1: '流式导出数据库 NDJSON、附件',
@@ -456,6 +540,7 @@ export default {
     policyEnabled: '启用定时自动备份与保留份数轮转',
     intervalHours: '备份间隔（小时）',
     retentionCount: '保留份数',
+    // encryptPassLabel：含插值或特殊占位，翻译时需保留花括号内容
     encryptPassLabel: '加密口令（AES-256-GCM，{state}）',
     encryptPassSet: '已设置，留空保留',
     encryptPassUnset: '留空不加密',
@@ -463,6 +548,7 @@ export default {
     remoteTypeLabel: '异地目标',
     remoteNone: '仅本地磁盘',
     remoteAccessKey: 'Access Key / 用户名',
+    // remoteSecretKey：含插值或特殊占位，翻译时需保留花括号内容
     remoteSecretKey: 'Secret Key / 密码（{state}）',
     remoteSecretSet: '已保存，留空保留',
     remoteSecretRequired: '必填',
@@ -472,20 +558,24 @@ export default {
     encryptedTag: 'AES-256-GCM 加密',
     verifyBtn: '校验',
     verifying: '校验中…',
+    // types 分组文案
     types: {
       full: '全量',
       space: '单空间',
       incremental: '增量',
       pre_restore_snapshot: '恢复前快照',
     },
+    // 状态名称
     statuses: {
       pending: '等待中',
       running: '进行中',
       ready: '就绪',
       failed: '失败',
     },
+    // notices 分组文案
     notices: {
       selectMergeFile: '请先选择单空间备份包 (.sw-backup.tar.gz 或 .enc)',
+      // mergeSuccess：含插值或特殊占位，翻译时需保留花括号内容
       mergeSuccess: '已合并导入「{space}」：文档 {docs} 篇、附件 {assets} 个、路线图 {roadmaps} 条（默认降级为内部草稿并已入队重建向量）。',
       mergeFailed: '合并导入失败',
       loadFailed: '加载备份记录失败',
@@ -493,16 +583,19 @@ export default {
       policySaveFailed: '保存备份策略失败',
       incrementalDone: '增量差异备份已创建完成。',
       incrementalFailed: '创建增量备份失败',
+      // verifyOk：含插值或特殊占位，翻译时需保留花括号内容
       verifyOk: '校验通过：{name} 共 {count} 个文件 SHA-256 一致。',
       verifyAnomaly: '校验发现异常',
       verifyFailed: '备份完整性校验失败',
       selectSpace: '请选择需要备份的目标空间',
       queued: '备份任务已入队，请稍后刷新查看完成状态。',
       triggerFailed: '触发备份失败',
+      // downloadFailed：含插值或特殊占位，翻译时需保留花括号内容
       downloadFailed: '下载失败 ({status})',
       downloadErr: '下载失败',
     },
   },
+  // security 分组文案
   security: {
     title: '安全与文档保鲜',
     subtitle: '配置各空间 Secret Scanning 阻断与云端 LLM 动态脱敏代理，并统一复核过期或废弃文档。',
@@ -515,24 +608,31 @@ export default {
     brandAccentTitle: '空间品牌主色',
     staleCardTitle: '待复核 / 过期文档清单',
     emptyStale: '所有可访问文档均在有效期内。',
+    // docStatus：含插值或特殊占位，翻译时需保留花括号内容
     docStatus: '状态 {status}',
+    // nextReview：含插值或特殊占位，翻译时需保留花括号内容
     nextReview: '应复审 {date}',
     verifyBtn: '验证仍有效',
+    // settingLabels 分组文案
     settingLabels: {
       custom_domain: '自定义域名',
       brand_logo: '公开站 Logo',
       brand_accent: '品牌主色',
     },
+    // notices 分组文案
     notices: {
+      // savedSetting：含插值或特殊占位，翻译时需保留花括号内容
       savedSetting: '已保存空间「{space}」{label}',
       saveFailed: '保存失败（需空间管理权限）',
       loadFailed: '加载安全与保鲜状态失败',
+      // policyUpdated：含插值或特殊占位，翻译时需保留花括号内容
       policyUpdated: '已更新空间「{space}」安全策略',
       policyUpdateFailed: '更新空间安全策略失败（需空间管理权限）',
       verified: '已标记为仍有效并续期复审周期',
       verifyFailed: '续期失败',
     },
   },
+  // audit 分组文案
   audit: {
     title: '操作日志',
     subtitle: '仅管理员可见的只追加安全审计记录，覆盖认证、权限、模型、空间、文档发布/删除、敏感扫描放行、备份与集成操作（敏感凭证已脱敏）。',
@@ -564,9 +664,11 @@ export default {
     copyRequestId: '复制 Request ID',
     resourceIdLabel: '资源标识',
     detailsLabel: '附加详情（已脱敏）',
+    // pagerTotal：含插值或特殊占位，翻译时需保留花括号内容
     pagerTotal: '共 {total} 条 · 第 {page} / {totalPages} 页',
     prevPage: '上一页',
     nextPage: '下一页',
+    // categories 分组文案
     categories: {
       auth: '认证与账号',
       security: '安全与令牌',
@@ -577,11 +679,13 @@ export default {
       integration: '集成与分享',
       audit: '审计管理',
     },
+    // outcomes 分组文案
     outcomes: {
       success: '成功',
       failure: '失败',
       denied: '已拒绝',
     },
+    // notices 分组文案
     notices: {
       loadFailed: '加载操作日志失败',
       copiedRequestId: '已复制 Request ID',
@@ -591,6 +695,7 @@ export default {
       exportErr: '导出操作日志失败',
     },
   },
+  // gitsync 分组文案
   gitsync: {
     title: 'Git 仓库自动同步',
     subtitle: '绑定公网 Git 仓库后，可通过 Webhook 自动浅克隆拉取文档并入队重建向量索引。Auth Token 加密入库且永不回显。',
@@ -611,31 +716,37 @@ export default {
     empty: '当前空间暂无 Git 自动同步配置。',
     branchMeta: '分支',
     subpathMeta: '目录',
+    // lastSyncedAt：含插值或特殊占位，翻译时需保留花括号内容
     lastSyncedAt: '上次同步 {time}',
     webhookSupport: '（支持',
     syncNowBtn: '立即同步',
     syncing: '同步中…',
+    // 状态名称
     statuses: {
       idle: '空闲',
       running: '同步中',
       ok: '正常',
       failed: '失败',
     },
+    // notices 分组文案
     notices: {
       loadFailed: '加载 Git 同步配置失败',
       created: '已创建 Git 同步配置，请立即保存一次性 Webhook Secret。',
       createFailed: '创建同步配置失败（需空间管理权限且仅支持公网 URL）',
       deleteTitle: '删除 Git 同步配置',
+      // deleteMsg：含插值或特殊占位，翻译时需保留花括号内容
       deleteMsg: '确认删除仓库「{url}」的自动同步配置？',
       deleteDetail: '删除后关联 Webhook 将不再触发自动拉取与索引。',
       deleted: '已删除 Git 同步配置',
       deleteFailed: '删除同步配置失败',
       updated: '已更新 Git 同步配置',
       updateFailed: '更新配置失败',
+      // synced：含插值或特殊占位，翻译时需保留花括号内容
       synced: '同步完成，共拉取导入 {count} 篇文档',
       syncFailed: '手动同步失败',
     },
   },
+  // rss 分组文案
   rss: {
     title: 'RSS / Atom 外部订阅同步',
     subtitle: '定时拉取公网技术博客或变更日志（SSRF 防护），按条目哈希去重沉淀为博客草稿或个人闪念。',
@@ -652,25 +763,32 @@ export default {
     empty: '当前空间暂无外部 RSS/Atom 订阅。',
     kindInbox: '闪念',
     kindDraft: '草稿',
+    // everyMinutes：含插值或特殊占位，翻译时需保留花括号内容
     everyMinutes: '每 {minutes}m',
     paused: '已暂停',
+    // lastPolledAt：含插值或特殊占位，翻译时需保留花括号内容
     lastPolledAt: '上次抓取：{time}',
+    // errorPrefix：含插值或特殊占位，翻译时需保留花括号内容
     errorPrefix: '错误：{error}',
     pollNowBtn: '立即抓取',
     polling: '抓取中…',
     pauseBtn: '暂停',
+    // notices 分组文案
     notices: {
       loadFailed: '加载 RSS 订阅失败',
       created: '已添加 RSS/Atom 订阅',
       createFailed: '添加订阅失败（仅支持公网 URL 且需空间管理权限）',
       toggleFailed: '切换状态失败',
+      // polled：含插值或特殊占位，翻译时需保留花括号内容
       polled: '「{name}」抓取完成，新增 {count} 条内容',
       pollFailed: '抓取失败',
       deleteTitle: '删除 RSS 订阅',
+      // deleteMsg：含插值或特殊占位，翻译时需保留花括号内容
       deleteMsg: '确认删除订阅「{name}」？',
       deleteFailed: '删除失败',
     },
   },
+  // profile 分组文案
   profile: {
     title: '个人资料与安全',
     subtitle: '管理个人头像、显示名、用户名、邮箱以及登录密码。',
@@ -693,6 +811,7 @@ export default {
     confirmPasswordLabel: '确认新密码',
     updatePasswordBtn: '更新密码',
     passwordHint: '修改密码后会立即刷新当前浏览器会话；其他设备已签发的令牌在自然过期前仍可能有效，请注意登出不信任设备。',
+    // notices 分组文案
     notices: {
       invalidAvatarType: '仅支持 PNG、JPEG、GIF 或 WebP 格式的图片',
       avatarTooLarge: '头像图片大小不能超过 2MB',
@@ -713,6 +832,7 @@ export default {
       passwordUpdateFailed: '修改密码失败',
     },
   },
+  // usage 分组文案
   usage: {
     title: 'Token 用量与外观定制',
     subtitle: '查看近 14 天 RAG 问答调用量、首字延迟与质量反馈；按个人偏好调整界面语言、外观模式、预设色、密度与代码字体。',
@@ -724,6 +844,7 @@ export default {
     todayTokensPrefix: '今日 Token 用量：',
     capReached: '已达软上限，请留意额度消耗',
     capWarning: '已超过 80% 软上限阈值',
+    // dailyBarMeta：含插值或特殊占位，翻译时需保留花括号内容
     dailyBarMeta: '{tokens} tok · {requests} 次',
     emptyDaily: '近 14 天暂无问答记录。',
     appearanceTitle: '外观与代码字体',
@@ -731,6 +852,7 @@ export default {
     langSynced: '界面语言已切换并同步',
     langLocal: '界面语言已在本地生效',
     modeLabel: '外观模式',
+    // modeSystemCurrent：含插值或特殊占位，翻译时需保留花括号内容
     modeSystemCurrent: '{mode}（当前{resolved}）',
     presetLabel: '预设主题色',
     accentLabel: '强调主色（Accent）',
@@ -744,6 +866,7 @@ export default {
     monoFontLabel: '代码块等宽字体',
     shikiLightLabel: '亮色 Shiki 代码主题',
     shikiDarkLabel: '暗色 Shiki 代码主题',
+    // previewMetaDensity：含插值或特殊占位，翻译时需保留花括号内容
     previewMetaDensity: '密度：{density}',
     previewMetaFont: '字体：',
     previewBtn: '主色按钮预览',
@@ -753,6 +876,7 @@ export default {
     customThemeDescPart3: '、',
     customThemeDescPart4: '等风险规则，不支持任意 JS 注入）。',
     customCssLabel: '自定义 CSS（上限 16 KB）',
+    // customCssPlaceholder：含插值或特殊占位，翻译时需保留花括号内容
     customCssPlaceholder: ':root {\'{\'} --radius-card: 14px; {\'}\'}',
     applyCss: '应用 CSS',
     clearCss: '清空 CSS',
@@ -760,6 +884,7 @@ export default {
     themeJsonPlaceholder: '粘贴主题 JSON 或点击「导出当前主题 JSON」生成',
     exportThemeJson: '导出当前主题 JSON',
     importThemeJson: '导入主题 JSON',
+    // notices 分组文案
     notices: {
       loadUsageFailed: '加载用量统计失败',
       modeSynced: '外观模式已切换并同步',

@@ -1,3 +1,4 @@
+// 本文件测试路线图 Markdown 导入。
 package roadmap
 
 import (
@@ -128,6 +129,7 @@ const sampleAIAgentRoadmap = `# AI Agent 阶段性学习路线清单
 | **第 1 周** | 阶段一：入门 | 浏览 Agent-Learning-Hub | 8–10 h | ⬜ | |
 `
 
+// TestParseMarkdownAIAgentRoadmap 验证 Parse Markdown AI Agent Roadmap。
 func TestParseMarkdownAIAgentRoadmap(t *testing.T) {
 	parsed, err := ParseMarkdown(sampleAIAgentRoadmap, "fallback", "mid")
 	if err != nil {
@@ -208,6 +210,7 @@ func TestParseMarkdownAIAgentRoadmap(t *testing.T) {
 	}
 }
 
+// TestParseMarkdownRangeModes 验证 Parse Markdown Range Modes。
 func TestParseMarkdownRangeModes(t *testing.T) {
 	md := "# Test\n## Stage A（预计 10–14 小时）\n- [ ] Task · 预计耗时：4–6 小时\n"
 	minRes, err := ParseMarkdown(md, "", "min")
@@ -226,6 +229,7 @@ func TestParseMarkdownRangeModes(t *testing.T) {
 	}
 }
 
+// TestParseMarkdownEdgeCasesAndSecurity 验证 Parse Markdown Edge Cases And Security。
 func TestParseMarkdownEdgeCasesAndSecurity(t *testing.T) {
 	// Empty / no-node inputs
 	if _, err := ParseMarkdown("   \n\n  ", "x", "mid"); !errors.Is(err, ErrInvalidMarkdown) {
@@ -287,6 +291,7 @@ func TestParseMarkdownEdgeCasesAndSecurity(t *testing.T) {
 	}
 }
 
+// TestReadImportInputMultipartAndJSON 验证 Read Import Input Multipart And JSON。
 func TestReadImportInputMultipartAndJSON(t *testing.T) {
 	// Multipart valid .md
 	var buf bytes.Buffer

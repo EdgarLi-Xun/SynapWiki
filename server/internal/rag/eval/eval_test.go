@@ -1,3 +1,4 @@
+// 本文件测试RAG 检索评测指标。
 package eval
 
 import (
@@ -7,6 +8,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/rag/retriever"
 )
 
+// TestEvaluateCaseAndAggregateSummary 验证 Evaluate Case And Aggregate Summary。
 func TestEvaluateCaseAndAggregateSummary(t *testing.T) {
 	docA := uuid.New()
 	docB := uuid.New()

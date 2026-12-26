@@ -1,3 +1,4 @@
+// 本文件测试分享链接。
 package share
 
 import (
@@ -5,6 +6,7 @@ import (
 	"time"
 )
 
+// TestShareSessionSignAndVerify 验证 Share Session Sign And Verify。
 func TestShareSessionSignAndVerify(t *testing.T) {
 	secret := "0123456789abcdef0123456789abcdef"
 	tok := "abcdef1234567890"

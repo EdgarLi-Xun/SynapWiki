@@ -1,3 +1,4 @@
+// 本文件测试备份扩展能力。
 package backup
 
 import (
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestEncryptAndDecryptBackup 验证 Encrypt And Decrypt Backup。
 func TestEncryptAndDecryptBackup(t *testing.T) {
 	plain := []byte("synapwiki-backup-payload-123456")
 	enc, err := EncryptBackupBytes(plain, "strong-passphrase")
@@ -36,6 +38,7 @@ func TestEncryptAndDecryptBackup(t *testing.T) {
 	}
 }
 
+// TestUploadS3SigV4AndWebDAV 验证 Upload 3 Sig 4 And Web DAV。
 func TestUploadS3SigV4AndWebDAV(t *testing.T) {
 	var authHeader string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +61,7 @@ func TestUploadS3SigV4AndWebDAV(t *testing.T) {
 	}
 }
 
+// TestDecryptBackupFileIfNeeded 验证 Decrypt Backup File If Needed。
 func TestDecryptBackupFileIfNeeded(t *testing.T) {
 	dir := t.TempDir()
 	plain := []byte("fake-tar-gz-bytes")
@@ -95,6 +99,7 @@ func TestDecryptBackupFileIfNeeded(t *testing.T) {
 	}
 }
 
+// TestShouldRunScheduledAndSanitizeErr 验证 Should Run Scheduled And Sanitize Err。
 func TestShouldRunScheduledAndSanitizeErr(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	if shouldRunScheduled(now, time.Time{}, BackupPolicy{Enabled: false, IntervalHours: 24}) {
@@ -115,6 +120,7 @@ func TestShouldRunScheduledAndSanitizeErr(t *testing.T) {
 	}
 }
 
+// TestSpaceBackupScopingAndNormalizeType 验证 Space Backup Scoping And Normalize Type。
 func TestSpaceBackupScopingAndNormalizeType(t *testing.T) {
 	sid := uuid.New()
 	if bt, sp, err := normalizeBackupType(CreateOptions{}); err != nil || bt != "full" || sp != nil {
@@ -140,6 +146,7 @@ func TestSpaceBackupScopingAndNormalizeType(t *testing.T) {
 	}
 }
 
+// TestStreamEncryptDecryptSWENC2 验证 Stream Encrypt Decrypt 2。
 func TestStreamEncryptDecryptSWENC2(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "in.tar.gz")

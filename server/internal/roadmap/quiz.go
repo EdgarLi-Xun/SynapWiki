@@ -25,55 +25,55 @@ import (
 // NodeQuizView 表示单条已保存的节点自测题记录。
 type NodeQuizView struct {
 	// ID 自测题记录主键标识。
-	ID               uuid.UUID `json:"id"`
+	ID uuid.UUID `json:"id"`
 	// RoadmapID 所属路线图标识。
-	RoadmapID        uuid.UUID `json:"roadmap_id"`
+	RoadmapID uuid.UUID `json:"roadmap_id"`
 	// NodeID 所属学习节点标识。
-	NodeID           uuid.UUID `json:"node_id"`
+	NodeID uuid.UUID `json:"node_id"`
 	// UserID 创建该自测题记录的用户标识。
-	UserID           uuid.UUID `json:"user_id"`
+	UserID uuid.UUID `json:"user_id"`
 	// AuthorName 作者展示名称或用户名，为空时省略序列化。
-	AuthorName       string    `json:"author_name,omitempty"`
+	AuthorName string `json:"author_name,omitempty"`
 	// CanEdit 当前请求用户是否拥有该记录的编辑与删除权限（仅作者本人为 true）。
-	CanEdit          bool      `json:"can_edit"`
+	CanEdit bool `json:"can_edit"`
 	// Visibility 记录可见性（private：仅作者可见；roadmap：所属路线图成员可见）。
-	Visibility       string    `json:"visibility"`
+	Visibility string `json:"visibility"`
 	// ContentMd 自测题正文 Markdown 内容。
-	ContentMd        string    `json:"content_md"`
+	ContentMd string `json:"content_md"`
 	// ModelName 生成该自测题所使用的模型标识。
-	ModelName        string    `json:"model_name"`
+	ModelName string `json:"model_name"`
 	// PromptTokens 本次生成的提示词 Token 消耗量。
-	PromptTokens     int       `json:"prompt_tokens"`
+	PromptTokens int `json:"prompt_tokens"`
 	// CompletionTokens 本次生成的补全内容 Token 消耗量。
-	CompletionTokens int       `json:"completion_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
 	// CreatedAt 记录创建时间。
-	CreatedAt        time.Time `json:"created_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // quizTarget 保存用于构造自测题提示词的节点核心元信息。
 type quizTarget struct {
 	// ID 节点主键标识。
-	ID             uuid.UUID
+	ID uuid.UUID
 	// RoadmapID 所属路线图标识。
-	RoadmapID      uuid.UUID
+	RoadmapID uuid.UUID
 	// Title 节点标题。
-	Title          string
+	Title string
 	// Difficulty 节点难度枚举值（required/advanced/project/source_code）。
-	Difficulty     string
+	Difficulty string
 	// EstimatedHours 节点预计学时（单位：小时），未设置时为 nil。
 	EstimatedHours *float64
 	// GoalMd 节点学习目标 Markdown 文本，未设置时为 nil。
-	GoalMd         *string
+	GoalMd *string
 }
 
 // difficultyLabels 将节点难度枚举值映射为提示词使用的中文标签。
 var difficultyLabels = map[string]string{
 	// required 必学节点。
-	"required":    "必学",
+	"required": "必学",
 	// advanced 进阶节点。
-	"advanced":    "进阶",
+	"advanced": "进阶",
 	// project 实战项目节点。
-	"project":     "实战",
+	"project": "实战",
 	// source_code 源码精读节点。
 	"source_code": "源码精读",
 }
@@ -460,7 +460,7 @@ func (h *Handler) GenerateNodeQuiz(w http.ResponseWriter, r *http.Request) {
 			"err", streamErr,
 		)
 		// 将底层流错误转换为面向用户的错误码与提示文案。
-		code, msg := quizStreamErrorPayload(streamErr)
+		code, msg := quizStreamErrorPayloadForLocale(streamErr, httpx.ResolveLocale(r))
 		writeQuizSSE(w, flusher, "error", map[string]any{"code": code, "message": msg})
 		writeQuizSSE(w, flusher, "done", map[string]any{
 			"prompt_tokens":     usage.PromptTokens,
@@ -498,7 +498,7 @@ func (h *Handler) GenerateNodeQuiz(w http.ResponseWriter, r *http.Request) {
 			)
 			writeQuizSSE(w, flusher, "error", map[string]any{
 				"code":    "QUIZ_SAVE_FAILED",
-				"message": "自测题已生成，但保存到历史记录失败",
+				"message": httpx.TranslateUserMessage(r, "自测题已生成，但保存到历史记录失败"),
 			})
 		} else {
 			// 保存成功时持有新记录指针，随 done 事件一并回传给前端。
@@ -554,14 +554,19 @@ func (h *Handler) DeleteNodeQuiz(w http.ResponseWriter, r *http.Request) {
 
 // quizStreamErrorPayload 将模型流式调用错误映射为 SSE error 事件的错误码与中文提示。
 func quizStreamErrorPayload(err error) (string, string) {
+	return quizStreamErrorPayloadForLocale(err, httpx.LocaleZH)
+}
+
+// quizStreamErrorPayloadForLocale 按请求语言将模型流式调用错误映射为错误码与提示。
+func quizStreamErrorPayloadForLocale(err error, locale string) (string, string) {
 	// 根据哨兵错误类型区分推理截断、空内容与其他流失败场景。
 	switch {
 	case errors.Is(err, llm.ErrReasoningCutoff):
-		return "LLM_REASONING_EXHAUSTED", "模型思考内容耗尽输出上限，未生成正文；请重试或调整模型的 reasoning_effort / max_tokens"
+		return "LLM_REASONING_EXHAUSTED", httpx.TranslateUserMessageForLocale(locale, "模型思考内容耗尽输出上限，未生成正文；请重试或调整模型的 reasoning_effort / max_tokens")
 	case errors.Is(err, llm.ErrEmptyContent):
-		return "LLM_EMPTY_CONTENT", "模型未返回正文内容，请稍后重试或检查模型配置"
+		return "LLM_EMPTY_CONTENT", httpx.TranslateUserMessageForLocale(locale, "模型未返回正文内容，请稍后重试或检查模型配置")
 	default:
-		return "LLM_STREAM_FAILED", "生成自测题失败，请稍后重试"
+		return "LLM_STREAM_FAILED", httpx.TranslateUserMessageForLocale(locale, "生成自测题失败，请稍后重试")
 	}
 }
 

@@ -1,3 +1,4 @@
+// 本文件测试安全响应头、CSRF 与令牌版本校验。
 package middleware
 
 import (
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestSecurityHeaders 验证 Security Headers。
 func TestSecurityHeaders(t *testing.T) {
 	h := SecurityHeaders(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -31,6 +33,7 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
+// TestCSRFProtect 验证 CSRF Protect。
 func TestCSRFProtect(t *testing.T) {
 	h := CSRFProtect([]string{"https://trusted.example.com"})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -143,6 +146,7 @@ func TestCSRFProtect(t *testing.T) {
 	}
 }
 
+// TestRequireJWTWithVersionRejectsRevoked 验证 Require JWT With Version Rejects Revoked。
 func TestRequireJWTWithVersionRejectsRevoked(t *testing.T) {
 	secret := "0123456789abcdef0123456789abcdef"
 	issue := func(tv int) string {

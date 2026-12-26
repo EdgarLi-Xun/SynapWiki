@@ -1,3 +1,4 @@
+// 本文件测试审计日志。
 package audit
 
 import (
@@ -7,6 +8,7 @@ import (
 	"time"
 )
 
+// TestParseFilterFromQuery 验证 Parse Filter From Query。
 func TestParseFilterFromQuery(t *testing.T) {
 	req := httptest.NewRequest("GET", "/api/v1/audit-logs?page=2&page_size=20&category=auth&outcome=denied&from=2026-01-01&to=2026-01-31&q=alice", nil)
 	f, err := ParseFilterFromQuery(req)
@@ -35,6 +37,7 @@ func TestParseFilterFromQuery(t *testing.T) {
 	}
 }
 
+// TestBuildWhereClause 验证 Build Where Clause。
 func TestBuildWhereClause(t *testing.T) {
 	from := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	where, args := buildWhereClause(ListFilter{
@@ -57,6 +60,7 @@ func TestBuildWhereClause(t *testing.T) {
 	}
 }
 
+// TestSanitizeDetailsAndCSVCell 验证 Sanitize Details And CSV Cell。
 func TestSanitizeDetailsAndCSVCell(t *testing.T) {
 	details := sanitizeDetails(map[string]any{
 		"password":      "top-secret",
@@ -87,6 +91,7 @@ func TestSanitizeDetailsAndCSVCell(t *testing.T) {
 	}
 }
 
+// TestRecordNilSafe 验证 Record Nil Safe。
 func TestRecordNilSafe(t *testing.T) {
 	var svc *Service
 	svc.RecordFromRequest(nil, Entry{Category: "auth", Action: "auth.logout"})

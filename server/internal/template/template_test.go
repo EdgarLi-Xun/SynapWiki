@@ -1,3 +1,4 @@
+// 本文件测试文档模板渲染。
 package template
 
 import (
@@ -7,6 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestRenderVariablesAndBuiltIns 验证 Render Variables And Built Ins。
 func TestRenderVariablesAndBuiltIns(t *testing.T) {
 	out := Render("date={{date}} author={{author}} space={{space}} br={{branch}}", Vars{
 		Date: "2026-12-25", Author: "alice", Space: "eng", Branch: "feat/x",
@@ -24,6 +26,7 @@ func TestRenderVariablesAndBuiltIns(t *testing.T) {
 	}
 }
 
+// TestIsTemplateVisibleTightensNullSpace 验证 Is Template Visible Tightens Null Space。
 func TestIsTemplateVisibleTightensNullSpace(t *testing.T) {
 	owner := uuid.New()
 	other := uuid.New()

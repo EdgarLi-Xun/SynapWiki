@@ -1,3 +1,4 @@
+// 本文件测试OIDC 单点登录流程。
 package auth
 
 import (
@@ -7,6 +8,7 @@ import (
 	"github.com/synapwiki/synapwiki/server/internal/config"
 )
 
+// TestSSOStateAndEnabled 验证 SSO State And Enabled。
 func TestSSOStateAndEnabled(t *testing.T) {
 	if SSOEnabled(config.Config{}) {
 		t.Fatal("empty config should disable SSO")
