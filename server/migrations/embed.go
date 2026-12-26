@@ -1,3 +1,4 @@
+// Package migrations 嵌入数据库 goose 迁移 SQL 文件。
 package migrations
 
 import "embed"

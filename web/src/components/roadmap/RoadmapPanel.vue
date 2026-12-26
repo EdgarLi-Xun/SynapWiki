@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
   ArrowLeft,
   ArrowRight,
@@ -26,6 +27,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { marked } from 'marked'
+import { formatDate, formatDateTime } from '../../i18n'
 import { api, ApiClientError } from '../../lib/api'
 import { sanitizeHtml } from '../../lib/sanitize'
 import { postSSE } from '../../lib/sse'
@@ -147,6 +149,7 @@ type NodeSectionGroup = {
 const props = defineProps<{ spaceId: string }>()
 const emit = defineEmits<{ openDoc: [id: string] }>()
 const spaces = useSpaceStore()
+const { t } = useI18n()
 
 const currentSpace = computed(() =>
   [...spaces.personal, ...spaces.team].find((s) => s.id === props.spaceId) ?? null,
@@ -170,7 +173,7 @@ function openTeamSync(kind: SyncSourceKind, sourceId: string, title: string) {
 }
 
 function onTeamSynced(payload: { targetId: string; targetKind: string }) {
-  notice.value = payload.targetKind === 'roadmap' ? '路线图已同步到团队空间' : '已同步到团队空间'
+  notice.value = payload.targetKind === 'roadmap' ? t('roadmap.panel.syncedRoadmapNotice') : t('roadmap.panel.syncedNotice')
   if (teamSyncKind.value === 'checkin' && activeId.value) {
     void loadCheckins(activeId.value)
   }
@@ -201,9 +204,9 @@ async function toggleCheckinVisibility(c: CheckinView) {
       body: JSON.stringify({ visibility: next }),
     })
     if (activeId.value) await loadCheckins(activeId.value)
-    notice.value = next === 'roadmap' ? '该条打卡已设为团队路线图成员可见' : '该条打卡已改为仅自己可见'
+    notice.value = next === 'roadmap' ? t('roadmap.checkin.visibilityChangedTeam') : t('roadmap.checkin.visibilityChangedPrivate')
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '更新打卡可见性失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.checkin.visibilityError')
   }
 }
 
@@ -223,9 +226,9 @@ async function toggleQuizVisibility(rec: QuizRecordItem) {
     if (idx >= 0) {
       quizRecords.value.splice(idx, 1, { ...quizRecords.value[idx], ...updated })
     }
-    notice.value = next === 'roadmap' ? '该自测题已设为团队路线图成员可见' : '该自测题已改为仅自己可见'
+    notice.value = next === 'roadmap' ? t('roadmap.quiz.visibilityChangedTeam') : t('roadmap.quiz.visibilityChangedPrivate')
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '更新自测题可见性失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.quiz.visibilityError')
   }
 }
 
@@ -237,6 +240,9 @@ const listLoading = ref(false)
 const checkins = ref<CheckinView[]>([])
 const teamProgress = ref<TeamProgressItem[]>([])
 const heatmap = ref<{ days: { date: string; minutes: number; count: number }[]; total_minutes: number; streak: number } | null>(null)
+type DueReview = { roadmap_id: string; roadmap_title: string; node_id: string; node_title: string; difficulty: string; review_stage: number; next_review_at: string }
+const dueReviews = ref<DueReview[]>([])
+const reviewingId = ref('')
 const displayMode = ref<'list' | 'graph' | 'timeline'>('list')
 const weeklyGoalMin = ref<number>(Number(localStorage.getItem('roadmap_weekly_goal_min') || 180) || 180)
 type HeatRangeWeeks = 12 | 26 | 52
@@ -257,21 +263,37 @@ type HeatWeek = {
   cells: HeatCell[]
 }
 
-const heatRangeOptions: { weeks: HeatRangeWeeks; label: string }[] = [
-  { weeks: 12, label: '12周' },
-  { weeks: 26, label: '26周' },
-  { weeks: 52, label: '52周' },
-]
+const heatRangeOptions = computed<{ weeks: HeatRangeWeeks; label: string }[]>(() => [
+  { weeks: 12, label: t('roadmap.heatmap.ranges.w12') },
+  { weeks: 26, label: t('roadmap.heatmap.ranges.w26') },
+  { weeks: 52, label: t('roadmap.heatmap.ranges.w52') },
+])
 
-const weekdayShortLabels = ['一', '', '三', '', '五', '', '']
-const weekdayNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
-const heatLevelTitles: Record<0 | 1 | 2 | 3 | 4, string> = {
-  0: '0 分钟',
-  1: '1–29 分钟',
-  2: '30–59 分钟',
-  3: '60–119 分钟',
-  4: '120+ 分钟',
-}
+const weekdayShortLabels = computed(() => [
+  t('roadmap.heatmap.weekdayShort.mon'),
+  '',
+  t('roadmap.heatmap.weekdayShort.wed'),
+  '',
+  t('roadmap.heatmap.weekdayShort.fri'),
+  '',
+  '',
+])
+const weekdayNames = computed(() => [
+  t('roadmap.heatmap.weekdayFull.mon'),
+  t('roadmap.heatmap.weekdayFull.tue'),
+  t('roadmap.heatmap.weekdayFull.wed'),
+  t('roadmap.heatmap.weekdayFull.thu'),
+  t('roadmap.heatmap.weekdayFull.fri'),
+  t('roadmap.heatmap.weekdayFull.sat'),
+  t('roadmap.heatmap.weekdayFull.sun'),
+])
+const heatLevelTitles = computed<Record<0 | 1 | 2 | 3 | 4, string>>(() => ({
+  0: t('roadmap.heatmap.levels.l0'),
+  1: t('roadmap.heatmap.levels.l1'),
+  2: t('roadmap.heatmap.levels.l2'),
+  3: t('roadmap.heatmap.levels.l3'),
+  4: t('roadmap.heatmap.levels.l4'),
+}))
 
 function formatLocalDate(dt: Date): string {
   const y = dt.getFullYear()
@@ -324,7 +346,7 @@ const quizDisplayText = computed(() => {
 const quizNodeMeta = computed(() => {
   const n = quizNode.value
   if (!n) return ''
-  const parts = [diffLabels[n.difficulty] || n.difficulty]
+  const parts = [diffLabels.value[n.difficulty] || n.difficulty]
   if (n.estimated_hours) parts.push(`${n.estimated_hours}h`)
   return parts.join(' · ')
 })
@@ -354,33 +376,33 @@ const notesModalOpen = ref(false)
 const notesInitialNodeId = ref<string | null>(null)
 const notesInitialNoteId = ref<string | null>(null)
 
-const docTypeShortLabels: Record<string, string> = {
-  blog: '博客',
-  rfc: '方案',
-  tech_doc: '手册',
-  faq: 'FAQ',
-}
+const docTypeShortLabels = computed<Record<string, string>>(() => ({
+  blog: t('roadmap.docTypes.blog.short'),
+  rfc: t('roadmap.docTypes.rfc.short'),
+  tech_doc: t('roadmap.docTypes.tech_doc.short'),
+  faq: t('roadmap.docTypes.faq.short'),
+}))
 
-const diffLabels: Record<string, string> = {
-  required: '必学',
-  advanced: '进阶',
-  project: '实战',
-  source_code: '源码精读',
-}
+const diffLabels = computed<Record<string, string>>(() => ({
+  required: t('roadmap.difficulty.required'),
+  advanced: t('roadmap.difficulty.advanced'),
+  project: t('roadmap.difficulty.project'),
+  source_code: t('roadmap.difficulty.source_code'),
+}))
 
-const statusLabels: Record<string, string> = {
-  todo: '未开始',
-  learning: '学习中',
-  mastered: '已掌握',
-  review: '需复习',
-}
+const statusLabels = computed<Record<string, string>>(() => ({
+  todo: t('roadmap.status.todo'),
+  learning: t('roadmap.status.learning'),
+  mastered: t('roadmap.status.mastered'),
+  review: t('roadmap.status.review'),
+}))
 
-const filterOptions: { key: RoadmapStatusKey; label: string }[] = [
-  { key: 'all', label: '全部' },
-  { key: 'learning', label: '学习中' },
-  { key: 'todo', label: '未开始' },
-  { key: 'done', label: '已完成' },
-]
+const filterOptions = computed<{ key: RoadmapStatusKey; label: string }[]>(() => [
+  { key: 'all', label: t('common.actions.all') },
+  { key: 'learning', label: t('roadmap.cardStatus.learning') },
+  { key: 'todo', label: t('roadmap.cardStatus.todo') },
+  { key: 'done', label: t('roadmap.cardStatus.done') },
+])
 
 function renderMarkdown(raw?: string | null): string {
   const src = (raw || '').trim()
@@ -422,12 +444,12 @@ function cardPct(rm: RoadmapSummary): number {
 
 function cardStatus(rm: RoadmapSummary): { key: 'todo' | 'learning' | 'done'; label: string } {
   if (rm.node_count > 0 && rm.mastered_count >= rm.node_count) {
-    return { key: 'done', label: '已完成' }
+    return { key: 'done', label: t('roadmap.cardStatus.done') }
   }
   if (rm.mastered_count > 0) {
-    return { key: 'learning', label: '学习中' }
+    return { key: 'learning', label: t('roadmap.cardStatus.learning') }
   }
-  return { key: 'todo', label: '未开始' }
+  return { key: 'todo', label: t('roadmap.cardStatus.todo') }
 }
 
 function formatUpdatedAt(iso?: string): string {
@@ -435,16 +457,13 @@ function formatUpdatedAt(iso?: string): string {
   const dt = new Date(iso)
   if (Number.isNaN(dt.getTime())) return ''
   const diffMin = Math.floor((Date.now() - dt.getTime()) / 60000)
-  if (diffMin >= 0 && diffMin < 1) return '刚刚更新'
-  if (diffMin >= 1 && diffMin < 60) return `${diffMin} 分钟前`
+  if (diffMin >= 0 && diffMin < 1) return t('roadmap.time.justNow')
+  if (diffMin >= 1 && diffMin < 60) return t('roadmap.time.minutesAgo', { count: diffMin })
   const diffHour = Math.floor(diffMin / 60)
-  if (diffHour >= 1 && diffHour < 24) return `${diffHour} 小时前`
+  if (diffHour >= 1 && diffHour < 24) return t('roadmap.time.hoursAgo', { count: diffHour })
   const diffDay = Math.floor(diffHour / 24)
-  if (diffDay >= 1 && diffDay < 7) return `${diffDay} 天前`
-  const y = dt.getFullYear()
-  const m = String(dt.getMonth() + 1).padStart(2, '0')
-  const d = String(dt.getDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
+  if (diffDay >= 1 && diffDay < 7) return t('roadmap.time.daysAgo', { count: diffDay })
+  return formatDate(dt, { year: 'numeric', month: '2-digit', day: '2-digit' })
 }
 
 function memberPct(m: TeamProgressItem): number {
@@ -512,14 +531,14 @@ const progressPct = computed(() => {
 })
 
 const detailStatus = computed(() => {
-  if (!detail.value) return { key: 'todo' as const, label: '未开始' }
+  if (!detail.value) return { key: 'todo' as const, label: t('roadmap.cardStatus.todo') }
   if (detail.value.total_nodes > 0 && detail.value.mastered_nodes >= detail.value.total_nodes) {
-    return { key: 'done' as const, label: '已完成' }
+    return { key: 'done' as const, label: t('roadmap.cardStatus.done') }
   }
   if (detail.value.mastered_nodes > 0) {
-    return { key: 'learning' as const, label: '学习中' }
+    return { key: 'learning' as const, label: t('roadmap.cardStatus.learning') }
   }
-  return { key: 'todo' as const, label: '未开始' }
+  return { key: 'todo' as const, label: t('roadmap.cardStatus.todo') }
 })
 
 const nodeSections = computed<NodeSectionGroup[]>(() => {
@@ -535,7 +554,7 @@ const nodeSections = computed<NodeSectionGroup[]>(() => {
   if (detail.value.unstaged_nodes.length) {
     list.push({
       id: '__unstaged__',
-      title: '未分阶段节点',
+      title: t('roadmap.node.unstagedTitle'),
       description: null,
       estimated_hours: null,
       isUnstaged: true,
@@ -572,7 +591,7 @@ const heatWeekGrid = computed<HeatWeek[]>(() => {
       nextMonday.setDate(weekMonday.getDate() + 7)
       const isEdgeOverlap = w === 0 && nextMonday.getMonth() !== month
       if (!isEdgeOverlap && w - lastLabeledIdx >= 2) {
-        monthLabel = `${month + 1}月`
+        monthLabel = formatDate(weekMonday, { month: 'short' })
         lastLabeledIdx = w
       }
       prevMonth = month
@@ -589,7 +608,7 @@ const heatWeekGrid = computed<HeatWeek[]>(() => {
       const level: 0 | 1 | 2 | 3 | 4 = minutes === 0 ? 0 : minutes < 30 ? 1 : minutes < 60 ? 2 : minutes < 120 ? 3 : 4
       cells.push({
         date: key,
-        weekday: weekdayNames[d],
+        weekday: weekdayNames.value[d],
         level,
         minutes,
         count,
@@ -703,7 +722,7 @@ async function loadList() {
       resetDetailState()
     }
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '加载路线图失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.loadList')
   } finally {
     listLoading.value = false
   }
@@ -738,7 +757,7 @@ async function openRoadmap(id: string) {
       closeNodePanel()
     }
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '加载路线图详情失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.loadDetail')
   } finally {
     detailLoading.value = false
   }
@@ -761,7 +780,7 @@ async function forkRoadmap(id: string) {
     await loadList()
     await openRoadmap(res.id)
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : 'Fork 路线图失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.fork')
   }
 }
 
@@ -779,17 +798,19 @@ async function createRoadmap() {
     await loadList()
     await openRoadmap(created.id)
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '创建路线图失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.create')
   }
 }
 
 async function deleteRoadmap(id: string) {
   const title = detail.value?.id === id ? detail.value.title : roadmaps.value.find((r) => r.id === id)?.title
   const confirmed = await confirmDialog({
-    title: '删除路线图',
-    message: title ? `确认删除路线图「${title}」？` : '确认删除此路线图？',
-    detail: '路线图下的阶段与节点记录将一并移除。',
-    confirmText: '确认删除',
+    title: t('roadmap.panel.deleteDialogTitle'),
+    message: title
+      ? t('roadmap.panel.deleteDialogMessage', { title })
+      : t('roadmap.panel.deleteDialogMessageFallback'),
+    detail: t('roadmap.panel.deleteDialogDetail'),
+    confirmText: t('common.actions.confirmDelete'),
     tone: 'danger',
   })
   if (!confirmed) return
@@ -801,7 +822,7 @@ async function deleteRoadmap(id: string) {
     }
     await loadList()
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '删除路线图失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.delete')
   }
 }
 
@@ -817,7 +838,7 @@ async function createStage() {
     stageFormOpen.value = false
     await openRoadmap(activeId.value)
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '添加阶段失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.createStage')
   }
 }
 
@@ -825,7 +846,7 @@ async function createNode() {
   if (!activeId.value || !newNodeTitle.value.trim()) return
   error.value = ''
   try {
-    const ext = newNodeURL.value.trim() ? [{ title: '参考链接', url: newNodeURL.value.trim() }] : []
+    const ext = newNodeURL.value.trim() ? [{ title: t('roadmap.node.refLinkDefault'), url: newNodeURL.value.trim() }] : []
     await api(`/api/v1/roadmaps/${activeId.value}/nodes`, {
       method: 'POST',
       body: JSON.stringify({
@@ -842,7 +863,7 @@ async function createNode() {
     await openRoadmap(activeId.value)
     await loadList()
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '添加节点失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.createNode')
   }
 }
 
@@ -857,7 +878,7 @@ async function updateProgress(nodeId: string, status: string) {
     await openRoadmap(activeId.value)
     await loadList()
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '更新进度失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.updateProgress')
   }
 }
 
@@ -870,7 +891,7 @@ async function deleteNode(nodeId: string) {
     await openRoadmap(activeId.value)
     await loadList()
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '删除节点失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.deleteNode')
   }
 }
 
@@ -919,11 +940,11 @@ function setNodeNoteCount(nodeId: string, value: number) {
 }
 
 function noteSyncLabel(sync: NodeNoteSyncSummary): string {
-  if (sync.target_kind === 'inbox') return '闪念'
-  if (sync.target_doc_type && docTypeShortLabels[sync.target_doc_type]) {
-    return docTypeShortLabels[sync.target_doc_type]
+  if (sync.target_kind === 'inbox') return t('roadmap.docTypes.inbox')
+  if (sync.target_doc_type && docTypeShortLabels.value[sync.target_doc_type]) {
+    return docTypeShortLabels.value[sync.target_doc_type]
   }
-  return '文档'
+  return t('roadmap.docTypes.doc')
 }
 
 function activeNoteSyncs(note: NodeNoteSummary): NodeNoteSyncSummary[] {
@@ -943,7 +964,7 @@ async function fetchNodeNotes(roadmapId: string, nodeId: string) {
     setNodeNoteCount(nodeId, items.length)
   } catch (err) {
     if (token !== nodeNotesToken) return
-    nodeNotesError.value = err instanceof ApiClientError ? err.message : '加载节点笔记失败'
+    nodeNotesError.value = err instanceof ApiClientError ? err.message : t('roadmap.notes.errors.loadNodeFailed')
   } finally {
     if (token === nodeNotesToken) {
       nodeNotesLoading.value = false
@@ -985,13 +1006,13 @@ function setNodeQuizCount(nodeId: string, deltaOrValue: { delta?: number; value?
 }
 
 function formatQuizTime(raw: string): string {
-  const dt = new Date(raw)
-  if (Number.isNaN(dt.getTime())) return raw
-  const m = String(dt.getMonth() + 1).padStart(2, '0')
-  const d = String(dt.getDate()).padStart(2, '0')
-  const hh = String(dt.getHours()).padStart(2, '0')
-  const mm = String(dt.getMinutes()).padStart(2, '0')
-  return `${m}/${d} ${hh}:${mm}`
+  return formatDateTime(raw, {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
 }
 
 async function fetchQuizHistory(roadmapId: string, nodeId: string, selectLatestIfIdle: boolean) {
@@ -1013,7 +1034,7 @@ async function fetchQuizHistory(roadmapId: string, nodeId: string, selectLatestI
   } catch (err) {
     if (token !== quizListToken) return
     if (!quizError.value) {
-      quizError.value = err instanceof ApiClientError ? err.message : '加载自测历史记录失败'
+      quizError.value = err instanceof ApiClientError ? err.message : t('roadmap.quiz.loadHistoryError')
     }
   } finally {
     if (token === quizListToken) {
@@ -1078,7 +1099,7 @@ async function generateQuizForNode(node: NodeView) {
           if (payload?.content) quizDraft.value += payload.content
         } else if (event === 'error') {
           const payload = data as { message?: string }
-          quizError.value = payload?.message || '生成自测题失败，请稍后重试'
+          quizError.value = payload?.message || t('roadmap.quiz.generateError')
         } else if (event === 'done') {
           const payload = data as { quiz?: QuizRecordItem }
           if (payload?.quiz) {
@@ -1099,11 +1120,11 @@ async function generateQuizForNode(node: NodeView) {
       }
       quizDraft.value = ''
     } else if (!quizDraft.value.trim() && !quizError.value) {
-      quizError.value = '模型未返回自测题内容，请检查模型配置或稍后重试'
+      quizError.value = t('roadmap.quiz.emptyResponseError')
     }
   } catch (err) {
     if (quizAbort !== ctrl || (err as Error)?.name === 'AbortError') return
-    quizError.value = err instanceof ApiClientError ? err.message : '生成自测题请求失败（请检查网络连接或后端服务）'
+    quizError.value = err instanceof ApiClientError ? err.message : t('roadmap.quiz.requestError')
   } finally {
     if (quizAbort === ctrl) {
       quizBusy.value = false
@@ -1115,13 +1136,13 @@ async function generateQuizForNode(node: NodeView) {
 async function openNodeQuiz(node: NodeView) {
   const existingCount = node.quiz_count ?? 0
   const confirmed = await confirmDialog({
-    title: '生成节点自测题',
-    message: `是否为节点「${node.title}」生成一份新的 AI 自测题？`,
+    title: t('roadmap.quiz.confirmGenerateTitle'),
+    message: t('roadmap.quiz.confirmGenerateMessage', { title: node.title }),
     detail: existingCount > 0
-      ? `当前已有 ${existingCount} 条自测记录，新生成的内容将追加保存。`
-      : '生成过程将调用当前配置的 AI 模型，并自动保存到该节点的自测记录中。',
-    confirmText: '开始生成',
-    cancelText: '取消',
+      ? t('roadmap.quiz.confirmGenerateDetailExisting', { count: existingCount })
+      : t('roadmap.quiz.confirmGenerateDetailNew'),
+    confirmText: t('roadmap.quiz.confirmGenerateBtn'),
+    cancelText: t('common.actions.cancel'),
   })
   if (!confirmed || !activeId.value) return
   if (!allGraphNodes.value.some((n) => n.id === node.id)) return
@@ -1132,9 +1153,9 @@ async function openNodeQuiz(node: NodeView) {
 async function deleteQuizRecord(quizId: string) {
   if (!activeId.value || !quizNode.value) return
   const ok = await confirmDialog({
-    title: '删除自测记录',
-    message: '确定删除这条已保存的自测题记录吗？删除后无法恢复。',
-    confirmText: '删除',
+    title: t('roadmap.quiz.confirmDeleteTitle'),
+    message: t('roadmap.quiz.confirmDeleteMessage'),
+    confirmText: t('common.actions.delete'),
     tone: 'danger',
   })
   if (!ok) return
@@ -1149,7 +1170,7 @@ async function deleteQuizRecord(quizId: string) {
       quizSelectedId.value = next[0]?.id ?? (quizBusy.value ? 'draft' : null)
     }
   } catch (err) {
-    quizError.value = err instanceof ApiClientError ? err.message : '删除自测记录失败'
+    quizError.value = err instanceof ApiClientError ? err.message : t('roadmap.quiz.deleteError')
   }
 }
 
@@ -1200,7 +1221,7 @@ async function convertCheckinToNote(checkinId: string) {
     await onNotesChanged()
     openNotesModal(note.node_id, note.id)
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '转换打卡为笔记失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.checkin.convertError')
   }
 }
 
@@ -1239,14 +1260,16 @@ async function submitCheckin() {
               checkin_id: createdCheckin.id,
             }),
           })
-          notice.value = `打卡已沉淀为路线图笔记，并同步至${docTypeShortLabels[checkinSyncDocType.value]}`
+          notice.value = t('roadmap.checkin.noticeSynced', {
+            docType: docTypeShortLabels.value[checkinSyncDocType.value],
+          })
         } catch (syncErr) {
           notice.value = syncErr instanceof ApiClientError
-            ? `打卡已转为路线图笔记，但同步文档未完成：${syncErr.message}`
-            : '打卡已转为路线图笔记，请进入笔记窗口手动同步文档'
+            ? t('roadmap.checkin.noticeSyncFailed', { message: syncErr.message })
+            : t('roadmap.checkin.noticeSyncManual')
         }
       } else {
-        notice.value = '打卡心得已沉淀为路线图笔记'
+        notice.value = t('roadmap.checkin.noticeSavedNote')
       }
     }
     checkinOpen.value = false
@@ -1264,7 +1287,7 @@ async function submitCheckin() {
       openNotesModal(createdNote.node_id, createdNote.id)
     }
   } catch (err) {
-    error.value = err instanceof ApiClientError ? err.message : '打卡失败'
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.checkin.submitError')
   }
 }
 
@@ -1276,7 +1299,34 @@ watch(() => props.spaceId, () => {
   statusFilter.value = 'all'
   void loadList()
 })
-onMounted(() => void loadList())
+async function loadDueReviews() {
+  try {
+    const qs = props.spaceId ? `?space_id=${encodeURIComponent(props.spaceId)}` : ''
+    dueReviews.value = await api<DueReview[]>(`/api/v1/roadmaps/reviews/due${qs}`)
+  } catch {
+    dueReviews.value = []
+  }
+}
+
+async function submitNodeReview(it: DueReview, rating: 'again' | 'hard' | 'good' | 'easy') {
+  reviewingId.value = it.node_id
+  try {
+    await api(`/api/v1/roadmaps/${it.roadmap_id}/nodes/${it.node_id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ rating }),
+    })
+    await loadDueReviews()
+  } catch (e) {
+    error.value = e instanceof ApiClientError ? e.message : t('roadmap.dueReview.submitError')
+  } finally {
+    reviewingId.value = ''
+  }
+}
+
+onMounted(() => {
+  void loadList()
+  void loadDueReviews()
+})
 </script>
 
 <template>
@@ -1284,7 +1334,7 @@ onMounted(() => void loadList())
     <p v-if="error" class="rm-err">{{ error }}</p>
     <p v-if="notice" class="rm-notice">
       <span>{{ notice }}</span>
-      <button type="button" class="rm-icon-btn" aria-label="关闭提示" @click="notice = ''"><X :size="13" /></button>
+      <button type="button" class="rm-icon-btn" :aria-label="t('roadmap.panel.closeNoticeAria')" @click="notice = ''"><X :size="13" /></button>
     </p>
 
     <!-- 总览卡片视图 -->
@@ -1293,19 +1343,19 @@ onMounted(() => void loadList())
         <div class="rm-title-group">
           <span class="rm-title-icon"><MapIcon :size="17" /></span>
           <div class="rm-title-text">
-            <h2>学习路线图</h2>
-            <p class="rm-sub">规划阶段性技术栈路径，打卡记录进度并关联知识库笔记</p>
+            <h2>{{ t('roadmap.panel.overviewTitle') }}</h2>
+            <p class="rm-sub">{{ t('roadmap.panel.overviewSubtitle') }}</p>
           </div>
           <span v-if="roadmaps.length" class="rm-count-pill">{{ roadmaps.length }}</span>
         </div>
         <div class="rm-head-actions">
           <button type="button" class="ghost" @click="importOpen = true">
             <Upload :size="14" />
-            导入 Markdown
+            {{ t('roadmap.panel.importMd') }}
           </button>
           <button type="button" class="primary" @click="openCreatePanel">
             <Plus :size="14" />
-            新建路线图
+            {{ t('roadmap.panel.newRoadmap') }}
           </button>
         </div>
       </header>
@@ -1315,12 +1365,33 @@ onMounted(() => void loadList())
           <input
             ref="createInputRef"
             v-model="newRMTitle"
-            placeholder="新路线图标题，例如：Go + pgvector 8周实战"
+            :placeholder="t('roadmap.panel.newRoadmapPlaceholder')"
             @keydown.enter="createRoadmap"
             @keydown.escape="createOpen = false"
           />
-          <button type="button" class="ghost" @click="createOpen = false">取消</button>
-          <button type="button" class="primary" :disabled="!newRMTitle.trim()" @click="createRoadmap">创建并进入</button>
+          <button type="button" class="ghost" @click="createOpen = false">{{ t('common.actions.cancel') }}</button>
+          <button type="button" class="primary" :disabled="!newRMTitle.trim()" @click="createRoadmap">{{ t('roadmap.panel.createAndOpen') }}</button>
+        </div>
+      </section>
+
+      <section v-if="dueReviews.length" class="rm-due-card">
+        <div class="rm-due-head">
+          <strong>{{ t('roadmap.dueReview.title', { count: dueReviews.length }) }}</strong>
+          <span class="rm-stat-muted">{{ t('roadmap.dueReview.subtitle') }}</span>
+        </div>
+        <div class="rm-due-list">
+          <div v-for="it in dueReviews" :key="it.node_id" class="rm-due-row">
+            <div class="rm-due-info">
+              <strong>{{ it.node_title }}</strong>
+              <span class="rm-stat-muted">{{ t('roadmap.dueReview.meta', { roadmap: it.roadmap_title, stage: it.review_stage }) }}</span>
+            </div>
+            <div class="rm-due-btns">
+              <button type="button" class="ghost" :disabled="reviewingId === it.node_id" @click="submitNodeReview(it, 'again')">{{ t('roadmap.dueReview.again') }}</button>
+              <button type="button" class="ghost" :disabled="reviewingId === it.node_id" @click="submitNodeReview(it, 'hard')">{{ t('roadmap.dueReview.hard') }}</button>
+              <button type="button" class="ghost" :disabled="reviewingId === it.node_id" @click="submitNodeReview(it, 'good')">{{ t('roadmap.dueReview.good') }}</button>
+              <button type="button" class="primary" :disabled="reviewingId === it.node_id" @click="submitNodeReview(it, 'easy')">{{ t('roadmap.dueReview.easy') }}</button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1329,13 +1400,13 @@ onMounted(() => void loadList())
           <div class="rm-stats-left">
             <span class="rm-streak-badge">
               <Flame :size="14" />
-              连续打卡 <strong>{{ heatmap.streak }}</strong> 天
+              {{ t('roadmap.heatmap.streakPrefix') }} <strong>{{ heatmap.streak }}</strong> {{ t('roadmap.heatmap.streakUnit') }}
             </span>
             <span class="rm-stat-sep" />
-            <span class="rm-stat-muted">累计 <strong>{{ heatmap.total_minutes }}</strong> 分钟</span>
+            <span class="rm-stat-muted">{{ t('roadmap.heatmap.totalPrefix') }} <strong>{{ heatmap.total_minutes }}</strong> {{ t('roadmap.heatmap.totalUnit') }}</span>
             <span class="rm-stat-sep" />
             <div class="rm-weekly-inline">
-              <span class="rm-stat-muted">本周 {{ thisWeekMinutes }} /</span>
+              <span class="rm-stat-muted">{{ t('roadmap.heatmap.weekPrefix', { minutes: thisWeekMinutes }) }}</span>
               <input
                 v-model.number="weeklyGoalMin"
                 type="number"
@@ -1343,31 +1414,31 @@ onMounted(() => void loadList())
                 max="2400"
                 step="15"
                 class="rm-goal-input"
-                aria-label="周学习目标分钟数"
+                :aria-label="t('roadmap.heatmap.goalInputAria')"
                 @blur="saveWeeklyGoal"
               />
-              <span class="rm-stat-muted">分钟</span>
-              <div class="rm-goal-track" :title="`已完成本周目标的 ${weeklyPct}%`">
+              <span class="rm-stat-muted">{{ t('roadmap.heatmap.totalUnit') }}</span>
+              <div class="rm-goal-track" :title="t('roadmap.heatmap.goalProgressTitle', { pct: weeklyPct })">
                 <div class="rm-goal-fill" :style="{ width: `${weeklyPct}%` }" />
               </div>
               <span class="rm-weekly-pct">{{ weeklyPct }}%</span>
             </div>
           </div>
           <button type="button" class="rm-hm-toggle" @click="heatmapOpen = !heatmapOpen">
-            <span>{{ heatmapOpen ? '收起热力图' : `${heatmapWeeks} 周热力图` }}</span>
+            <span>{{ heatmapOpen ? t('roadmap.heatmap.collapse') : t('roadmap.heatmap.expand', { weeks: heatmapWeeks }) }}</span>
             <ChevronDown :size="14" class="rm-hm-caret" :class="{ open: heatmapOpen }" />
           </button>
         </div>
         <div v-if="heatmapOpen" class="rm-hm-drawer">
           <div class="rm-hm-head">
             <div class="rm-hm-summary">
-              <span>近 {{ heatmapWeeks }} 周活跃 <strong>{{ heatmapStats.activeDays }}</strong> 天</span>
+              <span>{{ t('roadmap.heatmap.summaryActive', { weeks: heatmapWeeks }) }} <strong>{{ heatmapStats.activeDays }}</strong> {{ t('roadmap.heatmap.summaryActiveUnit') }}</span>
               <span class="rm-stat-sep" />
-              <span>累计 <strong>{{ heatmapStats.totalMinutes }}</strong> 分钟</span>
+              <span>{{ t('roadmap.heatmap.summaryTotal') }} <strong>{{ heatmapStats.totalMinutes }}</strong> {{ t('roadmap.heatmap.totalUnit') }}</span>
               <span class="rm-stat-sep" />
-              <span>单日最高 <strong>{{ heatmapStats.maxMinutes }}</strong> 分钟</span>
+              <span>{{ t('roadmap.heatmap.summaryMax') }} <strong>{{ heatmapStats.maxMinutes }}</strong> {{ t('roadmap.heatmap.totalUnit') }}</span>
             </div>
-            <div class="rm-seg" role="tablist" aria-label="热力图时间范围">
+            <div class="rm-seg" role="tablist" :aria-label="t('roadmap.heatmap.rangeAria')">
               <button
                 v-for="opt in heatRangeOptions"
                 :key="opt.weeks"
@@ -1403,7 +1474,7 @@ onMounted(() => void loadList())
                     :class="[`lv-${c.level}`, { 'is-future': c.isFuture, 'is-today': c.isToday }]"
                     :tabindex="c.isFuture ? -1 : 0"
                     :aria-hidden="c.isFuture ? 'true' : undefined"
-                    :aria-label="c.isFuture ? undefined : `${c.date} ${c.weekday} ${c.minutes} 分钟`"
+                    :aria-label="c.isFuture ? undefined : t('roadmap.heatmap.cellAria', { date: c.date, weekday: c.weekday, minutes: c.minutes })"
                     @mouseenter="!c.isFuture && (hoveredHeatCell = c)"
                     @focus="!c.isFuture && (hoveredHeatCell = c)"
                   />
@@ -1415,17 +1486,17 @@ onMounted(() => void loadList())
           <div class="rm-hm-foot">
             <span class="rm-hm-hover" :class="{ active: Boolean(hoveredHeatCell) }">
               <template v-if="hoveredHeatCell">
-                <strong>{{ hoveredHeatCell.date }}</strong>（{{ hoveredHeatCell.weekday }}）·
+                <strong>{{ hoveredHeatCell.date }}</strong> ({{ hoveredHeatCell.weekday }}) ·
                 <template v-if="hoveredHeatCell.minutes > 0">
-                  <span class="rm-hm-hover-val">{{ hoveredHeatCell.minutes }} 分钟</span>
-                  <template v-if="hoveredHeatCell.count > 1"> · {{ hoveredHeatCell.count }} 次打卡</template>
+                  <span class="rm-hm-hover-val">{{ t('roadmap.time.minutes', { count: hoveredHeatCell.minutes }) }}</span>
+                  <template v-if="hoveredHeatCell.count > 1"> · {{ t('roadmap.heatmap.hoverCheckins', { count: hoveredHeatCell.count }) }}</template>
                 </template>
-                <template v-else>无打卡记录</template>
+                <template v-else>{{ t('roadmap.heatmap.hoverNone') }}</template>
               </template>
-              <template v-else>悬停或聚焦格子查看当日详情</template>
+              <template v-else>{{ t('roadmap.heatmap.hoverHint') }}</template>
             </span>
             <div class="rm-hm-legend">
-              <span>少</span>
+              <span>{{ t('roadmap.heatmap.legendLess') }}</span>
               <i
                 v-for="lv in ([0, 1, 2, 3, 4] as const)"
                 :key="lv"
@@ -1433,7 +1504,7 @@ onMounted(() => void loadList())
                 :class="`lv-${lv}`"
                 :title="heatLevelTitles[lv]"
               />
-              <span>多</span>
+              <span>{{ t('roadmap.heatmap.legendMore') }}</span>
             </div>
           </div>
         </div>
@@ -1442,12 +1513,12 @@ onMounted(() => void loadList())
       <div v-if="roadmaps.length > 1" class="rm-filter-bar">
         <div class="rm-search-box">
           <Search :size="14" />
-          <input v-model="searchQuery" placeholder="搜索路线图标题或简介…" aria-label="搜索路线图" />
-          <button v-if="searchQuery" type="button" class="rm-icon-btn" aria-label="清空搜索" @click="searchQuery = ''">
+          <input v-model="searchQuery" :placeholder="t('roadmap.panel.searchPlaceholder')" :aria-label="t('roadmap.panel.searchAria')" />
+          <button v-if="searchQuery" type="button" class="rm-icon-btn" :aria-label="t('roadmap.panel.clearSearchAria')" @click="searchQuery = ''">
             <X :size="12" />
           </button>
         </div>
-        <div class="rm-seg" role="tablist" aria-label="按进度筛选">
+        <div class="rm-seg" role="tablist" :aria-label="t('roadmap.panel.filterAria')">
           <button
             v-for="opt in filterOptions"
             :key="opt.key"
@@ -1463,29 +1534,29 @@ onMounted(() => void loadList())
       </div>
 
       <div v-if="listLoading && !roadmaps.length" class="rm-empty-card">
-        <p class="rm-sub">正在加载学习路线图…</p>
+        <p class="rm-sub">{{ t('roadmap.panel.loadingList') }}</p>
       </div>
 
       <section v-else-if="!roadmaps.length" class="rm-empty-card">
         <div class="rm-empty-icon"><MapIcon :size="24" /></div>
-        <h3>还没有学习路线图</h3>
-        <p class="rm-sub">创建第一条技术栈学习路线，或从 Markdown 清单一键导入多阶段节点。</p>
+        <h3>{{ t('roadmap.panel.emptyTitle') }}</h3>
+        <p class="rm-sub">{{ t('roadmap.panel.emptyDesc') }}</p>
         <div class="rm-head-actions">
           <button type="button" class="primary" @click="openCreatePanel">
             <Plus :size="14" />
-            新建第一条路线图
+            {{ t('roadmap.panel.emptyCreateBtn') }}
           </button>
           <button type="button" class="ghost" @click="importOpen = true">
             <Upload :size="14" />
-            导入 Markdown
+            {{ t('roadmap.panel.importMd') }}
           </button>
         </div>
       </section>
 
       <section v-else-if="!filteredRoadmaps.length" class="rm-empty-card rm-empty-compact">
-        <h3>未找到匹配的路线图</h3>
-        <p class="rm-sub">换个关键词或切换进度筛选试试。</p>
-        <button type="button" class="ghost" @click="resetFilters">重置筛选</button>
+        <h3>{{ t('roadmap.panel.filteredEmptyTitle') }}</h3>
+        <p class="rm-sub">{{ t('roadmap.panel.filteredEmptyDesc') }}</p>
+        <button type="button" class="ghost" @click="resetFilters">{{ t('roadmap.panel.resetFilters') }}</button>
       </section>
 
       <section v-else class="rm-card-grid">
@@ -1510,17 +1581,17 @@ onMounted(() => void loadList())
                 </span>
                 <span v-if="rm.is_team_shared" class="rm-scope-pill">
                   <Users :size="11" />
-                  团队
+                  {{ t('roadmap.scope.team') }}
                 </span>
-                <span v-else class="rm-scope-pill muted-scope">个人</span>
+                <span v-else class="rm-scope-pill muted-scope">{{ t('roadmap.scope.personal') }}</span>
               </div>
               <div class="rm-card-quick" @click.stop>
                 <button
                   v-if="isCurrentPersonalSpace && spaces.hasWritableTeam"
                   type="button"
                   class="rm-icon-btn"
-                  title="同步此路线图到团队空间"
-                  aria-label="同步路线图到团队"
+                  :title="t('roadmap.panel.syncRoadmapTitle')"
+                  :aria-label="t('roadmap.panel.syncRoadmapAria')"
                   @click="openTeamSync('roadmap', rm.id, rm.title)"
                 >
                   <Users :size="13" />
@@ -1528,8 +1599,8 @@ onMounted(() => void loadList())
                 <button
                   type="button"
                   class="rm-icon-btn"
-                  title="Fork 到当前空间"
-                  aria-label="Fork 路线图"
+                  :title="t('roadmap.panel.forkTitle')"
+                  :aria-label="t('roadmap.panel.forkAria')"
                   @click="forkRoadmap(rm.id)"
                 >
                   <GitFork :size="13" />
@@ -1537,8 +1608,8 @@ onMounted(() => void loadList())
                 <button
                   type="button"
                   class="rm-icon-btn danger"
-                  title="删除路线图"
-                  aria-label="删除路线图"
+                  :title="t('roadmap.panel.deleteRoadmapTitle')"
+                  :aria-label="t('roadmap.panel.deleteRoadmapTitle')"
                   @click="deleteRoadmap(rm.id)"
                 >
                   <Trash2 :size="13" />
@@ -1548,12 +1619,12 @@ onMounted(() => void loadList())
 
             <h3 class="rm-card-title">{{ rm.title }}</h3>
             <p class="rm-card-desc">
-              {{ stripMarkdown(rm.description) || '点击进入路线图，添加学习阶段、节点与打卡记录。' }}
+              {{ stripMarkdown(rm.description) || t('roadmap.panel.cardFallbackDesc') }}
             </p>
 
             <div class="rm-card-progress">
               <div class="rm-card-progress-meta">
-                <span>已掌握 {{ rm.mastered_count }} / {{ rm.node_count }} 节点</span>
+                <span>{{ t('roadmap.panel.cardProgress', { mastered: rm.mastered_count, total: rm.node_count }) }}</span>
                 <strong class="rm-card-pct">{{ cardPct(rm) }}%</strong>
               </div>
               <div class="rm-progress-track sm">
@@ -1568,7 +1639,7 @@ onMounted(() => void loadList())
             <div class="rm-card-foot">
               <span class="rm-card-time">{{ formatUpdatedAt(rm.updated_at) }}</span>
               <span class="rm-card-enter">
-                进入学习
+                {{ t('roadmap.panel.enterLearning') }}
                 <ArrowRight :size="13" class="rm-enter-arrow" />
               </span>
             </div>
@@ -1582,8 +1653,8 @@ onMounted(() => void loadList())
           @click="openCreatePanel"
         >
           <span class="rm-new-icon"><Plus :size="18" /></span>
-          <strong>新建学习路线图</strong>
-          <span>或点击右上角「导入 Markdown」</span>
+          <strong>{{ t('roadmap.panel.newCardTitle') }}</strong>
+          <span>{{ t('roadmap.panel.newCardHint') }}</span>
         </button>
       </section>
     </template>
@@ -1593,40 +1664,40 @@ onMounted(() => void loadList())
       <header class="rm-detail-top">
         <button type="button" class="rm-back-btn" @click="backToOverview">
           <ArrowLeft :size="14" />
-          返回全部路线图
+          {{ t('roadmap.panel.backToAll') }}
         </button>
         <div v-if="detail" class="rm-head-actions">
-          <div class="rm-seg" role="tablist" aria-label="路线图视图模式">
-            <button type="button" role="tab" :aria-selected="displayMode === 'list'" :class="{ active: displayMode === 'list' }" @click="displayMode = 'list'">清单</button>
-            <button type="button" role="tab" :aria-selected="displayMode === 'graph'" :class="{ active: displayMode === 'graph' }" @click="displayMode = 'graph'">流程图</button>
-            <button type="button" role="tab" :aria-selected="displayMode === 'timeline'" :class="{ active: displayMode === 'timeline' }" @click="displayMode = 'timeline'">时间轴</button>
+          <div class="rm-seg" role="tablist" :aria-label="t('roadmap.panel.viewModeAria')">
+            <button type="button" role="tab" :aria-selected="displayMode === 'list'" :class="{ active: displayMode === 'list' }" @click="displayMode = 'list'">{{ t('roadmap.panel.views.list') }}</button>
+            <button type="button" role="tab" :aria-selected="displayMode === 'graph'" :class="{ active: displayMode === 'graph' }" @click="displayMode = 'graph'">{{ t('roadmap.panel.views.graph') }}</button>
+            <button type="button" role="tab" :aria-selected="displayMode === 'timeline'" :class="{ active: displayMode === 'timeline' }" @click="displayMode = 'timeline'">{{ t('roadmap.panel.views.timeline') }}</button>
           </div>
           <button type="button" class="primary" @click="openCheckin(null)">
             <CheckCircle2 :size="14" />
-            学习打卡
+            {{ t('roadmap.panel.studyCheckin') }}
           </button>
           <button
             v-if="isCurrentPersonalSpace && spaces.hasWritableTeam"
             type="button"
             class="ghost"
-            title="将此个人路线图同步到团队空间可见"
+            :title="t('roadmap.panel.syncRoadmapDetailTitle')"
             @click="openTeamSync('roadmap', detail.id, detail.title)"
           >
             <Users :size="14" />
-            同步到团队
+            {{ t('roadmap.scope.syncToTeam') }}
           </button>
-          <button type="button" class="ghost" title="Fork 到当前空间" @click="forkRoadmap(detail.id)">
+          <button type="button" class="ghost" :title="t('roadmap.panel.forkTitle')" @click="forkRoadmap(detail.id)">
             <GitFork :size="14" />
-            Fork
+            {{ t('roadmap.panel.forkLabel') }}
           </button>
-          <button type="button" class="ghost danger icon-only" title="删除路线图" aria-label="删除路线图" @click="deleteRoadmap(detail.id)">
+          <button type="button" class="ghost danger icon-only" :title="t('roadmap.panel.deleteRoadmapTitle')" :aria-label="t('roadmap.panel.deleteRoadmapTitle')" @click="deleteRoadmap(detail.id)">
             <Trash2 :size="14" />
           </button>
         </div>
       </header>
 
       <div v-if="detailLoading && !detail" class="rm-empty-card">
-        <p class="rm-sub">正在加载路线图详情…</p>
+        <p class="rm-sub">{{ t('roadmap.panel.loadingDetail') }}</p>
       </div>
 
       <template v-else-if="detail">
@@ -1640,9 +1711,9 @@ onMounted(() => void loadList())
                 </span>
                 <span v-if="detail.is_team_shared" class="rm-scope-pill">
                   <Users :size="11" />
-                  团队共享
+                  {{ t('roadmap.scope.teamShared') }}
                 </span>
-                <span v-else class="rm-scope-pill muted-scope">个人路线</span>
+                <span v-else class="rm-scope-pill muted-scope">{{ t('roadmap.scope.personalRoute') }}</span>
                 <span v-if="detail.updated_at" class="rm-card-time">{{ formatUpdatedAt(detail.updated_at) }}</span>
               </div>
               <h2>{{ detail.title }}</h2>
@@ -1651,7 +1722,7 @@ onMounted(() => void loadList())
             </div>
             <div class="rm-hero-stats">
               <strong class="rm-hero-pct">{{ progressPct }}%</strong>
-              <span>{{ detail.mastered_nodes }} / {{ detail.total_nodes }} 已掌握</span>
+              <span>{{ t('roadmap.panel.heroMastered', { mastered: detail.mastered_nodes, total: detail.total_nodes }) }}</span>
             </div>
           </div>
 
@@ -1666,74 +1737,74 @@ onMounted(() => void loadList())
           <div class="rm-hero-toolbar">
             <button type="button" class="ghost" :class="{ active: stageFormOpen }" @click="toggleStageForm">
               <Layers :size="14" />
-              {{ stageFormOpen ? '收起阶段表单' : '添加阶段' }}
+              {{ stageFormOpen ? t('roadmap.panel.collapseStageForm') : t('roadmap.panel.addStage') }}
             </button>
             <button type="button" class="ghost" :class="{ active: nodeFormOpen }" @click="toggleNodeForm">
               <Plus :size="14" />
-              {{ nodeFormOpen ? '收起节点表单' : '添加节点' }}
+              {{ nodeFormOpen ? t('roadmap.panel.collapseNodeForm') : t('roadmap.panel.addNode') }}
             </button>
             <button type="button" class="ghost" @click="openNotesModal(null)">
               <FileText :size="14" />
-              <span>笔记{{ detail.note_count ? ` (${detail.note_count})` : '' }}</span>
+              <span>{{ detail.note_count ? t('roadmap.panel.notesBtnCount', { count: detail.note_count }) : t('roadmap.panel.notesBtn') }}</span>
             </button>
           </div>
         </section>
 
         <section v-if="stageFormOpen" class="rm-inline-form">
           <div class="rm-inline-form-head">
-            <strong>添加学习阶段</strong>
-            <button type="button" class="rm-icon-btn" aria-label="关闭" @click="stageFormOpen = false"><X :size="14" /></button>
+            <strong>{{ t('roadmap.panel.stageFormTitle') }}</strong>
+            <button type="button" class="rm-icon-btn" :aria-label="t('common.actions.close')" @click="stageFormOpen = false"><X :size="14" /></button>
           </div>
           <div class="rm-create-row">
             <input
               v-model="newStageTitle"
-              placeholder="阶段或周次名称（如：Week 1 基础底座）"
+              :placeholder="t('roadmap.panel.stageTitlePlaceholder')"
               @keydown.enter="createStage"
               @keydown.escape="stageFormOpen = false"
             />
-            <button type="button" class="ghost" @click="stageFormOpen = false">取消</button>
-            <button type="button" class="primary" :disabled="!newStageTitle.trim()" @click="createStage">添加阶段</button>
+            <button type="button" class="ghost" @click="stageFormOpen = false">{{ t('common.actions.cancel') }}</button>
+            <button type="button" class="primary" :disabled="!newStageTitle.trim()" @click="createStage">{{ t('roadmap.panel.addStage') }}</button>
           </div>
         </section>
 
         <section v-if="nodeFormOpen" class="rm-inline-form">
           <div class="rm-inline-form-head">
-            <strong>添加学习节点</strong>
-            <button type="button" class="rm-icon-btn" aria-label="关闭" @click="nodeFormOpen = false"><X :size="14" /></button>
+            <strong>{{ t('roadmap.panel.nodeFormTitle') }}</strong>
+            <button type="button" class="rm-icon-btn" :aria-label="t('common.actions.close')" @click="nodeFormOpen = false"><X :size="14" /></button>
           </div>
           <div class="rm-node-form-grid">
             <label class="rm-field rm-field-wide">
-              <span>学习节点标题</span>
-              <input v-model="newNodeTitle" placeholder="例如：实现 ReAct Agent 循环" @keydown.enter="createNode" />
+              <span>{{ t('roadmap.panel.nodeTitleLabel') }}</span>
+              <input v-model="newNodeTitle" :placeholder="t('roadmap.panel.nodeTitlePlaceholder')" @keydown.enter="createNode" />
             </label>
             <label class="rm-field">
-              <span>所属阶段</span>
+              <span>{{ t('roadmap.panel.nodeStageLabel') }}</span>
               <select v-model="newNodeStage">
-                <option value="">未分阶段</option>
+                <option value="">{{ t('roadmap.panel.nodeStageUnstaged') }}</option>
                 <option v-for="st in detail.stages" :key="st.id" :value="st.id">{{ st.title }}</option>
               </select>
             </label>
             <label class="rm-field">
-              <span>难度分级</span>
+              <span>{{ t('roadmap.panel.nodeDiffLabel') }}</span>
               <select v-model="newNodeDiff">
-                <option value="required">必学</option>
-                <option value="advanced">进阶</option>
-                <option value="project">实战</option>
-                <option value="source_code">源码精读</option>
+                <option value="required">{{ t('roadmap.difficulty.required') }}</option>
+                <option value="advanced">{{ t('roadmap.difficulty.advanced') }}</option>
+                <option value="project">{{ t('roadmap.difficulty.project') }}</option>
+                <option value="source_code">{{ t('roadmap.difficulty.source_code') }}</option>
               </select>
             </label>
             <label class="rm-field">
-              <span>预计学时（h）</span>
+              <span>{{ t('roadmap.panel.nodeHoursLabel') }}</span>
               <input v-model.number="newNodeHours" type="number" min="0.5" step="0.5" placeholder="2" />
             </label>
             <label class="rm-field rm-field-url">
-              <span>参考链接（可选）</span>
+              <span>{{ t('roadmap.panel.nodeUrlLabel') }}</span>
               <input v-model="newNodeURL" placeholder="https://github.com/..." @keydown.enter="createNode" />
             </label>
           </div>
           <div class="rm-form-actions">
-            <button type="button" class="ghost" @click="nodeFormOpen = false">取消</button>
-            <button type="button" class="primary" :disabled="!newNodeTitle.trim()" @click="createNode">添加节点</button>
+            <button type="button" class="ghost" @click="nodeFormOpen = false">{{ t('common.actions.cancel') }}</button>
+            <button type="button" class="primary" :disabled="!newNodeTitle.trim()" @click="createNode">{{ t('roadmap.panel.addNode') }}</button>
           </div>
         </section>
 
@@ -1766,15 +1837,15 @@ onMounted(() => void loadList())
             </div>
           </div>
           <div v-if="!detail.stages.length" class="rm-empty-card rm-empty-compact">
-            <p class="rm-sub">暂无阶段，先点击上方「添加阶段」以生成时间轴。</p>
+            <p class="rm-sub">{{ t('roadmap.panel.timelineEmpty') }}</p>
           </div>
         </section>
 
         <div v-else class="rm-split">
           <div class="rm-split-main">
             <div v-if="!nodeSections.length" class="rm-empty-card rm-empty-compact">
-              <h3>还没有学习阶段与节点</h3>
-              <p class="rm-sub">点击上方「添加阶段」或「添加节点」，开始拆解学习路径。</p>
+              <h3>{{ t('roadmap.panel.splitEmptyTitle') }}</h3>
+              <p class="rm-sub">{{ t('roadmap.panel.splitEmptyDesc') }}</p>
             </div>
 
             <section v-for="sec in nodeSections" :key="sec.id" class="rm-stage-card">
@@ -1793,7 +1864,7 @@ onMounted(() => void loadList())
                   </div>
                 </button>
                 <div class="rm-stage-meta">
-                  <div class="rm-stage-bar" :title="`完成 ${sectionProgress(sec.nodes).pct}%`">
+                  <div class="rm-stage-bar" :title="t('roadmap.node.stageProgressTitle', { pct: sectionProgress(sec.nodes).pct })">
                     <div class="rm-stage-bar-fill" :style="{ width: `${sectionProgress(sec.nodes).pct}%` }" />
                   </div>
                   <span class="rm-stage-pct" :class="{ done: sectionProgress(sec.nodes).pct === 100 && sec.nodes.length > 0 }">
@@ -1802,8 +1873,8 @@ onMounted(() => void loadList())
                   <button
                     type="button"
                     class="rm-icon-btn"
-                    title="在此阶段添加节点"
-                    aria-label="在此阶段添加节点"
+                    :title="t('roadmap.node.addToStageTitle')"
+                    :aria-label="t('roadmap.node.addToStageTitle')"
                     @click="openNodeFormForStage(sec.id)"
                   >
                     <Plus :size="14" />
@@ -1812,7 +1883,7 @@ onMounted(() => void loadList())
               </div>
 
               <div v-if="!collapsedStages[sec.id]" class="rm-node-list">
-                <p v-if="!sec.nodes.length" class="rm-stage-empty">当前阶段暂无学习节点，点击右上角「+」添加。</p>
+                <p v-if="!sec.nodes.length" class="rm-stage-empty">{{ t('roadmap.node.stageEmpty') }}</p>
                 <div
                   v-for="node in sec.nodes"
                   :key="node.id"
@@ -1830,7 +1901,7 @@ onMounted(() => void loadList())
                         class="rm-status-select"
                         :class="`st-${node.progress_status}`"
                         :value="node.progress_status"
-                        aria-label="学习状态"
+                        :aria-label="t('roadmap.node.statusAria')"
                         @click.stop
                         @change="updateProgress(node.id, ($event.target as HTMLSelectElement).value)"
                       >
@@ -1862,7 +1933,7 @@ onMounted(() => void loadList())
                           @click.stop
                         >
                           <ExternalLink :size="11" />
-                          <span>{{ res.title || '参考外链' }}</span>
+                          <span>{{ res.title || t('roadmap.node.externalLinkFallback') }}</span>
                         </a>
                       </template>
                       <template v-if="node.linked_docs?.length">
@@ -1888,7 +1959,7 @@ onMounted(() => void loadList())
                           @click.stop="emit('openDoc', docId)"
                         >
                           <FileText :size="11" />
-                          关联笔记
+                          {{ t('roadmap.node.linkedNoteFallback') }}
                         </button>
                       </template>
                     </div>
@@ -1898,28 +1969,28 @@ onMounted(() => void loadList())
                     <button
                       type="button"
                       class="rm-mini-btn note-btn"
-                      title="查看或新建本节点学习笔记，支持同步到博客/方案/手册/FAQ/闪念"
+                      :title="t('roadmap.node.noteBtnTitle')"
                       @click="openNotesModalForNode(node)"
                     >
                       <FileText :size="12" />
-                      <span>笔记{{ node.note_count ? ` ${node.note_count}` : '' }}</span>
+                      <span>{{ t('roadmap.node.noteBtn') }}{{ node.note_count ? ` ${node.note_count}` : '' }}</span>
                     </button>
                     <button
                       type="button"
                       class="rm-mini-btn quiz-btn"
                       :class="{ 'has-count': (node.quiz_count ?? 0) > 0 }"
-                      title="弹出确认后 AI 新生成一份本节点自测题"
+                      :title="t('roadmap.node.quizBtnTitle')"
                       @click="openNodeQuiz(node)"
                     >
                       <Sparkles :size="12" />
-                      <span>自测{{ node.quiz_count ? ` ${node.quiz_count}` : '' }}</span>
+                      <span>{{ t('roadmap.node.quizBtn') }}{{ node.quiz_count ? ` ${node.quiz_count}` : '' }}</span>
                     </button>
-                    <button type="button" class="rm-mini-btn" @click="openCheckin(node.id)">打卡</button>
+                    <button type="button" class="rm-mini-btn" @click="openCheckin(node.id)">{{ t('roadmap.node.checkinBtn') }}</button>
                     <button
                       type="button"
                       class="rm-mini-btn icon danger"
-                      title="删除节点"
-                      aria-label="删除节点"
+                      :title="t('roadmap.node.deleteAria')"
+                      :aria-label="t('roadmap.node.deleteAria')"
                       @click="deleteNode(node.id)"
                     >
                       <Trash2 :size="12" />
@@ -1935,20 +2006,20 @@ onMounted(() => void loadList())
               <div class="rm-side-head">
                 <h3>
                   <Sparkles :size="13" class="rm-spark" />
-                  <span>自测列表</span>
+                  <span>{{ t('roadmap.quiz.listTitle') }}</span>
                   <span v-if="quizRecords.length" class="rm-count-pill sm">{{ quizRecords.length }}</span>
                 </h3>
                 <div class="rm-quiz-head-btns">
                   <button
                     type="button"
                     class="rm-icon-btn"
-                    title="放大查看与管理历史记录"
-                    aria-label="放大自测"
+                    :title="t('roadmap.quiz.expandTitle')"
+                    :aria-label="t('roadmap.quiz.expandAria')"
                     @click="quizExpanded = true"
                   >
                     <Maximize2 :size="13" />
                   </button>
-                  <button type="button" class="rm-icon-btn" aria-label="收起节点详情" @click="closeNodePanel"><X :size="13" /></button>
+                  <button type="button" class="rm-icon-btn" :aria-label="t('roadmap.panel.closeSideAria')" @click="closeNodePanel"><X :size="13" /></button>
                 </div>
               </div>
               <p class="rm-quiz-target">{{ selectedNode.title }}</p>
@@ -1961,17 +2032,17 @@ onMounted(() => void loadList())
                   @click="stopQuizGeneration"
                 >
                   <Square :size="11" />
-                  <span>停止</span>
+                  <span>{{ t('roadmap.quiz.stop') }}</span>
                 </button>
                 <button
                   v-else
                   type="button"
                   class="rm-mini-btn"
-                  :title="quizRecords.length ? '再生成一份新自测题' : '生成本节点自测题'"
+                  :title="quizRecords.length ? t('roadmap.quiz.regenerateShortTitle') : t('roadmap.quiz.generateShortTitle')"
                   @click="generateQuizForNode(selectedNode)"
                 >
                   <RotateCw :size="11" />
-                  <span>{{ quizRecords.length ? '再次生成' : '生成自测' }}</span>
+                  <span>{{ quizRecords.length ? t('roadmap.quiz.regenerate') : t('roadmap.quiz.generate') }}</span>
                 </button>
                 <button
                   type="button"
@@ -1979,35 +2050,35 @@ onMounted(() => void loadList())
                   @click="quizExpanded = true"
                 >
                   <Maximize2 :size="11" />
-                  <span>放大</span>
+                  <span>{{ t('roadmap.quiz.expand') }}</span>
                 </button>
                 <button
                   v-if="activeQuizRecord && isCurrentTeamSpace && activeQuizRecord.can_edit !== false"
                   type="button"
                   class="rm-mini-btn"
-                  :title="activeQuizRecord.visibility === 'roadmap' ? '改为仅自己可见' : '设为团队路线图成员可见'"
+                  :title="activeQuizRecord.visibility === 'roadmap' ? t('roadmap.scope.switchToPrivateTitle') : t('roadmap.scope.switchToTeamTitle')"
                   @click="toggleQuizVisibility(activeQuizRecord)"
                 >
                   <Users v-if="activeQuizRecord.visibility === 'roadmap'" :size="11" />
                   <Lock v-else :size="11" />
-                  <span>{{ activeQuizRecord.visibility === 'roadmap' ? '团队可见' : '仅自己' }}</span>
+                  <span>{{ activeQuizRecord.visibility === 'roadmap' ? t('roadmap.scope.teamVisible') : t('roadmap.scope.onlySelf') }}</span>
                 </button>
                 <button
                   v-if="activeQuizRecord && spaces.hasWritableTeam && activeQuizRecord.can_edit !== false"
                   type="button"
                   class="rm-mini-btn"
-                  title="将此自测题同步到团队空间文档"
-                  @click="openTeamSync('quiz', activeQuizRecord.id, `${selectedNode?.title || '节点'} · 自测题`)"
+                  :title="t('roadmap.quiz.syncToTeamShortTitle')"
+                  @click="openTeamSync('quiz', activeQuizRecord.id, t('roadmap.quiz.syncDefaultTitle', { name: selectedNode?.title || t('roadmap.node.fallbackName') }))"
                 >
                   <Users :size="11" />
-                  <span>同步到团队</span>
+                  <span>{{ t('roadmap.scope.syncToTeam') }}</span>
                 </button>
                 <button
                   v-if="activeQuizRecord && activeQuizRecord.can_edit !== false"
                   type="button"
                   class="rm-mini-btn icon danger"
-                  title="删除当前记录"
-                  aria-label="删除当前记录"
+                  :title="t('roadmap.quiz.deleteCurrentTitle')"
+                  :aria-label="t('roadmap.quiz.deleteCurrentTitle')"
                   @click="deleteQuizRecord(activeQuizRecord.id)"
                 >
                   <Trash2 :size="12" />
@@ -2022,7 +2093,7 @@ onMounted(() => void loadList())
                   :class="{ active: quizSelectedId === 'draft' }"
                   @click="quizSelectedId = 'draft'"
                 >
-                  {{ quizBusy ? '生成中…' : '草稿' }}
+                  {{ quizBusy ? t('roadmap.quiz.generatingShort') : t('roadmap.quiz.draftLabel') }}
                 </button>
                 <button
                   v-for="(rec, idx) in quizRecords"
@@ -2040,16 +2111,16 @@ onMounted(() => void loadList())
               <p v-if="quizError" class="rm-err">{{ quizError }}</p>
               <!-- eslint-disable-next-line vue/no-v-html -->
               <div v-if="quizDisplayText" class="rm-md rm-quiz-out" v-html="renderMarkdown(quizDisplayText)" />
-              <p v-else-if="quizBusy" class="rm-sub">AI 正在生成自测题…</p>
-              <p v-else-if="quizLoadingList" class="rm-sub">正在加载历史记录…</p>
-              <p v-else-if="!quizError" class="rm-sub">暂无已保存的自测题记录，点击「生成自测」开始。</p>
+              <p v-else-if="quizBusy" class="rm-sub">{{ t('roadmap.quiz.aiGeneratingShort') }}</p>
+              <p v-else-if="quizLoadingList" class="rm-sub">{{ t('roadmap.quiz.loadingHistory') }}</p>
+              <p v-else-if="!quizError" class="rm-sub">{{ t('roadmap.quiz.emptySide') }}</p>
             </section>
 
             <section v-if="selectedNode" class="rm-side-card rm-side-notes-card">
               <div class="rm-side-head">
                 <h3>
                   <FileText :size="13" class="rm-spark" />
-                  <span>笔记列表</span>
+                  <span>{{ t('roadmap.notes.listTitle') }}</span>
                   <span v-if="nodeNotes.length" class="rm-count-pill sm">{{ nodeNotes.length }}</span>
                 </h3>
                 <button
@@ -2059,13 +2130,13 @@ onMounted(() => void loadList())
                 >
                   <Plus v-if="!nodeNotes.length" :size="11" />
                   <FileText v-else :size="11" />
-                  <span>{{ nodeNotes.length ? '管理' : '新建' }}</span>
+                  <span>{{ nodeNotes.length ? t('roadmap.notes.manage') : t('common.actions.create') }}</span>
                 </button>
               </div>
 
               <p v-if="nodeNotesError" class="rm-err">{{ nodeNotesError }}</p>
-              <p v-else-if="nodeNotesLoading && !nodeNotes.length" class="rm-sub">正在加载笔记列表…</p>
-              <p v-else-if="!nodeNotes.length" class="rm-sub">暂无本节点笔记，点击右上角「新建」开始记录。</p>
+              <p v-else-if="nodeNotesLoading && !nodeNotes.length" class="rm-sub">{{ t('roadmap.notes.loadingNodeList') }}</p>
+              <p v-else-if="!nodeNotes.length" class="rm-sub">{{ t('roadmap.notes.emptyNodeList') }}</p>
               <div v-else class="rm-side-note-list">
                 <button
                   v-for="note in nodeNotes"
@@ -2077,7 +2148,7 @@ onMounted(() => void loadList())
                   <div class="rm-side-note-top">
                     <strong class="rm-side-note-title">{{ note.title }}</strong>
                     <span class="rm-scope-pill" :class="{ 'muted-scope': note.visibility !== 'roadmap' }">
-                      {{ note.visibility === 'roadmap' ? '团队' : '私密' }}
+                      {{ note.visibility === 'roadmap' ? t('roadmap.scope.team') : t('roadmap.scope.private') }}
                     </span>
                   </div>
                   <p v-if="stripMarkdown(note.content_md)" class="rm-side-note-snippet">
@@ -2100,52 +2171,52 @@ onMounted(() => void loadList())
 
             <section v-if="checkinOpen" class="rm-side-card">
               <div class="rm-side-head">
-                <h3>提交学习打卡</h3>
-                <button type="button" class="rm-icon-btn" aria-label="关闭打卡表单" @click="checkinOpen = false"><X :size="13" /></button>
+                <h3>{{ t('roadmap.checkin.formTitle') }}</h3>
+                <button type="button" class="rm-icon-btn" :aria-label="t('roadmap.checkin.closeAria')" @click="checkinOpen = false"><X :size="13" /></button>
               </div>
               <div class="rm-checkin-form">
                 <label class="rm-field">
-                  <span>时长（分钟）</span>
+                  <span>{{ t('roadmap.checkin.durationLabel') }}</span>
                   <input v-model.number="checkinMinutes" type="number" min="0" max="1440" />
                 </label>
                 <label class="rm-field">
-                  <span>实战产出链接（Commit / PR / Demo URL）</span>
+                  <span>{{ t('roadmap.checkin.artifactLabel') }}</span>
                   <input v-model="checkinArtifact" placeholder="https://github.com/..." />
                 </label>
                 <label class="rm-field">
-                  <span>学习心得（Markdown）</span>
-                  <textarea v-model="checkinReflection" rows="3" placeholder="记录关键收获与踩坑…" />
+                  <span>{{ t('roadmap.checkin.reflectionLabel') }}</span>
+                  <textarea v-model="checkinReflection" rows="3" :placeholder="t('roadmap.checkin.reflectionPlaceholder')" />
                 </label>
                 <label class="rm-save-chk">
                   <input v-model="checkinSaveNote" type="checkbox" />
-                  <span>沉淀为路线图笔记</span>
+                  <span>{{ t('roadmap.checkin.saveAsNote') }}</span>
                 </label>
                 <label v-if="canWriteCurrentTeamSpace" class="rm-save-chk">
                   <input v-model="checkinShareToRoadmap" type="checkbox" />
-                  <span>同时对本团队路线图成员可见</span>
+                  <span>{{ t('roadmap.checkin.shareToTeam') }}</span>
                 </label>
                 <div v-if="checkinSaveNote" class="rm-checkin-sync-row">
                   <label class="rm-save-chk">
                     <input v-model="checkinSyncDoc" type="checkbox" />
-                    <span>同时同步为</span>
+                    <span>{{ t('roadmap.checkin.alsoSyncAs') }}</span>
                   </label>
                   <select v-model="checkinSyncDocType" :disabled="!checkinSyncDoc" class="rm-sync-type-sel">
-                    <option value="tech_doc">工程手册</option>
-                    <option value="blog">技术博客</option>
-                    <option value="rfc">技术方案</option>
-                    <option value="faq">排障 FAQ</option>
+                    <option value="tech_doc">{{ t('roadmap.docTypes.tech_doc.option') }}</option>
+                    <option value="blog">{{ t('roadmap.docTypes.blog.option') }}</option>
+                    <option value="rfc">{{ t('roadmap.docTypes.rfc.option') }}</option>
+                    <option value="faq">{{ t('roadmap.docTypes.faq.option') }}</option>
                   </select>
                 </div>
                 <div class="rm-form-actions">
-                  <button type="button" class="ghost" @click="checkinOpen = false">取消</button>
-                  <button type="button" class="primary" @click="submitCheckin">提交打卡</button>
+                  <button type="button" class="ghost" @click="checkinOpen = false">{{ t('common.actions.cancel') }}</button>
+                  <button type="button" class="primary" @click="submitCheckin">{{ t('roadmap.checkin.submit') }}</button>
                 </div>
               </div>
             </section>
 
             <section v-if="teamProgress.length" class="rm-side-card">
               <div class="rm-side-head">
-                <h3>团队共学进度看板</h3>
+                <h3>{{ t('roadmap.panel.teamBoardTitle') }}</h3>
                 <span class="rm-count-pill sm">{{ teamProgress.length }}</span>
               </div>
               <div class="rm-team-list">
@@ -2155,31 +2226,31 @@ onMounted(() => void loadList())
                       <span class="rm-avatar">{{ memberInitial(m.display_name) }}</span>
                       <strong>{{ m.display_name }}</strong>
                     </span>
-                    <span class="rm-team-nums" :title="`已掌握 ${m.mastered_count}/${m.total_nodes} · 学习中 ${m.learning_count}`">
+                    <span class="rm-team-nums" :title="t('roadmap.panel.teamBoardTooltip', { mastered: m.mastered_count, total: m.total_nodes, learning: m.learning_count })">
                       {{ m.mastered_count }}/{{ m.total_nodes }} · {{ memberPct(m) }}%
                     </span>
                   </div>
                   <div class="rm-team-track">
                     <div class="rm-team-fill" :style="{ width: `${memberPct(m)}%` }" />
                   </div>
-                  <span v-if="m.learning_count" class="rm-team-sub">学习中 {{ m.learning_count }} 个节点</span>
+                  <span v-if="m.learning_count" class="rm-team-sub">{{ t('roadmap.panel.teamBoardLearning', { count: m.learning_count }) }}</span>
                 </div>
               </div>
             </section>
 
             <section class="rm-side-card">
               <div class="rm-side-head">
-                <h3>{{ isCurrentTeamSpace && checkinScope === 'roadmap' ? '团队打卡动态' : '近期打卡记录' }}</h3>
+                <h3>{{ isCurrentTeamSpace && checkinScope === 'roadmap' ? t('roadmap.checkin.teamTitle') : t('roadmap.checkin.recentTitle') }}</h3>
                 <div class="rm-checkin-head-right">
-                  <div v-if="isCurrentTeamSpace" class="rm-seg sm" role="tablist" aria-label="打卡范围">
-                    <button type="button" :class="{ active: checkinScope === 'mine' }" @click="switchCheckinScope('mine')">我的</button>
-                    <button type="button" :class="{ active: checkinScope === 'roadmap' }" @click="switchCheckinScope('roadmap')">团队</button>
+                  <div v-if="isCurrentTeamSpace" class="rm-seg sm" role="tablist" :aria-label="t('roadmap.checkin.scopeAria')">
+                    <button type="button" :class="{ active: checkinScope === 'mine' }" @click="switchCheckinScope('mine')">{{ t('roadmap.scope.mine') }}</button>
+                    <button type="button" :class="{ active: checkinScope === 'roadmap' }" @click="switchCheckinScope('roadmap')">{{ t('roadmap.scope.team') }}</button>
                   </div>
                   <span v-if="checkins.length" class="rm-count-pill sm">{{ checkins.length }}</span>
                 </div>
               </div>
               <p v-if="!checkins.length" class="rm-sub">
-                {{ isCurrentTeamSpace && checkinScope === 'roadmap' ? '暂无成员共享的打卡动态。' : '暂无打卡记录，点击右上角「学习打卡」开始记录。' }}
+                {{ isCurrentTeamSpace && checkinScope === 'roadmap' ? t('roadmap.checkin.emptyTeam') : t('roadmap.checkin.emptyMine') }}
               </p>
               <div v-else class="rm-checkin-list">
                 <div v-for="c in checkins" :key="c.id" class="rm-checkin-item">
@@ -2189,9 +2260,9 @@ onMounted(() => void loadList())
                       <span v-if="isCurrentTeamSpace && c.author_name && c.can_edit === false" class="rm-scope-pill muted-scope">
                         {{ c.author_name }}
                       </span>
-                      <span v-else-if="c.visibility === 'roadmap'" class="rm-scope-pill">团队可见</span>
+                      <span v-else-if="c.visibility === 'roadmap'" class="rm-scope-pill">{{ t('roadmap.scope.teamVisible') }}</span>
                     </span>
-                    <span class="rm-meta-chip">{{ c.duration_minutes }} 分钟</span>
+                    <span class="rm-meta-chip">{{ t('roadmap.time.minutes', { count: c.duration_minutes }) }}</span>
                   </div>
                   <!-- eslint-disable-next-line vue/no-v-html -->
                   <div v-if="c.reflection_md" class="rm-md rm-checkin-md" v-html="renderMarkdown(c.reflection_md)" />
@@ -2210,28 +2281,28 @@ onMounted(() => void loadList())
                   <div class="rm-checkin-foot">
                     <button v-if="c.can_edit !== false" type="button" class="rm-mini-btn" @click="convertCheckinToNote(c.id)">
                       <FileText :size="11" />
-                      <span>转为笔记</span>
+                      <span>{{ t('roadmap.checkin.convertToNote') }}</span>
                     </button>
                     <button
                       v-if="canWriteCurrentTeamSpace && c.can_edit !== false"
                       type="button"
                       class="rm-mini-btn"
-                      :title="c.visibility === 'roadmap' ? '改为仅自己可见' : '设为团队路线图成员可见'"
+                      :title="c.visibility === 'roadmap' ? t('roadmap.scope.switchToPrivateTitle') : t('roadmap.scope.switchToTeamTitle')"
                       @click="toggleCheckinVisibility(c)"
                     >
                       <Users v-if="c.visibility === 'roadmap'" :size="11" />
                       <Lock v-else :size="11" />
-                      <span>{{ c.visibility === 'roadmap' ? '设为私密' : '团队可见' }}</span>
+                      <span>{{ c.visibility === 'roadmap' ? t('roadmap.scope.setPrivate') : t('roadmap.scope.teamVisible') }}</span>
                     </button>
                     <button
                       v-if="spaces.hasWritableTeam && c.can_edit !== false"
                       type="button"
                       class="rm-mini-btn"
-                      title="同步到团队空间文档"
-                      @click="openTeamSync('checkin', c.id, `${detail?.title || '学习'} · 打卡 ${c.checkin_date}`)"
+                      :title="t('roadmap.checkin.syncToTeamTitle')"
+                      @click="openTeamSync('checkin', c.id, t('roadmap.checkin.syncDefaultTitle', { title: detail?.title || t('roadmap.checkin.fallbackTitle'), date: c.checkin_date }))"
                     >
                       <Users :size="11" />
-                      <span>同步到团队</span>
+                      <span>{{ t('roadmap.scope.syncToTeam') }}</span>
                     </button>
                     <button
                       v-if="c.promoted_doc_id"
@@ -2240,7 +2311,7 @@ onMounted(() => void loadList())
                       @click="emit('openDoc', c.promoted_doc_id)"
                     >
                       <FileText :size="11" />
-                      <span>查看文档</span>
+                      <span>{{ t('roadmap.checkin.viewDoc') }}</span>
                     </button>
                   </div>
                 </div>
@@ -2290,7 +2361,7 @@ onMounted(() => void loadList())
       @stop="stopQuizGeneration"
       @delete="deleteQuizRecord"
       @toggle-visibility="toggleQuizVisibility"
-      @sync-to-team="openTeamSync('quiz', $event.id, `${quizNode?.title || '节点'} · 自测题`)"
+      @sync-to-team="openTeamSync('quiz', $event.id, t('roadmap.quiz.syncDefaultTitle', { name: quizNode?.title || t('roadmap.node.fallbackName') }))"
     />
 
     <TeamSyncModal
@@ -4460,5 +4531,38 @@ textarea {
 .rm-seg.sm button {
   padding: 2px 7px;
   font-size: 11px;
+}
+
+.rm-due-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 45%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-warning) 8%, var(--bg-surface));
+}
+
+.rm-due-head, .rm-due-row, .rm-due-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rm-due-head, .rm-due-row {
+  justify-content: space-between;
+}
+
+.rm-due-list {
+  display: grid;
+  gap: 6px;
+}
+
+.rm-due-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
 }
 </style>

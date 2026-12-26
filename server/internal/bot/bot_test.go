@@ -47,3 +47,35 @@ func TestFormatSearchReplyAndTruncate(t *testing.T) {
 		t.Fatalf("truncate = %q", tr)
 	}
 }
+
+func TestParseCheckinArgsAndInboundPayloads(t *testing.T) {
+	if mins, note := ParseCheckinArgs("45m read grpc"); mins != 45 || note != "read grpc" {
+		t.Fatalf("45m got (%d, %q)", mins, note)
+	}
+	if mins, note := ParseCheckinArgs("2h Raft lab"); mins != 120 || note != "Raft lab" {
+		t.Fatalf("2h got (%d, %q)", mins, note)
+	}
+	if mins, note := ParseCheckinArgs("900 marathon"); mins != 720 || note != "marathon" {
+		t.Fatalf("cap got (%d, %q)", mins, note)
+	}
+	if mins, note := ParseCheckinArgs("read raft"); mins != 30 || note != "read raft" {
+		t.Fatalf("default got (%d, %q)", mins, note)
+	}
+
+	ch, _, err := ExtractInboundMessage("feishu", []byte(`{"type":"url_verification","challenge":"abc123"}`))
+	if err != nil || ch != "abc123" {
+		t.Fatalf("feishu challenge got (%q, %v)", ch, err)
+	}
+	_, txt, err := ExtractInboundMessage("feishu", []byte(`{"event":{"message":{"content":"{\"text\":\"/search k8s\"}"}}}`))
+	if err != nil || txt != "/search k8s" {
+		t.Fatalf("feishu event got (%q, %v)", txt, err)
+	}
+	_, txt, err = ExtractInboundMessage("wecom", []byte(`{"text":{"content":"/ask oom"}}`))
+	if err != nil || txt != "/ask oom" {
+		t.Fatalf("wecom got (%q, %v)", txt, err)
+	}
+	_, txt, err = ExtractInboundMessage("discord", []byte(`{"content":"/checkin 20m docs"}`))
+	if err != nil || txt != "/checkin 20m docs" {
+		t.Fatalf("discord got (%q, %v)", txt, err)
+	}
+}

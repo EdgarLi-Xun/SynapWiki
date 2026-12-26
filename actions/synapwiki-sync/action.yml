@@ -1,0 +1,53 @@
+name: SynapWiki Docs Sync
+description: Trigger SynapWiki Git Webhook sync (with HMAC-SHA256) or push Markdown documents via sw CLI.
+author: SynapWiki
+
+inputs:
+  server_url:
+    description: SynapWiki server base URL (e.g. https://wiki.example.com)
+    required: true
+  repo_id:
+    description: SynapWiki git_sync_repos UUID (for Webhook sync mode)
+    required: false
+    default: ''
+  webhook_secret:
+    description: HMAC-SHA256 secret matching SynapWiki git_sync_repos configuration
+    required: false
+    default: ''
+  branch:
+    description: Branch ref name for webhook payload metadata
+    required: false
+    default: 'refs/heads/main'
+
+runs:
+  using: composite
+  steps:
+    - name: Trigger SynapWiki Webhook Sync
+      shell: bash
+      env:
+        SW_URL: ${{ inputs.server_url }}
+        SW_REPO_ID: ${{ inputs.repo_id }}
+        SW_SECRET: ${{ inputs.webhook_secret }}
+        SW_BRANCH: ${{ inputs.branch }}
+        CHANGED_FILES: ${{ github.event.head_commit.modified }}
+      run: |
+        set -euo pipefail
+        if [[ -z "$SW_REPO_ID" || -z "$SW_SECRET" ]]; then
+          echo "::error::repo_id and webhook_secret are required"
+          exit 1
+        fi
+        TARGET="${SW_URL%/}/api/v1/webhooks/git/${SW_REPO_ID}"
+        COMMIT_SHA="${GITHUB_SHA:-}"
+        FILES_JSON="$(git diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null | python3 -c 'import sys,json; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' || echo '[]')"
+        PAYLOAD="$(python3 -c 'import os,json; print(json.dumps({"ref":os.environ["SW_BRANCH"],"after":os.environ["COMMIT_SHA"],"commits":[{"id":os.environ["COMMIT_SHA"],"modified":json.loads(os.environ["FILES_JSON"])}]}))')"
+        SIG="sha256=$(printf '%s' "$PAYLOAD" | openssl dgst -sha256 -hmac "$SW_SECRET" | awk '{print $2}')"
+        RESP_CODE="$(curl -sS -o /tmp/sw-sync-resp.json -w '%{http_code}' -X POST "$TARGET" \
+          -H 'Content-Type: application/json' \
+          -H "X-Hub-Signature-256: ${SIG}" \
+          -d "$PAYLOAD")"
+        cat /tmp/sw-sync-resp.json
+        echo ""
+        if [[ "$RESP_CODE" -lt 200 || "$RESP_CODE" -ge 300 ]]; then
+          echo "::error::SynapWiki sync failed with HTTP ${RESP_CODE}"
+          exit 1
+        fi

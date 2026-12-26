@@ -37,6 +37,35 @@ func TestRenderDOCXContainsStructureAndMedia(t *testing.T) {
 	if !hasMedia || !strings.Contains(docXML, "Heading1") || !strings.Contains(docXML, "fmt.Println(1)") || !strings.Contains(docXML, "<w:tbl>") {
 		t.Fatalf("docx missing expected elements: media=%v xml=%s", hasMedia, docXML)
 	}
+	if !strings.Contains(docXML, "<w:b/>") {
+		t.Fatalf("docx missing bold inline run: %s", docXML)
+	}
+}
+
+func TestRenderDOCXOrderedListAndInlineStyles(t *testing.T) {
+	md := "1. **第一步** 使用 `go test`\n2. 参考 *斜体* [官网](https://example.com)\n"
+	data, err := RenderDOCX("列表测试", md, nil)
+	if err != nil {
+		t.Fatalf("render docx: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var docXML string
+	for _, f := range zr.File {
+		if f.Name == "word/document.xml" {
+			rc, _ := f.Open()
+			raw, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			docXML = string(raw)
+		}
+	}
+	for _, want := range []string{"1. ", "2. ", "<w:b/>", "<w:i/>", "Consolas", "go test", "https://example.com"} {
+		if !strings.Contains(docXML, want) {
+			t.Fatalf("docx xml missing %q: %s", want, docXML)
+		}
+	}
 }
 
 func TestStripFrontmatterAndTypst(t *testing.T) {

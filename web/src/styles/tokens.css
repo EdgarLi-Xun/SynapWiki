@@ -1,12 +1,18 @@
+/* 设计令牌与全局基础样式：定义明暗模式、界面密度、多套主题预设 CSS 变量及滚动条等基础规则 */
+
+/* 默认暗色基准令牌（未显式指定 data-mode 时亦按暗色生效） */
 :root,
 html[data-mode='dark'] {
+  /* 背景层级色板（画布 / 外框 / 卡片表面 / 浮层 / 代码块） */
   --bg-canvas: #0c1017;
   --bg-chrome: #10151e;
   --bg-surface: #121822;
   --bg-elevated: #1a2333;
   --bg-code: #090d14;
+  /* 边框层级色（弱分隔线 / 强调边框） */
   --border-subtle: #222d3f;
   --border-strong: #324159;
+  /* 主强调色与语义状态色（主色 / 成功 / 警告 / 危险 / 紫色辅助及其柔化背景） */
   --accent-primary: #3b82f6;
   --accent-soft: rgba(59, 130, 246, 0.14);
   --accent-success: #10b981;
@@ -17,34 +23,44 @@ html[data-mode='dark'] {
   --accent-danger-soft: rgba(239, 68, 68, 0.14);
   --accent-purple: #8b5cf6;
   --accent-purple-soft: rgba(139, 92, 246, 0.16);
+  /* 文本层级色（主文本 / 次级文本 / 弱化辅助文本） */
   --text-primary: #e5ecf4;
   --text-secondary: #cbd5e1;
   --text-muted: #8b9bb4;
+  /* 圆角梯度令牌 */
   --radius-xs: 5px;
   --radius-sm: 7px;
   --radius-md: 10px;
   --radius-lg: 14px;
+  /* 阴影层级令牌（极轻 / 小 / 中 / 弹窗大阴影） */
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
   --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.28);
   --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.36);
   --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.54);
+  /* 工作区画布点阵背景纹理与间距 */
   --canvas-pattern: radial-gradient(rgba(148, 163, 184, 0.085) 1px, transparent 1px);
   --canvas-pattern-size: 20px 20px;
+  /* 文档正文容器默认外观（透明无边框卡片，由 paper 预设覆盖为纸面卡片） */
   --article-bg: transparent;
   --article-border: transparent;
   --article-pad: 4px 0 12px;
   --article-shadow: none;
   --article-radius: var(--radius-md);
+  /* 全局对话框遮罩层背景色 */
   --dialog-backdrop: rgba(3, 7, 18, 0.62);
+  /* 警告按钮背景与文字配色 */
   --btn-warning-bg: #f59e0b;
   --btn-warning-text: #0f172a;
+  /* 默认等宽代码字体栈（会被 theme store 动态覆盖） */
   --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  /* 舒适密度下的基准字号、行高、内边距与间距 */
   --font-size-base: 13px;
   --line-height-base: 1.5;
   --density-pad: 16px;
   --density-gap: 16px;
 }
 
+/* 紧凑信息密度覆盖令牌：缩小字号、行高及组件间距 */
 html[data-density='compact'] {
   --font-size-base: 12px;
   --line-height-base: 1.38;
@@ -52,14 +68,18 @@ html[data-density='compact'] {
   --density-gap: 10px;
 }
 
+/* 浅色基准令牌：覆盖背景、边框、语义色、文字、阴影、点阵与遮罩 */
 html[data-mode='light'] {
+  /* 背景层级色板 */
   --bg-canvas: #f3f5f9;
   --bg-chrome: #fafbfd;
   --bg-surface: #ffffff;
   --bg-elevated: #edf1f7;
   --bg-code: #f5f7fa;
+  /* 边框层级色 */
   --border-subtle: #e2e7ef;
   --border-strong: #c8d1df;
+  /* 主强调色与语义状态色 */
   --accent-primary: #2563eb;
   --accent-soft: rgba(37, 99, 235, 0.09);
   --accent-success: #059669;
@@ -70,50 +90,62 @@ html[data-mode='light'] {
   --accent-danger-soft: rgba(220, 38, 38, 0.1);
   --accent-purple: #7c3aed;
   --accent-purple-soft: rgba(124, 58, 237, 0.1);
+  /* 文本层级色 */
   --text-primary: #0f172a;
   --text-secondary: #334155;
   --text-muted: #64748b;
+  /* 阴影层级令牌 */
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
   --shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.06);
   --shadow-md: 0 10px 26px rgba(15, 23, 42, 0.09);
   --shadow-lg: 0 24px 60px rgba(15, 23, 42, 0.14);
+  /* 浅色画布点阵背景 */
   --canvas-pattern: radial-gradient(rgba(15, 23, 42, 0.075) 1px, transparent 1px);
   --canvas-pattern-size: 20px 20px;
+  /* 浅色对话框遮罩与警告按钮 */
   --dialog-backdrop: rgba(15, 23, 42, 0.38);
   --btn-warning-bg: #b45309;
   --btn-warning-text: #ffffff;
 }
 
 /* 极客冷感预设（Linear / Raycast 风格） */
+/* 午夜蓝预设 - 浅色模式主色 */
 html[data-mode='light'][data-preset='midnight'] {
   --accent-primary: #2563eb;
   --accent-soft: rgba(37, 99, 235, 0.09);
 }
+/* 午夜蓝预设 - 暗色模式主色 */
 html[data-mode='dark'][data-preset='midnight'] {
   --accent-primary: #3b82f6;
   --accent-soft: rgba(59, 130, 246, 0.14);
 }
 
+/* 翡翠绿预设 - 浅色模式主色 */
 html[data-mode='light'][data-preset='emerald'] {
   --accent-primary: #059669;
   --accent-soft: rgba(5, 150, 105, 0.09);
 }
+/* 翡翠绿预设 - 暗色模式主色 */
 html[data-mode='dark'][data-preset='emerald'] {
   --accent-primary: #10b981;
   --accent-soft: rgba(16, 185, 129, 0.15);
 }
 
+/* 石板灰预设 - 浅色模式主色 */
 html[data-mode='light'][data-preset='slate'] {
   --accent-primary: #475569;
   --accent-soft: rgba(71, 85, 105, 0.1);
 }
+/* 石板灰预设 - 暗色模式主色 */
 html[data-mode='dark'][data-preset='slate'] {
   --accent-primary: #94a3b8;
   --accent-soft: rgba(148, 163, 184, 0.16);
 }
 
 /* 温润纸感预设（Craft / Notion 风格） */
+/* 纸感预设 - 浅色模式：暖米色纸面、圆润圆角与独立文章卡片容器 */
 html[data-mode='light'][data-preset='paper'] {
+  /* 暖色纸面背景与边框 */
   --bg-canvas: #f5f0e6;
   --bg-chrome: #faf6ee;
   --bg-surface: #fffdf9;
@@ -121,11 +153,13 @@ html[data-mode='light'][data-preset='paper'] {
   --bg-code: #f2ece0;
   --border-subtle: #e3dac7;
   --border-strong: #cfc3aa;
+  /* 墨色文字与琥珀棕强调色 */
   --text-primary: #1f2428;
   --text-secondary: #3f464e;
   --text-muted: #6e6a61;
   --accent-primary: #b45309;
   --accent-soft: rgba(180, 83, 9, 0.11);
+  /* 放大圆角与暖色系柔和阴影 */
   --radius-xs: 6px;
   --radius-sm: 9px;
   --radius-md: 12px;
@@ -134,18 +168,22 @@ html[data-mode='light'][data-preset='paper'] {
   --shadow-sm: 0 6px 16px rgba(68, 52, 28, 0.07);
   --shadow-md: 0 12px 30px rgba(68, 52, 28, 0.1);
   --shadow-lg: 0 24px 60px rgba(31, 41, 51, 0.14);
+  /* 移除点阵纹理，将文章正文渲染为带边框与阴影的独立卡片 */
   --canvas-pattern: none;
   --article-bg: #fffdf9;
   --article-border: #e3dac7;
   --article-pad: 30px 36px;
   --article-shadow: 0 6px 24px rgba(68, 52, 28, 0.06);
   --article-radius: 16px;
+  /* 遮罩与警告按钮配色 */
   --dialog-backdrop: rgba(31, 41, 51, 0.36);
   --btn-warning-bg: #b45309;
   --btn-warning-text: #ffffff;
 }
 
+/* 纸感预设 - 暗色模式：深胡桃暖黑背景与独立暗色纸面文章卡片 */
 html[data-mode='dark'][data-preset='paper'] {
+  /* 暖暗色背景与边框 */
   --bg-canvas: #161310;
   --bg-chrome: #1b1713;
   --bg-surface: #201c17;
@@ -153,11 +191,13 @@ html[data-mode='dark'][data-preset='paper'] {
   --bg-code: #14110e;
   --border-subtle: #352d25;
   --border-strong: #4a3f34;
+  /* 暖白文字与琥珀强调色 */
   --text-primary: #ede6dc;
   --text-secondary: #d4cabd;
   --text-muted: #9e9384;
   --accent-primary: #d97706;
   --accent-soft: rgba(217, 119, 6, 0.16);
+  /* 圆角与暗色阴影 */
   --radius-xs: 6px;
   --radius-sm: 9px;
   --radius-md: 12px;
@@ -165,6 +205,7 @@ html[data-mode='dark'][data-preset='paper'] {
   --shadow-xs: 0 1px 3px rgba(0, 0, 0, 0.32);
   --shadow-sm: 0 6px 18px rgba(0, 0, 0, 0.34);
   --shadow-md: 0 14px 32px rgba(0, 0, 0, 0.42);
+  /* 移除点阵纹理，启用暗色独立纸面卡片容器 */
   --canvas-pattern: none;
   --article-bg: #201c17;
   --article-border: #352d25;
@@ -173,10 +214,12 @@ html[data-mode='dark'][data-preset='paper'] {
   --article-radius: 16px;
 }
 
+/* 全局盒模型重置：宽高包含内边距与边框 */
 * {
   box-sizing: border-box;
 }
 
+/* 页面根容器基础布局、配色与字体渲染平滑设置 */
 html,
 body,
 #app {
@@ -191,28 +234,34 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
+/* 文本选中高亮样式：基于当前主色混入 24% 透明度 */
 ::selection {
   background: color-mix(in srgb, var(--accent-primary) 24%, transparent);
   color: var(--text-primary);
 }
 
+/* 行内代码、代码块与等宽辅助类统一使用等宽字体令牌 */
 code,
 pre,
 .mono {
   font-family: var(--font-mono);
 }
 
+/* WebKit 内核全局细滚动条尺寸 */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
+/* 滚动条轨道透明 */
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+/* 滚动条滑块默认样式 */
 ::-webkit-scrollbar-thumb {
   background: var(--border-subtle);
   border-radius: 99px;
 }
+/* 滚动条滑块悬停加深颜色 */
 ::-webkit-scrollbar-thumb:hover {
   background: var(--border-strong);
 }

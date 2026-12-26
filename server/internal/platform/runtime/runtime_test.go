@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/riverqueue/river"
 	"github.com/synapwiki/synapwiki/server/internal/config"
 	"github.com/synapwiki/synapwiki/server/internal/platform/db"
 )
@@ -23,8 +24,20 @@ func testConfig(t *testing.T) config.Config {
 	}
 }
 
-func TestNewWorkersRegistersPlaceholder(t *testing.T) {
-	workers, err := newWorkers()
+type testJobArgs struct{}
+
+func (testJobArgs) Kind() string { return "test_job" }
+
+type testJobWorker struct {
+	river.WorkerDefaults[testJobArgs]
+}
+
+func (*testJobWorker) Work(context.Context, *river.Job[testJobArgs]) error { return nil }
+
+func TestNewWorkersRegistersProvidedWorkers(t *testing.T) {
+	workers, err := newWorkers(func(w *river.Workers) error {
+		return river.AddWorkerSafely(w, &testJobWorker{})
+	})
 	if err != nil {
 		t.Fatalf("newWorkers: %v", err)
 	}

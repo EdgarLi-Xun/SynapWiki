@@ -139,3 +139,47 @@ func TestSpaceBackupScopingAndNormalizeType(t *testing.T) {
 		t.Fatalf("full backup api_tokens=(%q,%v)", w, skip)
 	}
 }
+
+func TestStreamEncryptDecryptSWENC2(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "in.tar.gz")
+	enc := filepath.Join(dir, "out.tar.gz.enc")
+	dec := filepath.Join(dir, "dec.tar.gz")
+	// 超过 1 MiB 任意内容验证 SWENC2 魔数、完整性与防篡改
+	payload := bytes.Repeat([]byte("SynapWiki-Stream-Backup-Block!"), 40000)
+	if err := os.WriteFile(src, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EncryptBackupFileStream(src, enc, "stream-pass-2026"); err != nil {
+		t.Fatalf("stream encrypt: %v", err)
+	}
+	isEnc, err := IsEncryptedBackup(enc)
+	if err != nil || !isEnc {
+		t.Fatalf("expected encrypted flag, got (%v, %v)", isEnc, err)
+	}
+	if err := DecryptBackupFileStream(enc, dec, "wrong"); !errors.Is(err, ErrDecryptFailed) {
+		t.Fatalf("wrong pass err=%v, want ErrDecryptFailed", err)
+	}
+	decPath, cleanup, err := DecryptBackupFileIfNeeded(enc, "stream-pass-2026")
+	if err != nil || !cleanup {
+		t.Fatalf("DecryptBackupFileIfNeeded got (%q, %v, %v)", decPath, cleanup, err)
+	}
+	defer os.Remove(decPath)
+	got, err := os.ReadFile(decPath)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("round-trip mismatch len=%d want=%d err=%v", len(got), len(payload), err)
+	}
+	// 模拟末尾尾随脏字节应被拒绝
+	encBytes, _ := os.ReadFile(enc)
+	tampered := filepath.Join(dir, "tampered.enc")
+	_ = os.WriteFile(tampered, append(encBytes, 0x00), 0o600)
+	if err := DecryptBackupFileStream(tampered, dec, "stream-pass-2026"); !errors.Is(err, ErrDecryptFailed) {
+		t.Fatalf("trailing garbage err=%v, want ErrDecryptFailed", err)
+	}
+	// 模拟截断文件应被拒绝
+	trunc := filepath.Join(dir, "trunc.enc")
+	_ = os.WriteFile(trunc, encBytes[:len(encBytes)-10], 0o600)
+	if err := DecryptBackupFileStream(trunc, dec, "stream-pass-2026"); !errors.Is(err, ErrDecryptFailed) {
+		t.Fatalf("truncated err=%v, want ErrDecryptFailed", err)
+	}
+}

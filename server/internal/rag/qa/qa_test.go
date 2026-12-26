@@ -55,3 +55,18 @@ func TestStreamErrorPayload(t *testing.T) {
 		t.Fatalf("unexpected default payload: code=%s msg=%s", code, msg)
 	}
 }
+
+func TestParseSubQueriesAndSynthesisPrompts(t *testing.T) {
+	qs := ParseSubQueries("```json\n[\"Redis 连接池\", \"pgvector 调优\", \"Redis 连接池\"]\n```", "fallback", 4)
+	if len(qs) != 2 || qs[0] != "Redis 连接池" || qs[1] != "pgvector 调优" {
+		t.Fatalf("unexpected subqueries: %+v", qs)
+	}
+	fb := ParseSubQueries("  ", "原始问题", 4)
+	if len(fb) != 1 || fb[0] != "原始问题" {
+		t.Fatalf("expected fallback query, got %+v", fb)
+	}
+	msgs := BuildSynthesisPrompts("对比方案", []SynthesisDoc{{Index: 1, Title: "ADR-1", ContentMd: "内容", Stale: true}})
+	if len(msgs) != 2 || !strings.Contains(msgs[1].Content, "ADR-1") || !strings.Contains(msgs[1].Content, "已过期") {
+		t.Fatalf("unexpected synthesis prompt: %+v", msgs)
+	}
+}

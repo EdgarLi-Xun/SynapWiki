@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/synapwiki/synapwiki/server/internal/asset"
 	"github.com/synapwiki/synapwiki/server/internal/audit"
 	"github.com/synapwiki/synapwiki/server/internal/auth"
@@ -49,7 +51,9 @@ func testRouter(t *testing.T) (http.Handler, *runtime.Runtime) {
 		DataDir:        dir,
 	}
 	rt := runtime.New(cfg)
-	handler := auth.NewHandler(auth.NewService(rt, cfg), rt, false, 0, 0)
+	authSvc := auth.NewService(rt, cfg)
+	authSvc.SetTokenVersionLookupForTest(func(context.Context, uuid.UUID) (int, error) { return 0, nil })
+	handler := auth.NewHandler(authSvc, rt, false, 0, 0)
 	spaceSvc := space.NewService(rt)
 	store, err := storage.NewLocalDisk(dir + "/assets")
 	if err != nil {
@@ -423,5 +427,95 @@ func TestRecovererAndRequestLoggerLevels(t *testing.T) {
 	}
 	if !strings.Contains(recPanic.Body.String(), `"code":"INTERNAL"`) {
 		t.Fatalf("expected unified INTERNAL JSON body, got %s", recPanic.Body.String())
+	}
+}
+
+func TestNewCRUDAndSecurityRoutes(t *testing.T) {
+	router, rt := testRouter(t)
+	rt.MarkReadyForTest()
+	memberToken, err := auth.IssueToken("0123456789abcdef0123456789abcdef", "11111111-1111-1111-1111-111111111111", "member", auth.TokenTypeAccess, 10*60*1e9)
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+
+	// 验证全局安全响应头
+	recHealth := httptest.NewRecorder()
+	router.ServeHTTP(recHealth, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if recHealth.Header().Get("X-Frame-Options") != "DENY" || recHealth.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("missing security headers: %v", recHealth.Header())
+	}
+
+	// 新增接口均须登录鉴权
+	authChecks := []struct{ method, path string }{
+		{http.MethodDelete, "/api/v1/spaces/11111111-1111-1111-1111-111111111111"},
+		{http.MethodGet, "/api/v1/spaces/11111111-1111-1111-1111-111111111111/trash"},
+		{http.MethodPost, "/api/v1/documents/11111111-1111-1111-1111-111111111111/restore"},
+		{http.MethodDelete, "/api/v1/documents/11111111-1111-1111-1111-111111111111/purge"},
+		{http.MethodPatch, "/api/v1/git-sync/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPost, "/api/v1/git-sync/11111111-1111-1111-1111-111111111111/sync"},
+		{http.MethodPatch, "/api/v1/snippets/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPatch, "/api/v1/templates/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPatch, "/api/v1/doc-requests/11111111-1111-1111-1111-111111111111"},
+		{http.MethodDelete, "/api/v1/doc-requests/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPatch, "/api/v1/comments/11111111-1111-1111-1111-111111111111"},
+		{http.MethodDelete, "/api/v1/comments/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPost, "/api/v1/comments/11111111-1111-1111-1111-111111111111/reopen"},
+		{http.MethodPatch, "/api/v1/roadmaps/11111111-1111-1111-1111-111111111111/stages/22222222-2222-2222-2222-222222222222"},
+		{http.MethodPatch, "/api/v1/roadmaps/11111111-1111-1111-1111-111111111111/nodes/22222222-2222-2222-2222-222222222222"},
+		{http.MethodGet, "/api/v1/roadmaps/reviews/due"},
+		{http.MethodPost, "/api/v1/roadmaps/11111111-1111-1111-1111-111111111111/nodes/22222222-2222-2222-2222-222222222222/review"},
+		{http.MethodGet, "/api/v1/spaces/11111111-1111-1111-1111-111111111111/weekly-digest"},
+		{http.MethodPost, "/api/v1/spaces/11111111-1111-1111-1111-111111111111/weekly-digest/push"},
+		{http.MethodPost, "/api/v1/qa/deep-synthesis"},
+		{http.MethodPost, "/api/v1/spaces/11111111-1111-1111-1111-111111111111/import/confluence"},
+		{http.MethodPost, "/api/v1/documents/11111111-1111-1111-1111-111111111111/git-push"},
+		{http.MethodGet, "/api/v1/documents/11111111-1111-1111-1111-111111111111/translations"},
+		{http.MethodPost, "/api/v1/documents/11111111-1111-1111-1111-111111111111/translations"},
+		{http.MethodPost, "/api/v1/documents/11111111-1111-1111-1111-111111111111/presence"},
+		{http.MethodGet, "/api/v1/model-routes"},
+		{http.MethodPut, "/api/v1/model-routes"},
+		{http.MethodDelete, "/api/v1/model-routes/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPost, "/api/v1/backups/incremental"},
+		{http.MethodPost, "/api/v1/backups/11111111-1111-1111-1111-111111111111/verify"},
+	}
+	for _, tc := range authChecks {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unauth %s %s status = %d, want 401", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// SSO config 公开可读且默认未启用
+	recSSO := httptest.NewRecorder()
+	router.ServeHTTP(recSSO, httptest.NewRequest(http.MethodGet, "/api/v1/auth/sso/config", nil))
+	if recSSO.Code != http.StatusOK || !strings.Contains(recSSO.Body.String(), `"enabled":false`) {
+		t.Fatalf("sso config unexpected: code=%d body=%s", recSSO.Code, recSSO.Body.String())
+	}
+
+	// 模型路由写接口与增量/校验备份接口须为 admin
+	adminChecks := []struct{ method, path string }{
+		{http.MethodPut, "/api/v1/model-routes"},
+		{http.MethodDelete, "/api/v1/model-routes/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPost, "/api/v1/backups/incremental"},
+		{http.MethodPost, "/api/v1/backups/11111111-1111-1111-1111-111111111111/verify"},
+	}
+	for _, tc := range adminChecks {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set("Authorization", "Bearer "+memberToken)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("member %s %s status = %d, want 403", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// 管理员重置密码接口须为 admin
+	reqReset := httptest.NewRequest(http.MethodPost, "/api/v1/users/22222222-2222-2222-2222-222222222222/reset-password", bytes.NewBufferString(`{"new_password":"newpassword123"}`))
+	reqReset.Header.Set("Authorization", "Bearer "+memberToken)
+	recReset := httptest.NewRecorder()
+	router.ServeHTTP(recReset, reqReset)
+	if recReset.Code != http.StatusForbidden {
+		t.Fatalf("member reset-password status = %d, want 403", recReset.Code)
 	}
 }

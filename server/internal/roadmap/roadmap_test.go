@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
 )
 
@@ -55,5 +56,29 @@ func TestBuildNodeQuizPromptAndStreamErrors(t *testing.T) {
 	code, msg = quizStreamErrorPayload(errors.New("boom"))
 	if code != "LLM_STREAM_FAILED" || msg == "" {
 		t.Fatalf("unexpected fallback payload: %s %s", code, msg)
+	}
+}
+
+func TestRemapNodeIDs(t *testing.T) {
+	a, b, missing := uuid.New(), uuid.New(), uuid.New()
+	na, nb := uuid.New(), uuid.New()
+	got := RemapNodeIDs([]uuid.UUID{a, missing, a, b}, map[uuid.UUID]uuid.UUID{a: na, b: nb})
+	if len(got) != 2 || got[0] != na || got[1] != nb {
+		t.Fatalf("got %v, want [%v %v]", got, na, nb)
+	}
+}
+
+func TestNextReviewInterval(t *testing.T) {
+	if s, d, st, ok := NextReviewInterval(2, "again"); !ok || s != 0 || d != 1 || st != "review" {
+		t.Fatalf("again got (%d,%d,%s,%v)", s, d, st, ok)
+	}
+	if s, d, st, ok := NextReviewInterval(0, "good"); !ok || s != 1 || d != 3 || st != "mastered" {
+		t.Fatalf("good(0) got (%d,%d,%s,%v)", s, d, st, ok)
+	}
+	if s, d, st, ok := NextReviewInterval(0, "easy"); !ok || s != 2 || d < 3 || st != "mastered" {
+		t.Fatalf("easy(0) got (%d,%d,%s,%v)", s, d, st, ok)
+	}
+	if _, _, _, ok := NextReviewInterval(0, "bogus"); ok {
+		t.Fatal("expected bogus rating rejected")
 	}
 }

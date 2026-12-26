@@ -1,23 +1,33 @@
+/* 全局样式入口：加载设计令牌、Tailwind CSS 基础层、暗色代码高亮覆盖、弹窗过渡动画与打印样式 */
 @import './tokens.css';
 
+/* Tailwind CSS 分层注入（基础重置、组件类、工具类） */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* 暗色模式下切换 Shiki 双主题 CSS 变量，覆盖默认浅色内联样式 */
 html[data-mode='dark'] .shiki,
 html[data-mode='dark'] .shiki span {
+  /* 代码前景色 */
   color: var(--shiki-dark) !important;
+  /* 代码背景色 */
   background-color: var(--shiki-dark-bg) !important;
+  /* 字体斜体样式 */
   font-style: var(--shiki-dark-font-style) !important;
+  /* 字体粗细 */
   font-weight: var(--shiki-dark-font-weight) !important;
+  /* 文本修饰线 */
   text-decoration: var(--shiki-dark-text-decoration) !important;
 }
 
+/* 弹窗/遮罩层进入与离开时的透明度过渡 */
 .sw-modal-enter-active,
 .sw-modal-leave-active {
   transition: opacity 0.18s ease;
 }
 
+/* 弹窗主体、命令面板与对话框面板进入/离开时的位移缩放与透明度过渡 */
 .sw-modal-enter-active .modal,
 .sw-modal-leave-active .modal,
 .sw-modal-enter-active .palette,
@@ -27,11 +37,13 @@ html[data-mode='dark'] .shiki span {
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
 }
 
+/* 遮罩层进入起点与离开终点的隐藏状态 */
 .sw-modal-enter-from,
 .sw-modal-leave-to {
   opacity: 0;
 }
 
+/* 弹窗内容面板进入起点与离开终点的下沉微缩隐藏状态 */
 .sw-modal-enter-from .modal,
 .sw-modal-leave-to .modal,
 .sw-modal-enter-from .palette,
@@ -42,6 +54,7 @@ html[data-mode='dark'] .shiki span {
   transform: translateY(8px) scale(0.97);
 }
 
+/* 无障碍适配：当系统偏好减少动态效果时禁用所有弹窗过渡动画 */
 @media (prefers-reduced-motion: reduce) {
   .sw-modal-enter-active,
   .sw-modal-leave-active,
@@ -55,10 +68,13 @@ html[data-mode='dark'] .shiki span {
   }
 }
 
+/* 打印媒体样式：隐藏导航与辅助面板，展开滚动容器并强制白底深字输出 */
 @media print {
+  /* 隐藏顶栏、面包屑、侧栏、问答区、目录、工具栏及 AI 浮层等非正文元素 */
   .topbar, .crumb, .sidebar, .qa, .qa-toggle, .doc-toc, .toolbar, .ai-bar, .ai-popover {
     display: none !important;
   }
+  /* 解除布局高度与溢出裁剪限制，确保多页正文完整打印并统一为浅色纸面配色 */
   body, .shell, .body, .main, .ws-doc-scroll {
     height: auto !important;
     overflow: visible !important;
@@ -66,6 +82,7 @@ html[data-mode='dark'] .shiki span {
     background: #fff !important;
     color: #111827 !important;
   }
+  /* 代码块与行内代码启用自动换行，避免横向内容被纸张边缘截断 */
   pre, code {
     white-space: pre-wrap !important;
     word-break: break-word !important;

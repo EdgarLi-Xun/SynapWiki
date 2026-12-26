@@ -1,6 +1,7 @@
 package docrequest
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -33,5 +34,26 @@ func TestExtractHotTerms(t *testing.T) {
 	}
 	if terms[0].Tag != "ERR_CONN_RESET" || terms[0].Count != 2 {
 		t.Fatalf("top term got %+v", terms[0])
+	}
+}
+
+func TestFormatWeeklyDigestText(t *testing.T) {
+	text := FormatWeeklyDigestText(WeeklyDigest{
+		SpaceName:      "Backend",
+		PeriodStart:    "2026-12-19",
+		PeriodEnd:      "2026-12-26",
+		NewDocsCount:   3,
+		UpdatedCount:   7,
+		StaleCount:     2,
+		OpenReqCount:   1,
+		CheckinMinutes: 120,
+		ActiveLearners: 2,
+		BlindSpotTerms: []TagCount{{Tag: "pgvector", Count: 3}},
+		StaleDocs:      []DigestDocItem{{Title: "Redis Guide"}},
+	})
+	for _, want := range []string{"Backend", "新增文档 3", "pgvector(3)", "Redis Guide"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("digest text missing %q: %s", want, text)
+		}
 	}
 }

@@ -22,6 +22,16 @@
           if (accent) {
             root.style.setProperty('--accent-primary', accent);
           }
+          var rawLang = localStorage.getItem('locale');
+          if (!rawLang) {
+            var cm = document.cookie.match(/(?:^|; )locale=([^;]*)/);
+            if (cm) rawLang = decodeURIComponent(cm[1]);
+          }
+          if (!rawLang && typeof navigator !== 'undefined') {
+            rawLang = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+          }
+          var low = String(rawLang || '').trim().toLowerCase();
+          root.setAttribute('lang', low.indexOf('en') === 0 ? 'en-US' : 'zh-CN');
         } catch (e) {}
       })();
     </script>

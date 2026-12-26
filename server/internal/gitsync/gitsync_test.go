@@ -30,4 +30,16 @@ func TestWebhookVerification(t *testing.T) {
 	if VerifyWebhookTokenHash(hash, "wrong") {
 		t.Fatal("expected wrong token rejection")
 	}
+	if !VerifyWebhookRequest(hash, secret, body, sig, "") {
+		t.Fatal("expected GitHub signature accepted via VerifyWebhookRequest")
+	}
+	if VerifyWebhookRequest(hash, secret, body, "sha256=bad", secret) {
+		t.Fatal("expected bad GitHub signature rejected even when token header matches")
+	}
+	if !VerifyWebhookRequest(hash, "", body, "", secret) {
+		t.Fatal("expected legacy hash fallback when GitHub signature header absent")
+	}
+	if VerifyWebhookRequest("", secret, body, "", secret) {
+		t.Fatal("expected missing stored hash rejected when GitHub signature header absent")
+	}
 }
