@@ -77,8 +77,10 @@ async function render() {
 
   // 创建自定义 marked 渲染器以接管标题锚点与特殊代码块
   const renderer = new marked.Renderer()
-  // 为标题生成基于 slugify 的锚点 id 并转义标题文本
-  renderer.heading = ({ text, depth }) => `<h${depth} id="${escapeHtml(slugify(text))}">${escapeHtml(text)}</h${depth}>`
+  // 为标题生成基于 slugify 的锚点 id，并通过 parseInline 保留标题内的加粗、行内代码等格式（后续由 sanitizeHtml 统一消毒）
+  renderer.heading = function ({ tokens, text, depth }) {
+    return `<h${depth} id="${escapeHtml(slugify(text))}">${this.parser.parseInline(tokens)}</h${depth}>`
+  }
   // 根据代码块语言信息分流为 mermaid / openapi / whiteboard 或待 Shiki 高亮占位节点
   renderer.code = ({ text, lang }) => {
     // 解析代码块信息串中的语言名、标题与高亮行号

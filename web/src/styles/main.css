@@ -1,5 +1,6 @@
-/* 全局样式入口：加载设计令牌、Tailwind CSS 基础层、暗色代码高亮覆盖、弹窗过渡动画与打印样式 */
+/* 全局样式入口：加载设计令牌、Markdown 排版样式、Tailwind CSS 基础层、暗色代码高亮覆盖、弹窗过渡动画与打印样式 */
 @import './tokens.css';
+@import './markdown.css';
 
 /* Tailwind CSS 分层注入（基础重置、组件类、工具类） */
 @tailwind base;

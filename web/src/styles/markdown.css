@@ -1,0 +1,248 @@
+/* Markdown 正文与 TipTap 编辑区共享排版样式（恢复被 Tailwind Preflight 重置的标准排版元素） */
+
+/* 正文基准字号、行高与颜色，兼容舒适/紧凑密度令牌 */
+:is(.markdown-body, .ProseMirror) {
+  font-size: calc(var(--font-size-base) + 1px);
+  line-height: 1.75;
+  color: var(--text-primary);
+  word-wrap: break-word;
+}
+
+/* 去除容器首尾块级元素的多余上下边距，兼顾文档正文、问答气泡与卡片预览 */
+:is(.markdown-body, .ProseMirror) > :first-child {
+  margin-top: 0;
+}
+:is(.markdown-body, .ProseMirror) > :last-child {
+  margin-bottom: 0;
+}
+
+/* 一至六级标题：建立清晰层级字号、字重、间距与底部分隔线 */
+:is(.markdown-body, .ProseMirror) :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+:is(.markdown-body, .ProseMirror) h1 {
+  font-size: 1.75em;
+  margin: 1.25em 0 0.6em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+:is(.markdown-body, .ProseMirror) h2 {
+  font-size: 1.42em;
+  margin: 1.2em 0 0.55em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+:is(.markdown-body, .ProseMirror) h3 {
+  font-size: 1.2em;
+  margin: 1.05em 0 0.45em;
+}
+:is(.markdown-body, .ProseMirror) h4 {
+  font-size: 1.06em;
+  margin: 0.95em 0 0.4em;
+}
+:is(.markdown-body, .ProseMirror) h5 {
+  font-size: 0.96em;
+  margin: 0.85em 0 0.35em;
+}
+:is(.markdown-body, .ProseMirror) h6 {
+  font-size: 0.9em;
+  margin: 0.85em 0 0.35em;
+  color: var(--text-muted);
+}
+
+/* 段落间距 */
+:is(.markdown-body, .ProseMirror) p {
+  margin: 0.72em 0;
+}
+
+/* 有序与无序列表：恢复序号/圆点标识、缩进与多级嵌套样式 */
+:is(.markdown-body, .ProseMirror) :is(ul, ol) {
+  margin: 0.7em 0;
+  padding-left: 1.65em;
+}
+:is(.markdown-body, .ProseMirror) ul {
+  list-style-type: disc;
+}
+:is(.markdown-body, .ProseMirror) ul ul {
+  list-style-type: circle;
+}
+:is(.markdown-body, .ProseMirror) ul ul ul {
+  list-style-type: square;
+}
+:is(.markdown-body, .ProseMirror) ol {
+  list-style-type: decimal;
+}
+:is(.markdown-body, .ProseMirror) li {
+  margin: 0.3em 0;
+}
+:is(.markdown-body, .ProseMirror) li > :is(ul, ol) {
+  margin: 0.3em 0;
+}
+:is(.markdown-body, .ProseMirror) li > p {
+  margin: 0.35em 0;
+}
+:is(.markdown-body, .ProseMirror) li > p:first-child {
+  margin-top: 0;
+}
+:is(.markdown-body, .ProseMirror) li > p:last-child {
+  margin-bottom: 0;
+}
+
+/* GFM 任务列表复选框（marked 预览输出） */
+.markdown-body ul:has(> li > input[type='checkbox']) {
+  list-style: none;
+  padding-left: 0.25em;
+}
+.markdown-body li > input[type='checkbox'] {
+  margin: 0 0.5em 0 0;
+  vertical-align: middle;
+  accent-color: var(--accent-primary);
+}
+
+/* TipTap 任务列表布局与复选框对齐 */
+.ProseMirror ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 0.25em;
+}
+.ProseMirror ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+.ProseMirror ul[data-type='taskList'] li > label {
+  flex: 0 0 auto;
+  margin-top: 0.25em;
+  user-select: none;
+}
+.ProseMirror ul[data-type='taskList'] li > label input[type='checkbox'] {
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+}
+.ProseMirror ul[data-type='taskList'] li > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 引用块样式 */
+:is(.markdown-body, .ProseMirror) blockquote {
+  margin: 0.9em 0;
+  padding: 0.4em 1em;
+  border-left: 3.5px solid var(--border-strong);
+  background: color-mix(in srgb, var(--bg-elevated) 55%, transparent);
+  color: var(--text-secondary);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+}
+:is(.markdown-body, .ProseMirror) blockquote > :first-child {
+  margin-top: 0;
+}
+:is(.markdown-body, .ProseMirror) blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* 行内强调、斜体、删除线与链接样式 */
+:is(.markdown-body, .ProseMirror) :is(strong, b) {
+  font-weight: 650;
+  color: var(--text-primary);
+}
+:is(.markdown-body, .ProseMirror) :is(em, i) {
+  font-style: italic;
+}
+:is(.markdown-body, .ProseMirror) :is(del, s) {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+:is(.markdown-body, .ProseMirror) a {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--accent-primary) 45%, transparent);
+}
+:is(.markdown-body, .ProseMirror) a:hover {
+  text-decoration-color: var(--accent-primary);
+}
+
+/* 行内代码胶囊样式（排除代码块内部与 OpenAPI 路径标签） */
+:is(.markdown-body, .ProseMirror) :not(pre) > code:not(.openapi-path) {
+  padding: 0.14em 0.42em;
+  border-radius: var(--radius-xs);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  color: var(--text-primary);
+}
+
+/* 独立代码块样式（TipTap 代码块及降级纯文本 pre） */
+:is(.markdown-body, .ProseMirror) pre {
+  margin: 0.9em 0;
+  padding: 0.85em 1em;
+  border-radius: var(--radius-sm);
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  line-height: 1.6;
+}
+:is(.markdown-body, .ProseMirror) pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+/* Shiki 代码卡片与 Mermaid 容器内的 pre 由各自组件控制外框与边距 */
+.markdown-body .code-card pre,
+.markdown-body pre.mermaid {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* 水平分割线 */
+:is(.markdown-body, .ProseMirror) hr {
+  margin: 1.4em 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* 表格表头、单元格边框与隔行底色 */
+:is(.markdown-body, .ProseMirror) table {
+  width: max-content;
+  max-width: 100%;
+  margin: 1em 0;
+  border-collapse: collapse;
+  overflow-x: auto;
+  display: block;
+  font-size: 0.94em;
+}
+:is(.markdown-body, .ProseMirror) :is(th, td) {
+  border: 1px solid var(--border-subtle);
+  padding: 6px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+:is(.markdown-body, .ProseMirror) th {
+  background: var(--bg-elevated);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+:is(.markdown-body, .ProseMirror) tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--bg-elevated) 35%, transparent);
+}
+:is(.markdown-body, .ProseMirror) :is(th, td) > p {
+  margin: 0;
+}
+
+/* 图片自适应缩放与圆角 */
+:is(.markdown-body, .ProseMirror) img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+  margin: 0.6em 0;
+}

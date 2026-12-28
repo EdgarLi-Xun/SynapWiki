@@ -20,7 +20,7 @@ const DROP_CONTENT_TAGS = new Set([
 /** 允许保留在白名单元素上的属性名集合（全部小写）。 */
 const ALLOWED_ATTRS = new Set([
   'href', 'src', 'alt', 'title', 'id', 'class', 'data-callout', 'data-lang',
-  'open', 'colspan', 'rowspan', 'start', 'align', 'style', 'aria-hidden',
+  'data-title', 'data-hl', 'open', 'colspan', 'rowspan', 'start', 'align', 'style', 'aria-hidden',
 ])
 
 /**
@@ -78,6 +78,24 @@ function sanitizeNode(node: Node) {
     // 窄化为元素节点并规范化标签名为小写
     const el = child as Element
     const tag = el.tagName.toLowerCase()
+    // 仅放行只读 GFM 任务列表复选框（强制剥离其他属性并设为 disabled）
+    if (tag === 'input') {
+      const inputType = (el.getAttribute('type') || '').toLowerCase()
+      if (inputType !== 'checkbox') {
+        node.removeChild(el)
+        continue
+      }
+      const checked = el.hasAttribute('checked')
+      for (const attr of Array.from(el.attributes)) {
+        el.removeAttribute(attr.name)
+      }
+      el.setAttribute('type', 'checkbox')
+      el.setAttribute('disabled', '')
+      if (checked) {
+        el.setAttribute('checked', '')
+      }
+      continue
+    }
     // 命中危险标签集合时直接整棵移除
     if (DROP_CONTENT_TAGS.has(tag)) {
       node.removeChild(el)
