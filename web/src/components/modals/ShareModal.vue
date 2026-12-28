@@ -338,14 +338,16 @@ watch(
             <div v-if="vis === 'public' && publicURL" class="pub-box">
               <p class="muted">{{ t('modals.share.publicUrlsTitle') }}</p>
               <div class="pub-line">
-                <code>{{ publicURL }}</code>
-                <a :href="publicURL" target="_blank" rel="noopener noreferrer" class="mini" :title="t('modals.share.openInNewTab')"><ExternalLink :size="12" /></a>
-                <button type="button" class="mini" @click="copyText(publicURL)"><Copy :size="12" /></button>
+                <code :title="publicURL">{{ publicURL }}</code>
+                <span class="line-actions">
+                  <a :href="publicURL" target="_blank" rel="noopener noreferrer" class="mini" :title="t('modals.share.openInNewTab')"><ExternalLink :size="12" /></a>
+                  <button type="button" class="mini" @click="copyText(publicURL)"><Copy :size="12" /></button>
+                </span>
               </div>
-              <div class="pub-line"><code>{{ publicURL }}/llms.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms.txt`)"><Copy :size="12" /></button></div>
-              <div class="pub-line"><code>{{ publicURL }}/llms-full.txt</code><button type="button" class="mini" @click="copyText(`${publicURL}/llms-full.txt`)"><Copy :size="12" /></button></div>
-              <div class="pub-line"><code>{{ publicURL }}/rss.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/rss.xml`)"><Copy :size="12" /></button></div>
-              <div class="pub-line"><code>{{ publicURL }}/atom.xml</code><button type="button" class="mini" @click="copyText(`${publicURL}/atom.xml`)"><Copy :size="12" /></button></div>
+              <div class="pub-line"><code :title="`${publicURL}/llms.txt`">{{ publicURL }}/llms.txt</code><span class="line-actions"><button type="button" class="mini" @click="copyText(`${publicURL}/llms.txt`)"><Copy :size="12" /></button></span></div>
+              <div class="pub-line"><code :title="`${publicURL}/llms-full.txt`">{{ publicURL }}/llms-full.txt</code><span class="line-actions"><button type="button" class="mini" @click="copyText(`${publicURL}/llms-full.txt`)"><Copy :size="12" /></button></span></div>
+              <div class="pub-line"><code :title="`${publicURL}/rss.xml`">{{ publicURL }}/rss.xml</code><span class="line-actions"><button type="button" class="mini" @click="copyText(`${publicURL}/rss.xml`)"><Copy :size="12" /></button></span></div>
+              <div class="pub-line"><code :title="`${publicURL}/atom.xml`">{{ publicURL }}/atom.xml</code><span class="line-actions"><button type="button" class="mini" @click="copyText(`${publicURL}/atom.xml`)"><Copy :size="12" /></button></span></div>
             </div>
           </template>
 
@@ -375,16 +377,23 @@ watch(
           </div>
 
           <!-- 已有分享链接列表及其状态标签与复制/吊销按钮组 -->
-          <div class="links">
+          <div v-if="links.length" class="links">
             <div v-for="item in links" :key="item.id" class="link-row">
-              <code>{{ item.share_url }}</code>
-              <span v-if="item.has_password" class="pill">{{ t('modals.share.encryptedBadge') }}</span>
-              <span v-if="item.expires_at" class="pill" :class="{ rev: isExpired(item.expires_at) }">
-                {{ isExpired(item.expires_at) ? t('modals.share.expiredBadge') : t('modals.share.expiresUntil', { date: formatDate(item.expires_at) }) }}
-              </span>
-              <span v-if="item.revoked_at" class="pill rev">{{ t('modals.share.revokedBadge') }}</span>
-              <button v-if="!item.revoked_at" type="button" class="mini" @click="copyText(`${origin}${item.share_url}`)"><Copy :size="12" /></button>
-              <button v-if="!item.revoked_at" type="button" class="mini danger" @click="revoke(item.id)"><Trash2 :size="12" /></button>
+              <div class="link-main">
+                <code :title="`${origin}${item.share_url}`">{{ `${origin}${item.share_url}` }}</code>
+                <div v-if="!item.revoked_at" class="line-actions">
+                  <a :href="`${origin}${item.share_url}`" target="_blank" rel="noopener noreferrer" class="mini" :title="t('modals.share.openInNewTab')"><ExternalLink :size="12" /></a>
+                  <button type="button" class="mini" @click="copyText(`${origin}${item.share_url}`)"><Copy :size="12" /></button>
+                  <button type="button" class="mini danger" @click="revoke(item.id)"><Trash2 :size="12" /></button>
+                </div>
+              </div>
+              <div v-if="item.has_password || item.expires_at || item.revoked_at" class="link-meta">
+                <span v-if="item.has_password" class="pill">{{ t('modals.share.encryptedBadge') }}</span>
+                <span v-if="item.expires_at" class="pill" :class="{ rev: isExpired(item.expires_at) }">
+                  {{ isExpired(item.expires_at) ? t('modals.share.expiredBadge') : t('modals.share.expiresUntil', { date: formatDate(item.expires_at) }) }}
+                </span>
+                <span v-if="item.revoked_at" class="pill rev">{{ t('modals.share.revokedBadge') }}</span>
+              </div>
             </div>
           </div>
 
@@ -410,7 +419,7 @@ watch(
 <style scoped>
 /* 遮罩层与弹窗容器布局 */
 .mask { position: fixed; inset: 0; background: var(--dialog-backdrop); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); z-index: 90; display: grid; place-items: center; padding: 16px; }
-.modal { width: min(520px, 100%); max-height: 86vh; overflow: auto; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 18px 20px; display: grid; gap: 10px; box-shadow: var(--shadow-lg); }
+.modal { width: min(580px, 100%); max-height: 86vh; overflow: auto; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 18px 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; box-shadow: var(--shadow-lg); }
 /* 头部标题栏与关闭图标按钮 */
 header { display: flex; justify-content: space-between; align-items: center; }
 .icon { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; transition: background-color 0.14s ease, color 0.14s ease; }
@@ -430,15 +439,19 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .cur-pill { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--accent-success-soft); color: var(--accent-success); }
 .tag-pill { font-size: 10px; color: var(--text-muted); }
 /* 公开地址展示盒与已创建分享链接列表 */
-.pub-box { background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px; display: grid; gap: 6px; }
-.pub-line, .link-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-.pub-line code, .link-row code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pub-box { background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
+.pub-line { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; min-width: 0; }
+.pub-line code, .link-main code { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; word-break: break-all; line-height: 1.45; user-select: all; }
+.line-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .divider { height: 1px; background: var(--border-subtle); }
-.links { display: grid; gap: 6px; max-height: 180px; overflow: auto; }
+.links { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: 240px; overflow-y: auto; overflow-x: hidden; min-width: 0; }
+.link-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 8px 10px; border-radius: 8px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); font-size: 12px; min-width: 0; }
+.link-main { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.link-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 /* 状态徽章与行内迷你操作按钮 */
 .pill { font-size: 11px; background: var(--bg-elevated); padding: 1px 6px; border-radius: 999px; }
 .pill.rev { color: var(--accent-danger); }
-.mini { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 6px; padding: 3px 6px; cursor: pointer; }
+.mini { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1; border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary); border-radius: 6px; padding: 4px 6px; cursor: pointer; text-decoration: none; }
 .mini:hover { background: var(--bg-elevated); }
 .mini.danger { color: var(--accent-danger); }
 .mini.danger:hover { background: var(--accent-danger-soft); border-color: color-mix(in srgb, var(--accent-danger) 35%, transparent); }
