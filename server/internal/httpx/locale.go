@@ -14,28 +14,36 @@ type localeContextKey struct{}
 
 // WithLocale 将请求语言写入上下文，供不直接持有 *http.Request 的服务层使用。
 func WithLocale(ctx context.Context, locale string) context.Context {
+	// 兜底空上下文，避免后续 WithValue 触发 panic。
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// 将输入语言标签归一化为受支持的区域标识。
 	norm := NormalizeLocale(locale)
+	// 无法识别时回退为默认简体中文。
 	if norm == "" {
 		norm = LocaleZH
 	}
+	// 使用私有键将语言标识写入派生上下文。
 	return context.WithValue(ctx, localeContextKey{}, norm)
 }
 
 // LocaleFromContext 从上下文读取请求语言，缺省返回 zh-CN。
 func LocaleFromContext(ctx context.Context) string {
+	// 仅在上下文非空时尝试读取已写入的语言标识。
 	if ctx != nil {
+		// 校验值类型为字符串且可归一化为受支持语言。
 		if v, ok := ctx.Value(localeContextKey{}).(string); ok {
 			if norm := NormalizeLocale(v); norm != "" {
 				return norm
 			}
 		}
 	}
+	// 未设置或无效时回退为默认简体中文。
 	return LocaleZH
 }
 
+// 受支持的接口与文案语言区域标识常量。
 const (
 	// LocaleZH 简体中文区域标识。
 	LocaleZH = "zh-CN"
@@ -45,16 +53,21 @@ const (
 
 // NormalizeLocale 将原始语言标签归一化为受支持的区域标识，无法识别时返回空字符串。
 func NormalizeLocale(raw string) string {
+	// 去除首尾空白并统一转为小写，兼容大小写混写。
 	v := strings.ToLower(strings.TrimSpace(raw))
+	// 空字符串直接视为未指定语言。
 	if v == "" {
 		return ""
 	}
+	// 任意 en / en-US / en-GB 等前缀均归一化为英文。
 	if strings.HasPrefix(v, "en") {
 		return LocaleEN
 	}
+	// 任意 zh / zh-CN / zh-Hans 等前缀均归一化为简体中文。
 	if strings.HasPrefix(v, "zh") {
 		return LocaleZH
 	}
+	// 不在支持列表内的语言返回空字符串。
 	return ""
 }
 
@@ -70,119 +83,156 @@ type langPref struct {
 
 // ParseAcceptLanguage 解析 HTTP Accept-Language 权重并返回最匹配的受支持语言。
 func ParseAcceptLanguage(header string) string {
+	// 请求头为空或仅含空白时直接返回空串。
 	if strings.TrimSpace(header) == "" {
 		return ""
 	}
+	// 收集所有合法的受支持语言候选项。
 	prefs := []langPref{}
+	// 按逗号拆分多个语言优先级条目。
 	for idx, part := range strings.Split(header, ",") {
+		// 去除单条语言声明首尾空白。
 		part = strings.TrimSpace(part)
+		// 跳过连续逗号导致的空片段。
 		if part == "" {
 			continue
 		}
+		// 按分号拆分语言标签与附加参数（如 q=0.8）。
 		segs := strings.Split(part, ";")
+		// 仅保留能够归一化为受支持语言的条目。
 		loc := NormalizeLocale(segs[0])
 		if loc == "" {
 			continue
 		}
+		// 遵循 HTTP 规范，未显式声明 q 参数时默认权重为 1.0。
 		q := 1.0
+		// 遍历分号后的附加参数查找 q 权重值。
 		for _, seg := range segs[1:] {
 			seg = strings.TrimSpace(seg)
+			// 大小写不敏感匹配 q= 前缀并尝试解析浮点数权重。
 			if strings.HasPrefix(strings.ToLower(seg), "q=") {
 				if parsed, err := strconv.ParseFloat(strings.TrimSpace(seg[2:]), 64); err == nil {
 					q = parsed
 				}
 			}
 		}
+		// 权重小于等于 0 表示客户端明确拒绝该语言，予以跳过。
 		if q <= 0 {
 			continue
 		}
+		// 追加候选项并记录原始位置用于等权稳定排序。
 		prefs = append(prefs, langPref{locale: loc, q: q, order: idx})
 	}
+	// 没有任何受支持的候选项时返回空串。
 	if len(prefs) == 0 {
 		return ""
 	}
+	// 按权重降序排序，权重相同时保持请求头中出现先后顺序。
 	sort.Slice(prefs, func(i, j int) bool {
 		if prefs[i].q != prefs[j].q {
 			return prefs[i].q > prefs[j].q
 		}
 		return prefs[i].order < prefs[j].order
 	})
+	// 返回优先级最高的受支持语言。
 	return prefs[0].locale
 }
 
 // ResolveLocale 按 X-Locale > ?lang= > locale Cookie > Accept-Language > zh-CN 解析请求语言。
 func ResolveLocale(r *http.Request) string {
+	// 仅在请求对象非空时依次检查各层语言来源。
 	if r != nil {
+		// 最高优先级：前端主动透传的 X-Locale 请求头。
 		if loc := NormalizeLocale(r.Header.Get("X-Locale")); loc != "" {
 			return loc
 		}
+		// 次优先级：URL 查询参数中的 lang 字段。
 		if r.URL != nil {
 			if loc := NormalizeLocale(r.URL.Query().Get("lang")); loc != "" {
 				return loc
 			}
 		}
+		// 第三优先级：浏览器持久化的 locale Cookie。
 		if c, err := r.Cookie("locale"); err == nil {
 			if loc := NormalizeLocale(c.Value); loc != "" {
 				return loc
 			}
 		}
+		// 第四优先级：浏览器标准的 Accept-Language 协商头。
 		if loc := ParseAcceptLanguage(r.Header.Get("Accept-Language")); loc != "" {
 			return loc
 		}
 	}
+	// 全部来源均未命中时回退为默认简体中文。
 	return LocaleZH
 }
 
 // IsEnglish 判断当前请求是否应返回英文响应。
 func IsEnglish(r *http.Request) bool {
+	// 解析当前请求语言并与英文常量比对。
 	return ResolveLocale(r) == LocaleEN
 }
 
 // TranslateErrorMessage 按请求语言转换面向用户的错误或提示文案。
 func TranslateErrorMessage(r *http.Request, message string) string {
+	// 复用统一的用户文案翻译入口。
 	return TranslateUserMessage(r, message)
 }
 
 // TranslateUserMessage 按请求语言转换用户可见文案：英文请求译成英文，中文请求把已知英文技术错误译回中文。
 func TranslateUserMessage(r *http.Request, message string) string {
+	// 解析请求语言后交由按语言翻译的核心实现。
 	return TranslateUserMessageForLocale(ResolveLocale(r), message)
 }
 
 // TranslateUserMessageForLocale 按指定语言转换用户可见文案。
 func TranslateUserMessageForLocale(locale, message string) string {
+	// 空白文案无需翻译，直接原样返回。
 	if strings.TrimSpace(message) == "" {
 		return message
 	}
+	// 目标为英文时依次匹配主错误表、补充提示表与动态模板。
 	if NormalizeLocale(locale) == LocaleEN {
+		// 先查主中文错误映射表。
 		if en, ok := errorMessagesEN[message]; ok {
 			return en
 		}
+		// 再查补充运行期提示映射表。
 		if en, ok := extraMessagesEN[message]; ok {
 			return en
 		}
+		// 最后尝试匹配带动态参数的中文文案模板。
 		if translated := translateDynamicToEN(message); translated != "" {
 			return translated
 		}
+		// 未命中任何规则时保留原样返回。
 		return message
 	}
+	// 目标为中文时先查已知英文技术错误精确映射表。
 	if zh, ok := errorMessagesZH[message]; ok {
 		return zh
 	}
+	// 再尝试匹配带错误详情后缀的英文动态错误模板。
 	if translated := translateDynamicToZH(message); translated != "" {
 		return translated
 	}
+	// 未命中时原样返回。
 	return message
 }
 
 // TranslateUserMessages 批量转换用户可见文案。
 func TranslateUserMessages(r *http.Request, messages []string) []string {
+	// 空切片直接原样返回避免无谓分配。
 	if len(messages) == 0 {
 		return messages
 	}
+	// 分配等长结果切片以保留入参原切片不被原地修改。
 	out := make([]string, len(messages))
+	// 逐条按当前请求语言翻译并写入对应位置。
 	for i, msg := range messages {
 		out[i] = TranslateUserMessage(r, msg)
 	}
+	// 返回翻译后的文案切片。
 	return out
 }
 
@@ -471,54 +521,72 @@ var errorMessagesZH = map[string]string{
 
 // translateDynamicToEN 翻译带状态码、维度或文件名的中文动态提示。
 func translateDynamicToEN(message string) string {
+	// 匹配 RSS/Atom 订阅源非 2xx HTTP 状态码提示。
 	if code, ok := strings.CutPrefix(message, "订阅源返回 HTTP "); ok {
 		return "Feed returned HTTP " + code
 	}
+	// 匹配向量维度未命中预建 HNSW 索引的性能提醒。
 	if strings.HasPrefix(message, "当前维度 ") && strings.Contains(message, "未预建 halfvec HNSW 部分索引") {
+		// 剥离固定前后缀提取具体向量维度数值。
 		dim := strings.TrimSuffix(strings.TrimPrefix(message, "当前维度 "), " 未预建 halfvec HNSW 部分索引（预建维度：768/1024/1536），检索性能可能受影响。")
+		// 确认确实完成了裁剪后再拼接英文文案。
 		if dim != message {
 			return "Dimension " + dim + " has no prebuilt halfvec HNSW partial index (indexed dimensions: 768/1024/1536); retrieval performance may be affected."
 		}
 	}
+	// 匹配团队同步时附件记录不存在的告警。
 	if name, ok := cutWrapped(message, "附件 ", " 不存在，已保留原链接"); ok {
 		return "Attachment " + name + " was not found; the original link was kept."
 	}
+	// 匹配团队同步时无权读取源附件的告警。
 	if name, ok := cutWrapped(message, "无权读取附件 ", "，已跳过复制"); ok {
 		return "No permission to read attachment " + name + "; copy skipped."
 	}
+	// 匹配团队同步时附件物理文件缺失的告警。
 	if name, ok := cutWrapped(message, "附件 ", " 物理文件缺失，已跳过复制"); ok {
 		return "Attachment " + name + " is missing on disk; copy skipped."
 	}
+	// 匹配团队同步时复制附件失败的告警。
 	if name, ok := cutWrapped(message, "复制附件 ", " 失败，已跳过"); ok {
 		return "Failed to copy attachment " + name + "; skipped."
 	}
+	// 匹配机器人渠道学习打卡成功回复文案。
 	if mins, ok := cutWrapped(message, "已完成 ", " 分钟学习打卡！"); ok {
 		return "Logged a " + mins + "-minute study check-in."
 	}
+	// 匹配云端模型敏感信息脱敏追加提示。
 	if n, ok := cutWrapped(message, "\n\n（已对发往云端模型的 ", " 处敏感片段执行脱敏）"); ok {
 		return "\n\n(" + n + " sensitive excerpts sent to the cloud model were redacted.)"
 	}
+	// 未命中任何动态中文模板时返回空串。
 	return ""
 }
 
 // translateDynamicToZH 翻译带细节的英文技术错误。
 func translateDynamicToZH(message string) string {
+	// 匹配导入器不支持的文件扩展名错误。
 	if ext, ok := strings.CutPrefix(message, "unsupported import format: "); ok {
 		return "不支持的导入格式：" + ext
 	}
+	// 匹配 DOCX 压缩包损坏或无法打开错误。
 	if rest, ok := strings.CutPrefix(message, "invalid docx archive: "); ok {
 		return "DOCX 压缩包无效：" + rest
 	}
+	// 匹配 DOCX XML 正文解析失败错误。
 	if rest, ok := strings.CutPrefix(message, "parse docx xml: "); ok {
 		return "解析 DOCX XML 失败：" + rest
 	}
+	// 匹配通用 ZIP 压缩包解析失败错误。
 	if rest, ok := strings.CutPrefix(message, "invalid zip archive: "); ok {
 		return "压缩包无效：" + rest
 	}
+	// 匹配 Confluence ZIP 压缩包解析失败错误。
 	if rest, ok := strings.CutPrefix(message, "invalid confluence zip: "); ok {
 		return "Confluence 压缩包无效：" + rest
 	}
+	// 匹配上游 LLM / 接口返回非 2xx 状态码错误。
 	if code, ok := strings.CutPrefix(message, "upstream status "); ok {
+		// 兼容是否附带响应体详情，拆分状态码与错误正文。
 		if detail, found := strings.CutPrefix(code, ""); found {
 			if status, body, split := strings.Cut(detail, ": "); split {
 				return "上游服务返回 HTTP " + status + "：" + body
@@ -526,23 +594,30 @@ func translateDynamicToZH(message string) string {
 			return "上游服务返回 HTTP " + detail
 		}
 	}
+	// 匹配上游 SSE 流式输出中断或报错。
 	if rest, ok := strings.CutPrefix(message, "upstream stream error: "); ok {
 		return "上游流式输出失败：" + rest
 	}
+	// 匹配上游模型 JSON 响应解码失败错误。
 	if rest, ok := strings.CutPrefix(message, "decode model response: "); ok {
 		return "解析模型响应失败：" + rest
 	}
+	// 未命中任何动态英文错误模板时返回空串。
 	return ""
 }
 
 // cutWrapped 提取被固定前后缀包裹的动态片段。
 func cutWrapped(message, prefix, suffix string) (string, bool) {
+	// 同时满足固定前缀与固定后缀才认为匹配成功。
 	if !strings.HasPrefix(message, prefix) || !strings.HasSuffix(message, suffix) {
 		return "", false
 	}
+	// 剥离前后缀得到中间动态内容。
 	inner := strings.TrimSuffix(strings.TrimPrefix(message, prefix), suffix)
+	// 中间动态内容为空时视为未命中。
 	if inner == "" {
 		return "", false
 	}
+	// 返回提取出的动态片段与命中标志。
 	return inner, true
 }

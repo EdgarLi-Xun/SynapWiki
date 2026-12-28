@@ -53,16 +53,19 @@ async function selectLocale(next: AppLocale) {
  * @returns Promise<void>
  */
 async function onToggle() {
-  // 计算切换后的目标语言
+  // 计算切换后的目标语言（中英互切）
   const next: AppLocale = localeStore.locale === 'zh-CN' ? 'en-US' : 'zh-CN'
+  // 更新本地语言状态并在已登录时同步到服务端偏好
   await localeStore.changeLocale(next, auth.isAuthenticated)
+  // 向上抛出语言切换完成事件
   emit('changed', next)
 }
 </script>
 
 <template>
-  <!-- 分段形态：并排展示中文与英文选项 -->
+  <!-- 语言切换视图：根据 variant 渲染分段、菜单行或紧凑图标按钮 -->
   <div v-if="props.variant === 'segmented'" class="locale-seg" role="group" :aria-label="t('common.lang.label')">
+    <!-- 简体中文选项按钮 -->
     <button
       type="button"
       class="seg-btn"
@@ -72,6 +75,7 @@ async function onToggle() {
     >
       中
     </button>
+    <!-- 英文选项按钮 -->
     <button
       type="button"
       class="seg-btn"
@@ -82,8 +86,6 @@ async function onToggle() {
       EN
     </button>
   </div>
-
-  <!-- 菜单形态：整行按钮，右侧显示当前语言对照 -->
   <button
     v-else-if="props.variant === 'menu'"
     type="button"
@@ -91,12 +93,11 @@ async function onToggle() {
     :title="t('common.lang.toggleTitle')"
     @click="onToggle"
   >
+    <!-- 菜单形态：整行按钮，左侧图标与标题，右侧显示当前语言对照 -->
     <Languages :size="15" />
     <span>{{ t('common.lang.label') }}</span>
     <span class="locale-menu-val">{{ localeStore.locale === 'zh-CN' ? '中文 / EN' : 'EN / 中文' }}</span>
   </button>
-
-  <!-- 默认图标形态：显示当前语言简称 -->
   <button
     v-else
     type="button"
@@ -105,13 +106,14 @@ async function onToggle() {
     :aria-label="t('common.lang.toggleTitle')"
     @click="onToggle"
   >
+    <!-- 默认图标形态：显示地球/语言图标与当前语言简称 -->
     <Languages :size="14" />
     <span class="locale-code">{{ localeStore.locale === 'zh-CN' ? '中' : 'EN' }}</span>
   </button>
 </template>
 
 <style scoped>
-/* 紧凑图标按钮 */
+/* 紧凑图标按钮基础样式 */
 .locale-btn {
   display: inline-flex;
   align-items: center;
@@ -130,11 +132,13 @@ async function onToggle() {
   flex-shrink: 0;
   transition: all 0.14s ease;
 }
+/* 紧凑图标按钮悬停态 */
 .locale-btn:hover {
   background: var(--bg-elevated);
   border-color: var(--border-subtle);
   color: var(--text-primary);
 }
+/* 简称文本紧凑行高 */
 .locale-code {
   line-height: 1;
 }
@@ -149,6 +153,7 @@ async function onToggle() {
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
 }
+/* 分段单项按钮默认态 */
 .seg-btn {
   border: 0;
   background: transparent;
@@ -161,16 +166,18 @@ async function onToggle() {
   line-height: 1.3;
   transition: background-color 0.14s ease, color 0.14s ease;
 }
+/* 分段单项按钮悬停态 */
 .seg-btn:hover {
   color: var(--text-primary);
 }
+/* 分段当前激活项高亮卡片样式 */
 .seg-btn.active {
   background: var(--bg-surface);
   color: var(--accent-primary);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
-/* 菜单行按钮 */
+/* 菜单行按钮布局 */
 .locale-menu-btn {
   display: flex;
   align-items: center;
@@ -185,9 +192,11 @@ async function onToggle() {
   font-size: 13px;
   cursor: pointer;
 }
+/* 菜单行按钮悬停态 */
 .locale-menu-btn:hover {
   background: var(--bg-elevated);
 }
+/* 菜单右侧当前语言对照标签 */
 .locale-menu-val {
   margin-left: auto;
   font-size: 11px;

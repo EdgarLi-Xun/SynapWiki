@@ -1856,9 +1856,9 @@ onMounted(() => {
 
 <template>
   <div class="rm-wrap">
-        <!-- 页面错误提示 -->
+    <!-- 页面错误提示 -->
     <p v-if="error" class="rm-err">{{ error }}</p>
-        <!-- 页面成功或同步提示 -->
+    <!-- 页面成功或同步提示 -->
     <p v-if="notice" class="rm-notice">
       <span>{{ notice }}</span>
       <button type="button" class="rm-icon-btn" :aria-label="t('roadmap.panel.closeNoticeAria')" @click="notice = ''"><X :size="13" /></button>
@@ -1866,7 +1866,9 @@ onMounted(() => {
 
     <!-- 总览卡片视图 -->
     <template v-if="!activeId">
+      <!-- 总览顶部标题与操作栏 -->
       <header class="rm-overview-head">
+        <!-- 路线图总览标题与数量角标 -->
         <div class="rm-title-group">
           <span class="rm-title-icon"><MapIcon :size="17" /></span>
           <div class="rm-title-text">
@@ -1875,6 +1877,7 @@ onMounted(() => {
           </div>
           <span v-if="roadmaps.length" class="rm-count-pill">{{ roadmaps.length }}</span>
         </div>
+        <!-- 顶部主操作按钮组：导入 Markdown 与新建路线 -->
         <div class="rm-head-actions">
           <button type="button" class="ghost" @click="importOpen = true">
             <Upload :size="14" />
@@ -1887,6 +1890,7 @@ onMounted(() => {
         </div>
       </header>
 
+      <!-- 新建路线图快捷表单 -->
       <section v-if="createOpen" class="rm-create-panel">
         <div class="rm-create-row">
           <input
@@ -1901,17 +1905,21 @@ onMounted(() => {
         </div>
       </section>
 
+      <!-- 到期复习节点提醒卡片 -->
       <section v-if="dueReviews.length" class="rm-due-card">
+        <!-- 到期复习卡片头部标题 -->
         <div class="rm-due-head">
           <strong>{{ t('roadmap.dueReview.title', { count: dueReviews.length }) }}</strong>
           <span class="rm-stat-muted">{{ t('roadmap.dueReview.subtitle') }}</span>
         </div>
+        <!-- 待复习节点列表与记忆反馈按钮组 -->
         <div class="rm-due-list">
           <div v-for="it in dueReviews" :key="it.node_id" class="rm-due-row">
             <div class="rm-due-info">
               <strong>{{ it.node_title }}</strong>
               <span class="rm-stat-muted">{{ t('roadmap.dueReview.meta', { roadmap: it.roadmap_title, stage: it.review_stage }) }}</span>
             </div>
+            <!-- 间隔重复难度评分按钮组 -->
             <div class="rm-due-btns">
               <button type="button" class="ghost" :disabled="reviewingId === it.node_id" @click="submitNodeReview(it, 'again')">{{ t('roadmap.dueReview.again') }}</button>
               <button type="button" class="ghost" :disabled="reviewingId === it.node_id" @click="submitNodeReview(it, 'hard')">{{ t('roadmap.dueReview.hard') }}</button>
@@ -1922,7 +1930,9 @@ onMounted(() => {
         </div>
       </section>
 
+      <!-- 学习统计与打卡热力图卡片 -->
       <section v-if="heatmap" class="rm-stats-card">
+        <!-- 连续打卡、累计时长与本周目标摘要栏 -->
         <div class="rm-stats-main">
           <div class="rm-stats-left">
             <span class="rm-streak-badge">
@@ -1932,6 +1942,7 @@ onMounted(() => {
             <span class="rm-stat-sep" />
             <span class="rm-stat-muted">{{ t('roadmap.heatmap.totalPrefix') }} <strong>{{ heatmap.total_minutes }}</strong> {{ t('roadmap.heatmap.totalUnit') }}</span>
             <span class="rm-stat-sep" />
+            <!-- 本周学习目标内联编辑与进度条 -->
             <div class="rm-weekly-inline">
               <span class="rm-stat-muted">{{ t('roadmap.heatmap.weekPrefix', { minutes: thisWeekMinutes }) }}</span>
               <input
@@ -1951,12 +1962,15 @@ onMounted(() => {
               <span class="rm-weekly-pct">{{ weeklyPct }}%</span>
             </div>
           </div>
+          <!-- 热力图抽屉展开与收起开关 -->
           <button type="button" class="rm-hm-toggle" @click="heatmapOpen = !heatmapOpen">
             <span>{{ heatmapOpen ? t('roadmap.heatmap.collapse') : t('roadmap.heatmap.expand', { weeks: heatmapWeeks }) }}</span>
             <ChevronDown :size="14" class="rm-hm-caret" :class="{ open: heatmapOpen }" />
           </button>
         </div>
+        <!-- 打卡热力图可展开抽屉 -->
         <div v-if="heatmapOpen" class="rm-hm-drawer">
+          <!-- 热力图周期统计摘要与时间跨度切换 -->
           <div class="rm-hm-head">
             <div class="rm-hm-summary">
               <span>{{ t('roadmap.heatmap.summaryActive', { weeks: heatmapWeeks }) }} <strong>{{ heatmapStats.activeDays }}</strong> {{ t('roadmap.heatmap.summaryActiveUnit') }}</span>
@@ -1965,6 +1979,7 @@ onMounted(() => {
               <span class="rm-stat-sep" />
               <span>{{ t('roadmap.heatmap.summaryMax') }} <strong>{{ heatmapStats.maxMinutes }}</strong> {{ t('roadmap.heatmap.totalUnit') }}</span>
             </div>
+            <!-- 热力图展示周数分段切换器 -->
             <div class="rm-seg" role="tablist" :aria-label="t('roadmap.heatmap.rangeAria')">
               <button
                 v-for="opt in heatRangeOptions"
@@ -1980,6 +1995,7 @@ onMounted(() => {
             </div>
           </div>
 
+          <!-- 热力图网格滚动区域（月份、星期与每日方格） -->
           <div class="rm-hm-scroll" @mouseleave="hoveredHeatCell = null">
             <div class="rm-hm-layout" :style="{ '--hm-weeks': heatmapWeeks }">
               <div class="rm-hm-corner" aria-hidden="true" />
@@ -1991,6 +2007,7 @@ onMounted(() => {
               <div class="rm-hm-weekdays" aria-hidden="true">
                 <span v-for="(lb, i) in weekdayShortLabels" :key="i">{{ lb }}</span>
               </div>
+              <!-- 按周排列的每日打卡方格矩阵 -->
               <div class="rm-hm-weeks">
                 <div v-for="w in heatWeekGrid" :key="`w-${w.index}`" class="rm-hm-week">
                   <button
@@ -2010,6 +2027,7 @@ onMounted(() => {
             </div>
           </div>
 
+          <!-- 热力图底部悬浮详情与强度图例 -->
           <div class="rm-hm-foot">
             <span class="rm-hm-hover" :class="{ active: Boolean(hoveredHeatCell) }">
               <template v-if="hoveredHeatCell">
@@ -2022,6 +2040,7 @@ onMounted(() => {
               </template>
               <template v-else>{{ t('roadmap.heatmap.hoverHint') }}</template>
             </span>
+            <!-- 热力图打卡时长色阶图例 -->
             <div class="rm-hm-legend">
               <span>{{ t('roadmap.heatmap.legendLess') }}</span>
               <i
@@ -2037,7 +2056,9 @@ onMounted(() => {
         </div>
       </section>
 
+      <!-- 路线图搜索框与状态筛选栏 -->
       <div v-if="roadmaps.length > 1" class="rm-filter-bar">
+        <!-- 路线图关键词搜索输入框 -->
         <div class="rm-search-box">
           <Search :size="14" />
           <input v-model="searchQuery" :placeholder="t('roadmap.panel.searchPlaceholder')" :aria-label="t('roadmap.panel.searchAria')" />
@@ -2045,6 +2066,7 @@ onMounted(() => {
             <X :size="12" />
           </button>
         </div>
+        <!-- 路线图学习状态筛选分段控件 -->
         <div class="rm-seg" role="tablist" :aria-label="t('roadmap.panel.filterAria')">
           <button
             v-for="opt in filterOptions"
@@ -2060,11 +2082,14 @@ onMounted(() => {
         </div>
       </div>
 
+      <!-- 路线图列表加载态、空态、筛选无结果态与卡片网格 -->
       <div v-if="listLoading && !roadmaps.length" class="rm-empty-card">
+        <!-- 列表首次加载占位提示 -->
         <p class="rm-sub">{{ t('roadmap.panel.loadingList') }}</p>
       </div>
 
       <section v-else-if="!roadmaps.length" class="rm-empty-card">
+        <!-- 无任何路线图时的引导空态 -->
         <div class="rm-empty-icon"><MapIcon :size="24" /></div>
         <h3>{{ t('roadmap.panel.emptyTitle') }}</h3>
         <p class="rm-sub">{{ t('roadmap.panel.emptyDesc') }}</p>
@@ -2081,12 +2106,14 @@ onMounted(() => {
       </section>
 
       <section v-else-if="!filteredRoadmaps.length" class="rm-empty-card rm-empty-compact">
+        <!-- 搜索或筛选无匹配结果空态 -->
         <h3>{{ t('roadmap.panel.filteredEmptyTitle') }}</h3>
         <p class="rm-sub">{{ t('roadmap.panel.filteredEmptyDesc') }}</p>
         <button type="button" class="ghost" @click="resetFilters">{{ t('roadmap.panel.resetFilters') }}</button>
       </section>
 
       <section v-else class="rm-card-grid">
+        <!-- 路线图总览卡片网格 -->
         <article
           v-for="rm in filteredRoadmaps"
           :key="rm.id"
@@ -2100,7 +2127,9 @@ onMounted(() => {
         >
           <div class="rm-card-strip" />
           <div class="rm-card-body">
+            <!-- 卡片顶部状态徽章与快捷操作区 -->
             <div class="rm-card-top">
+              <!-- 路线进度状态与空间归属标签 -->
               <div class="rm-card-badges">
                 <span class="rm-status-pill" :class="`st-${cardStatus(rm).key}`">
                   <i class="rm-dot" />
@@ -2112,6 +2141,7 @@ onMounted(() => {
                 </span>
                 <span v-else class="rm-scope-pill muted-scope">{{ t('roadmap.scope.personal') }}</span>
               </div>
+              <!-- 卡片快捷按钮组：同步团队、复刻、删除 -->
               <div class="rm-card-quick" @click.stop>
                 <button
                   v-if="isCurrentPersonalSpace && spaces.hasWritableTeam"
@@ -2144,11 +2174,13 @@ onMounted(() => {
               </div>
             </div>
 
+            <!-- 卡片标题与纯文本简介 -->
             <h3 class="rm-card-title">{{ rm.title }}</h3>
             <p class="rm-card-desc">
               {{ stripMarkdown(rm.description) || t('roadmap.panel.cardFallbackDesc') }}
             </p>
 
+            <!-- 卡片掌握节点数与进度条 -->
             <div class="rm-card-progress">
               <div class="rm-card-progress-meta">
                 <span>{{ t('roadmap.panel.cardProgress', { mastered: rm.mastered_count, total: rm.node_count }) }}</span>
@@ -2163,6 +2195,7 @@ onMounted(() => {
               </div>
             </div>
 
+            <!-- 卡片底部更新时间与进入提示 -->
             <div class="rm-card-foot">
               <span class="rm-card-time">{{ formatUpdatedAt(rm.updated_at) }}</span>
               <span class="rm-card-enter">
@@ -2173,6 +2206,7 @@ onMounted(() => {
           </div>
         </article>
 
+        <!-- 网格末尾新建路线图虚线入口卡片 -->
         <button
           v-if="!searchQuery && statusFilter === 'all'"
           type="button"
@@ -2186,19 +2220,22 @@ onMounted(() => {
       </section>
     </template>
 
-    <!-- 详情学习视图 -->
     <template v-else>
+      <!-- 详情学习视图 -->
+      <!-- 详情页顶部返回栏与视图操作区 -->
       <header class="rm-detail-top">
         <button type="button" class="rm-back-btn" @click="backToOverview">
           <ArrowLeft :size="14" />
           {{ t('roadmap.panel.backToAll') }}
         </button>
         <div v-if="detail" class="rm-head-actions">
+          <!-- 详情视图模式切换：列表、图谱、时间轴 -->
           <div class="rm-seg" role="tablist" :aria-label="t('roadmap.panel.viewModeAria')">
             <button type="button" role="tab" :aria-selected="displayMode === 'list'" :class="{ active: displayMode === 'list' }" @click="displayMode = 'list'">{{ t('roadmap.panel.views.list') }}</button>
             <button type="button" role="tab" :aria-selected="displayMode === 'graph'" :class="{ active: displayMode === 'graph' }" @click="displayMode = 'graph'">{{ t('roadmap.panel.views.graph') }}</button>
             <button type="button" role="tab" :aria-selected="displayMode === 'timeline'" :class="{ active: displayMode === 'timeline' }" @click="displayMode = 'timeline'">{{ t('roadmap.panel.views.timeline') }}</button>
           </div>
+          <!-- 详情页顶部打卡、团队同步、复刻与删除操作组 -->
           <button type="button" class="primary" @click="openCheckin(null)">
             <CheckCircle2 :size="14" />
             {{ t('roadmap.panel.studyCheckin') }}
@@ -2223,12 +2260,17 @@ onMounted(() => {
         </div>
       </header>
 
+      <!-- 详情数据加载态与主内容区 -->
       <div v-if="detailLoading && !detail" class="rm-empty-card">
+        <!-- 路线图详情加载中占位 -->
         <p class="rm-sub">{{ t('roadmap.panel.loadingDetail') }}</p>
       </div>
 
       <template v-else-if="detail">
+        <!-- 路线图详情主体内容 -->
+        <!-- 路线图概览头部卡片（标题、进度与工具栏） -->
         <section class="rm-hero">
+          <!-- 概览顶部标题信息与总体完成率统计 -->
           <div class="rm-hero-top">
             <div class="rm-hero-title-block">
               <div class="rm-card-badges">
@@ -2247,12 +2289,14 @@ onMounted(() => {
               <!-- eslint-disable-next-line vue/no-v-html -->
               <div v-if="detail.description" class="rm-md rm-hero-desc" v-html="renderMarkdown(detail.description)" />
             </div>
+            <!-- 总体掌握百分比与节点计数徽章 -->
             <div class="rm-hero-stats">
               <strong class="rm-hero-pct">{{ progressPct }}%</strong>
               <span>{{ t('roadmap.panel.heroMastered', { mastered: detail.mastered_nodes, total: detail.total_nodes }) }}</span>
             </div>
           </div>
 
+          <!-- 路线图整体掌握进度条 -->
           <div class="rm-progress-track">
             <div
               class="rm-progress-fill"
@@ -2261,6 +2305,7 @@ onMounted(() => {
             />
           </div>
 
+          <!-- 详情操作工具栏：新建阶段、新建节点、查看笔记 -->
           <div class="rm-hero-toolbar">
             <button type="button" class="ghost" :class="{ active: stageFormOpen }" @click="toggleStageForm">
               <Layers :size="14" />
@@ -2277,6 +2322,7 @@ onMounted(() => {
           </div>
         </section>
 
+        <!-- 内联新增学习阶段表单 -->
         <section v-if="stageFormOpen" class="rm-inline-form">
           <div class="rm-inline-form-head">
             <strong>{{ t('roadmap.panel.stageFormTitle') }}</strong>
@@ -2294,11 +2340,13 @@ onMounted(() => {
           </div>
         </section>
 
+        <!-- 内联新增学习节点表单 -->
         <section v-if="nodeFormOpen" class="rm-inline-form">
           <div class="rm-inline-form-head">
             <strong>{{ t('roadmap.panel.nodeFormTitle') }}</strong>
             <button type="button" class="rm-icon-btn" :aria-label="t('common.actions.close')" @click="nodeFormOpen = false"><X :size="14" /></button>
           </div>
+          <!-- 新增节点字段网格：标题、阶段、难度、预估工时与链接 -->
           <div class="rm-node-form-grid">
             <label class="rm-field rm-field-wide">
               <span>{{ t('roadmap.panel.nodeTitleLabel') }}</span>
@@ -2329,20 +2377,25 @@ onMounted(() => {
               <input v-model="newNodeURL" placeholder="https://github.com/..." @keydown.enter="createNode" />
             </label>
           </div>
+          <!-- 新增节点表单底部提交与取消按钮 -->
           <div class="rm-form-actions">
             <button type="button" class="ghost" @click="nodeFormOpen = false">{{ t('common.actions.cancel') }}</button>
             <button type="button" class="primary" :disabled="!newNodeTitle.trim()" @click="createNode">{{ t('roadmap.panel.addNode') }}</button>
           </div>
         </section>
 
+        <!-- 路线图内容主视图：依赖图谱、时间轴或左右分栏列表 -->
         <RoadmapGraph v-if="displayMode === 'graph'" :roadmap-id="detail.id" :nodes="allGraphNodes" :status-labels="statusLabels" />
 
         <section v-else-if="displayMode === 'timeline'" class="rm-timeline">
+          <!-- 阶段时间轴视图 -->
           <div v-for="(st, idx) in detail.stages" :key="st.id" class="rm-tl-item">
+            <!-- 时间轴左侧序号圆点与竖向连接线 -->
             <div class="rm-tl-rail">
               <span class="rm-tl-marker">{{ idx + 1 }}</span>
               <span v-if="idx < detail.stages.length - 1" class="rm-tl-line" />
             </div>
+            <!-- 时间轴右侧阶段标题、进度与节点标签列表 -->
             <div class="rm-tl-body">
               <div class="rm-stage-head">
                 <div class="rm-stage-title-wrap">
@@ -2363,19 +2416,25 @@ onMounted(() => {
               </div>
             </div>
           </div>
+          <!-- 时间轴无阶段数据空态 -->
           <div v-if="!detail.stages.length" class="rm-empty-card rm-empty-compact">
             <p class="rm-sub">{{ t('roadmap.panel.timelineEmpty') }}</p>
           </div>
         </section>
 
         <div v-else class="rm-split">
+          <!-- 列表模式主侧双栏布局 -->
+          <!-- 左侧主区：按阶段分组的学习节点列表 -->
           <div class="rm-split-main">
+            <!-- 暂无任何阶段与节点时的空态提示 -->
             <div v-if="!nodeSections.length" class="rm-empty-card rm-empty-compact">
               <h3>{{ t('roadmap.panel.splitEmptyTitle') }}</h3>
               <p class="rm-sub">{{ t('roadmap.panel.splitEmptyDesc') }}</p>
             </div>
 
+            <!-- 单个学习阶段可折叠卡片 -->
             <section v-for="sec in nodeSections" :key="sec.id" class="rm-stage-card">
+              <!-- 阶段头部：折叠标题、进度条与快速添加节点按钮 -->
               <div class="rm-stage-head">
                 <button
                   type="button"
@@ -2390,6 +2449,7 @@ onMounted(() => {
                     <div v-if="sec.description" class="rm-md rm-stage-desc" v-html="renderMarkdown(sec.description)" />
                   </div>
                 </button>
+                <!-- 阶段完成进度条、百分比及添加节点入口 -->
                 <div class="rm-stage-meta">
                   <div class="rm-stage-bar" :title="t('roadmap.node.stageProgressTitle', { pct: sectionProgress(sec.nodes).pct })">
                     <div class="rm-stage-bar-fill" :style="{ width: `${sectionProgress(sec.nodes).pct}%` }" />
@@ -2409,8 +2469,11 @@ onMounted(() => {
                 </div>
               </div>
 
+              <!-- 阶段下属节点展开列表 -->
               <div v-if="!collapsedStages[sec.id]" class="rm-node-list">
+                <!-- 当前阶段暂无节点的空态提示 -->
                 <p v-if="!sec.nodes.length" class="rm-stage-empty">{{ t('roadmap.node.stageEmpty') }}</p>
+                <!-- 单个学习节点条目 -->
                 <div
                   v-for="node in sec.nodes"
                   :key="node.id"
@@ -2423,6 +2486,7 @@ onMounted(() => {
                   @keydown.space.prevent.self="selectNode(node)"
                 >
                   <div class="rm-node-content">
+                    <!-- 节点顶行：状态下拉框、难度徽章与节点标题 -->
                     <div class="rm-node-topline">
                       <select
                         class="rm-status-select"
@@ -2441,6 +2505,7 @@ onMounted(() => {
                     <!-- eslint-disable-next-line vue/no-v-html -->
                     <div v-if="node.goal_md" class="rm-md rm-node-goal" v-html="renderMarkdown(node.goal_md)" />
 
+                    <!-- 节点元信息标签：预估工时、外部资源链接与关联文档 -->
                     <div
                       v-if="node.estimated_hours || node.external_resources.some((r) => safeExternalUrl(r.url)) || (node.linked_docs?.length || node.linked_doc_ids.length)"
                       class="rm-node-meta"
@@ -2449,6 +2514,7 @@ onMounted(() => {
                         <Clock :size="11" />
                         {{ node.estimated_hours }}h
                       </span>
+                      <!-- 外部学习资源链接标签 -->
                       <template v-for="(res, i) in node.external_resources" :key="i">
                         <a
                           v-if="safeExternalUrl(res.url)"
@@ -2463,6 +2529,7 @@ onMounted(() => {
                           <span>{{ res.title || t('roadmap.node.externalLinkFallback') }}</span>
                         </a>
                       </template>
+                      <!-- 已关联文档或笔记标签列表 -->
                       <template v-if="node.linked_docs?.length">
                         <button
                           v-for="ld in node.linked_docs"
@@ -2492,6 +2559,7 @@ onMounted(() => {
                     </div>
                   </div>
 
+                  <!-- 节点右侧操作按钮组：笔记、AI 测验、打卡与删除 -->
                   <div class="rm-node-actions" @click.stop>
                     <button
                       type="button"
@@ -2528,8 +2596,11 @@ onMounted(() => {
             </section>
           </div>
 
+          <!-- 右侧辅助栏：测验、节点笔记、打卡表单、团队看板与打卡流 -->
           <aside class="rm-split-side">
+            <!-- 当前选中节点的 AI 巩固测验卡片 -->
             <section v-if="selectedNode && quizOpen" ref="quizCardRef" class="rm-side-card rm-quiz-card">
+              <!-- 测验卡片头部标题与展开/关闭按钮 -->
               <div class="rm-side-head">
                 <h3>
                   <Sparkles :size="13" class="rm-spark" />
@@ -2551,6 +2622,7 @@ onMounted(() => {
               </div>
               <p class="rm-quiz-target">{{ selectedNode.title }}</p>
 
+              <!-- 测验操作工具栏：生成/停止、全屏、可见性与团队同步 -->
               <div class="rm-quiz-toolbar">
                 <button
                   v-if="quizBusy"
@@ -2612,6 +2684,7 @@ onMounted(() => {
                 </button>
               </div>
 
+              <!-- 历史测验记录与生成草稿切换标签 -->
               <div v-if="quizRecords.length || quizBusy" class="rm-quiz-history">
                 <button
                   v-if="quizBusy || (quizSelectedId === 'draft' && quizDraft)"
@@ -2635,6 +2708,7 @@ onMounted(() => {
                 </button>
               </div>
 
+              <!-- 测验错误提示与正文/加载/空态展示区 -->
               <p v-if="quizError" class="rm-err">{{ quizError }}</p>
               <!-- eslint-disable-next-line vue/no-v-html -->
               <div v-if="quizDisplayText" class="rm-md rm-quiz-out" v-html="renderMarkdown(quizDisplayText)" />
@@ -2643,7 +2717,9 @@ onMounted(() => {
               <p v-else-if="!quizError" class="rm-sub">{{ t('roadmap.quiz.emptySide') }}</p>
             </section>
 
+            <!-- 当前选中节点的学习笔记列表卡片 -->
             <section v-if="selectedNode" class="rm-side-card rm-side-notes-card">
+              <!-- 节点笔记卡片头部与新建/管理按钮 -->
               <div class="rm-side-head">
                 <h3>
                   <FileText :size="13" class="rm-spark" />
@@ -2661,10 +2737,12 @@ onMounted(() => {
                 </button>
               </div>
 
+              <!-- 节点笔记错态、加载态、空态与列表展示 -->
               <p v-if="nodeNotesError" class="rm-err">{{ nodeNotesError }}</p>
               <p v-else-if="nodeNotesLoading && !nodeNotes.length" class="rm-sub">{{ t('roadmap.notes.loadingNodeList') }}</p>
               <p v-else-if="!nodeNotes.length" class="rm-sub">{{ t('roadmap.notes.emptyNodeList') }}</p>
               <div v-else class="rm-side-note-list">
+                <!-- 节点笔记摘要条目列表 -->
                 <button
                   v-for="note in nodeNotes"
                   :key="note.id"
@@ -2696,11 +2774,13 @@ onMounted(() => {
               </div>
             </section>
 
+            <!-- 学习打卡录入表单卡片 -->
             <section v-if="checkinOpen" class="rm-side-card">
               <div class="rm-side-head">
                 <h3>{{ t('roadmap.checkin.formTitle') }}</h3>
                 <button type="button" class="rm-icon-btn" :aria-label="t('roadmap.checkin.closeAria')" @click="checkinOpen = false"><X :size="13" /></button>
               </div>
+              <!-- 打卡时长、产出链接、心得及转存笔记选项表单 -->
               <div class="rm-checkin-form">
                 <label class="rm-field">
                   <span>{{ t('roadmap.checkin.durationLabel') }}</span>
@@ -2722,6 +2802,7 @@ onMounted(() => {
                   <input v-model="checkinShareToRoadmap" type="checkbox" />
                   <span>{{ t('roadmap.checkin.shareToTeam') }}</span>
                 </label>
+                <!-- 打卡保存为笔记后同步发布为知识库文档选项 -->
                 <div v-if="checkinSaveNote" class="rm-checkin-sync-row">
                   <label class="rm-save-chk">
                     <input v-model="checkinSyncDoc" type="checkbox" />
@@ -2734,6 +2815,7 @@ onMounted(() => {
                     <option value="faq">{{ t('roadmap.docTypes.faq.option') }}</option>
                   </select>
                 </div>
+                <!-- 打卡表单取消与提交按钮组 -->
                 <div class="rm-form-actions">
                   <button type="button" class="ghost" @click="checkinOpen = false">{{ t('common.actions.cancel') }}</button>
                   <button type="button" class="primary" @click="submitCheckin">{{ t('roadmap.checkin.submit') }}</button>
@@ -2741,11 +2823,13 @@ onMounted(() => {
               </div>
             </section>
 
+            <!-- 团队成员学习进度看板卡片 -->
             <section v-if="teamProgress.length" class="rm-side-card">
               <div class="rm-side-head">
                 <h3>{{ t('roadmap.panel.teamBoardTitle') }}</h3>
                 <span class="rm-count-pill sm">{{ teamProgress.length }}</span>
               </div>
+              <!-- 团队成员掌握进度列表 -->
               <div class="rm-team-list">
                 <div v-for="m in teamProgress" :key="m.user_id" class="rm-team-item">
                   <div class="rm-team-top">
@@ -2765,9 +2849,11 @@ onMounted(() => {
               </div>
             </section>
 
+            <!-- 最近打卡动态卡片（支持个人与团队视角切换） -->
             <section class="rm-side-card">
               <div class="rm-side-head">
                 <h3>{{ isCurrentTeamSpace && checkinScope === 'roadmap' ? t('roadmap.checkin.teamTitle') : t('roadmap.checkin.recentTitle') }}</h3>
+                <!-- 打卡流视角切换器与记录计数 -->
                 <div class="rm-checkin-head-right">
                   <div v-if="isCurrentTeamSpace" class="rm-seg sm" role="tablist" :aria-label="t('roadmap.checkin.scopeAria')">
                     <button type="button" :class="{ active: checkinScope === 'mine' }" @click="switchCheckinScope('mine')">{{ t('roadmap.scope.mine') }}</button>
@@ -2776,10 +2862,12 @@ onMounted(() => {
                   <span v-if="checkins.length" class="rm-count-pill sm">{{ checkins.length }}</span>
                 </div>
               </div>
+              <!-- 打卡流空态与历史打卡记录列表 -->
               <p v-if="!checkins.length" class="rm-sub">
                 {{ isCurrentTeamSpace && checkinScope === 'roadmap' ? t('roadmap.checkin.emptyTeam') : t('roadmap.checkin.emptyMine') }}
               </p>
               <div v-else class="rm-checkin-list">
+                <!-- 打卡历史条目与后续操作按钮组 -->
                 <div v-for="c in checkins" :key="c.id" class="rm-checkin-item">
                   <div class="rm-checkin-top">
                     <span class="rm-checkin-title">
@@ -2805,6 +2893,7 @@ onMounted(() => {
                       <span>{{ u }}</span>
                     </a>
                   </template>
+                  <!-- 单条打卡操作区：转笔记、切可见性、同步团队、查看文档 -->
                   <div class="rm-checkin-foot">
                     <button v-if="c.can_edit !== false" type="button" class="rm-mini-btn" @click="convertCheckinToNote(c.id)">
                       <FileText :size="11" />
@@ -2849,6 +2938,7 @@ onMounted(() => {
       </template>
     </template>
 
+    <!-- Markdown 路线图导入弹窗 -->
     <RoadmapImportModal
       :open="importOpen"
       :space-id="props.spaceId"
@@ -2856,6 +2946,7 @@ onMounted(() => {
       @imported="onRoadmapImported"
     />
 
+    <!-- 路线图与节点学习笔记管理弹窗 -->
     <RoadmapNotesModal
       :open="notesModalOpen"
       :roadmap-id="detail?.id || activeId || ''"
@@ -2869,6 +2960,7 @@ onMounted(() => {
       @open-doc="onOpenDocFromNotes"
     />
 
+    <!-- AI 测验全屏沉浸式弹窗 -->
     <RoadmapQuizModal
       :open="quizExpanded && quizOpen"
       :node-title="quizNode?.title || ''"
@@ -2891,6 +2983,7 @@ onMounted(() => {
       @sync-to-team="openTeamSync('quiz', $event.id, t('roadmap.quiz.syncDefaultTitle', { name: quizNode?.title || t('roadmap.node.fallbackName') }))"
     />
 
+    <!-- 路线图、测验与打卡同步至团队空间弹窗 -->
     <TeamSyncModal
       :open="teamSyncOpen"
       :source-kind="teamSyncKind"
@@ -2904,6 +2997,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* 面板根容器：启用容器查询并限制最大内容宽度 */
 .rm-wrap {
   container-type: inline-size;
   max-width: 1160px;
@@ -2914,6 +3008,7 @@ onMounted(() => {
   gap: 16px;
 }
 
+/* 页面级错误横幅样式 */
 .rm-err {
   margin: 0;
   padding: 9px 12px;
@@ -2924,6 +3019,7 @@ onMounted(() => {
   font-size: 13px;
 }
 
+/* 页面级成功或同步提示横幅 */
 .rm-notice {
   margin: 0;
   padding: 9px 12px;
@@ -2938,7 +3034,7 @@ onMounted(() => {
   gap: 8px;
 }
 
-/* 总览头部 */
+/* 总览头部与详情页顶部操作栏 */
 .rm-overview-head,
 .rm-detail-top {
   display: flex;
@@ -2949,6 +3045,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 顶部左侧图标与标题组合区 */
 .rm-title-group {
   display: flex;
   align-items: center;
@@ -2956,6 +3053,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 标题左侧圆形/圆角图标底板 */
 .rm-title-icon {
   width: 36px;
   height: 36px;
@@ -2968,12 +3066,14 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
+/* 标题与副标题垂直排布容器 */
 .rm-title-text {
   display: grid;
   gap: 2px;
   min-width: 0;
 }
 
+/* 总览主标题排版 */
 .rm-title-text h2 {
   margin: 0;
   font-size: 19px;
@@ -2982,6 +3082,7 @@ onMounted(() => {
   color: var(--text-primary);
 }
 
+/* 次要说明与空态提示文本 */
 .rm-sub {
   margin: 0;
   color: var(--text-muted);
@@ -2989,6 +3090,7 @@ onMounted(() => {
   line-height: 1.5;
 }
 
+/* 通用数字统计胶囊角标 */
 .rm-count-pill {
   display: inline-flex;
   align-items: center;
@@ -3005,6 +3107,7 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+/* 小号计数胶囊（侧栏卡片标题用） */
 .rm-count-pill.sm {
   height: 18px;
   min-width: 18px;
@@ -3012,6 +3115,7 @@ onMounted(() => {
   font-size: 10.5px;
 }
 
+/* 头部右侧按钮横向流式容器 */
 .rm-head-actions {
   display: flex;
   align-items: center;
@@ -3019,7 +3123,7 @@ onMounted(() => {
   gap: 8px;
 }
 
-/* 新建栏 / 展开表单 */
+/* 新建栏 / 展开内联表单容器 */
 .rm-create-panel,
 .rm-inline-form {
   background: var(--bg-surface);
@@ -3031,6 +3135,7 @@ onMounted(() => {
   box-shadow: var(--shadow-xs);
 }
 
+/* 内联表单顶部标题与关闭按钮行 */
 .rm-inline-form-head {
   display: flex;
   align-items: center;
@@ -3039,6 +3144,7 @@ onMounted(() => {
   font-size: 13px;
 }
 
+/* 单行输入框与提交按钮排布 */
 .rm-create-row {
   display: flex;
   align-items: center;
@@ -3046,17 +3152,20 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
+/* 单行创建输入框自适应撑满剩余宽度 */
 .rm-create-row input {
   flex: 1;
   min-width: 220px;
 }
 
+/* 新增节点多字段四列网格 */
 .rm-node-form-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
+/* 单个表单字段标签与控件容器 */
 .rm-field {
   display: grid;
   gap: 4px;
@@ -3065,14 +3174,17 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 占两列的宽字段（如节点标题） */
 .rm-field-wide {
   grid-column: span 2;
 }
 
+/* 占三列的链接字段（外部资料 URL） */
 .rm-field-url {
   grid-column: span 3;
 }
 
+/* 表单底部右对齐操作按钮组 */
 .rm-form-actions {
   display: flex;
   justify-content: flex-end;
@@ -3092,6 +3204,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 统计摘要主行：左侧指标与右侧抽屉切换按钮 */
 .rm-stats-main {
   display: flex;
   align-items: center;
@@ -3100,6 +3213,7 @@ onMounted(() => {
   gap: 10px 16px;
 }
 
+/* 统计摘要左侧指标流式容器 */
 .rm-stats-left {
   display: flex;
   align-items: center;
@@ -3108,6 +3222,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 连续学习天数火焰徽章 */
 .rm-streak-badge {
   display: inline-flex;
   align-items: center;
@@ -3122,12 +3237,14 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+/* 统计指标间竖向分隔线 */
 .rm-stat-sep {
   width: 1px;
   height: 14px;
   background: var(--border-subtle);
 }
 
+/* 次要统计文字及高亮数字 */
 .rm-stat-muted {
   color: var(--text-muted);
   font-size: 12.5px;
@@ -3140,6 +3257,7 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+/* 本周学习目标内联区域 */
 .rm-weekly-inline {
   display: inline-flex;
   align-items: center;
@@ -3147,6 +3265,7 @@ onMounted(() => {
   gap: 6px;
 }
 
+/* 本周目标分钟数紧凑输入框 */
 .rm-goal-input {
   width: 58px;
   padding: 3px 6px;
@@ -3155,6 +3274,7 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+/* 本周目标进度条底轨 */
 .rm-goal-track {
   width: 96px;
   height: 6px;
@@ -3164,6 +3284,7 @@ onMounted(() => {
   overflow: hidden;
 }
 
+/* 本周目标进度条填充段 */
 .rm-goal-fill {
   height: 100%;
   background: var(--accent-primary);
@@ -3171,6 +3292,7 @@ onMounted(() => {
   transition: width 0.25s ease;
 }
 
+/* 本周目标完成百分比文字 */
 .rm-weekly-pct {
   font-size: 12px;
   font-weight: 600;
@@ -3178,6 +3300,7 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+/* 热力图抽屉展开/收起触发按钮 */
 .rm-hm-toggle {
   display: inline-flex;
   align-items: center;
@@ -3200,6 +3323,7 @@ onMounted(() => {
   background: var(--bg-elevated);
 }
 
+/* 热力图展开箭头旋转过渡 */
 .rm-hm-caret {
   transition: transform 0.18s ease;
 }
@@ -3208,6 +3332,7 @@ onMounted(() => {
   transform: rotate(180deg);
 }
 
+/* 热力图折叠抽屉内容区 */
 .rm-hm-drawer {
   padding-top: 14px;
   border-top: 1px solid var(--border-subtle);
@@ -3216,6 +3341,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 热力图抽屉头部：汇总数据与周数切换 */
 .rm-hm-head {
   display: flex;
   align-items: center;
@@ -3224,6 +3350,7 @@ onMounted(() => {
   gap: 8px 12px;
 }
 
+/* 热力图周期活跃天数与时长汇总 */
 .rm-hm-summary {
   display: flex;
   align-items: center;
@@ -3239,11 +3366,13 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+/* 热力图横向滚动容器（窄屏保护） */
 .rm-hm-scroll {
   overflow-x: auto;
   padding: 2px 2px 4px;
 }
 
+/* 热力图整体二维网格布局（左星期列 + 上月份行 + 主日历区） */
 .rm-hm-layout {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
@@ -3255,12 +3384,14 @@ onMounted(() => {
   min-width: calc(var(--hm-weeks) * 13px + 28px);
 }
 
+/* 热力图左上角空白占位格 */
 .rm-hm-corner {
   grid-column: 1;
   grid-row: 1;
   height: 15px;
 }
 
+/* 热力图顶部月份标注行 */
 .rm-hm-months {
   grid-column: 2;
   grid-row: 1;
@@ -3280,6 +3411,7 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+/* 热力图左侧星期缩写列（周一至周日） */
 .rm-hm-weekdays {
   grid-column: 1;
   grid-row: 2;
@@ -3295,6 +3427,7 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
+/* 热力图周列集合与单周 7 天纵向网格 */
 .rm-hm-weeks {
   grid-column: 2;
   grid-row: 2;
@@ -3310,6 +3443,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 单个日期热力方格基础样式与交互态 */
 .rm-hm-cell {
   position: relative;
   display: block;
@@ -3325,17 +3459,20 @@ onMounted(() => {
   transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 
+/* 未来日期方格隐藏占位并禁用交互 */
 .rm-hm-cell.is-future {
   visibility: hidden;
   pointer-events: none;
 }
 
+/* 当天日期外框高亮提示 */
 .rm-hm-cell.is-today {
   outline: 1.5px solid var(--accent-primary);
   outline-offset: 0;
   z-index: 1;
 }
 
+/* 有效日期方格悬浮或键盘聚焦放大反馈 */
 .rm-hm-cell:not(.is-future):hover,
 .rm-hm-cell:not(.is-future):focus-visible {
   transform: scale(1.16);
@@ -3343,6 +3480,7 @@ onMounted(() => {
   box-shadow: 0 0 0 1.5px var(--border-strong);
 }
 
+/* 有打卡记录的方格聚焦时采用成功色描边 */
 .rm-hm-cell.lv-1:not(.is-future):hover,
 .rm-hm-cell.lv-2:not(.is-future):hover,
 .rm-hm-cell.lv-3:not(.is-future):hover,
@@ -3354,6 +3492,7 @@ onMounted(() => {
   box-shadow: 0 0 0 1.5px var(--accent-success);
 }
 
+/* 热力图 1 至 4 级打卡强度色阶（方格与图例共用） */
 .rm-hm-cell.lv-1,
 .rm-hm-legend-cell.lv-1 {
   background: color-mix(in srgb, var(--accent-success) 26%, var(--bg-elevated));
@@ -3378,6 +3517,7 @@ onMounted(() => {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-success) 60%, transparent);
 }
 
+/* 热力图底部栏：悬浮日期详情与图例 */
 .rm-hm-foot {
   display: flex;
   align-items: center;
@@ -3388,6 +3528,7 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
+/* 悬浮单日打卡详情提示文本 */
 .rm-hm-hover {
   min-height: 18px;
   font-variant-numeric: tabular-nums;
@@ -3407,6 +3548,7 @@ onMounted(() => {
   font-weight: 600;
 }
 
+/* 热力图少至多色阶图例组 */
 .rm-hm-legend {
   display: inline-flex;
   align-items: center;
@@ -3434,6 +3576,7 @@ onMounted(() => {
   gap: 10px;
 }
 
+/* 搜索框容器及聚焦外环 */
 .rm-search-box {
   display: flex;
   align-items: center;
@@ -3456,6 +3599,7 @@ onMounted(() => {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+/* 搜索框内嵌裸输入框 */
 .rm-search-box input {
   border: 0;
   background: transparent;
@@ -3466,6 +3610,7 @@ onMounted(() => {
   box-shadow: none;
 }
 
+/* 通用分段选项卡容器 */
 .rm-seg {
   display: inline-flex;
   align-items: center;
@@ -3477,6 +3622,7 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
+/* 分段选项卡单按钮及激活态 */
 .rm-seg button {
   height: 26px;
   padding: 0 11px;
@@ -3502,7 +3648,7 @@ onMounted(() => {
   box-shadow: var(--shadow-xs);
 }
 
-/* 卡片网格 */
+/* 总览路线图自适应卡片网格 */
 .rm-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
@@ -3510,6 +3656,7 @@ onMounted(() => {
   align-items: stretch;
 }
 
+/* 单张路线图卡片容器与悬浮抬起效果 */
 .rm-card {
   position: relative;
   display: flex;
@@ -3533,6 +3680,7 @@ onMounted(() => {
   box-shadow: var(--shadow-sm), 0 0 0 3px var(--accent-soft);
 }
 
+/* 卡片顶部状态装饰细条 */
 .rm-card-strip {
   height: 3px;
   width: 100%;
@@ -3547,6 +3695,7 @@ onMounted(() => {
   background: var(--accent-success);
 }
 
+/* 卡片内部主体留白与纵向排版 */
 .rm-card-body {
   flex: 1;
   display: flex;
@@ -3556,6 +3705,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 卡片首行：徽章组与快捷按钮组 */
 .rm-card-top {
   display: flex;
   align-items: center;
@@ -3563,6 +3713,7 @@ onMounted(() => {
   gap: 8px;
 }
 
+/* 状态与空间归属徽章容器 */
 .rm-card-badges {
   display: flex;
   align-items: center;
@@ -3571,6 +3722,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 学习状态胶囊徽章（未开始 / 进行中 / 已完成） */
 .rm-status-pill {
   display: inline-flex;
   align-items: center;
@@ -3597,6 +3749,7 @@ onMounted(() => {
   border-color: color-mix(in srgb, var(--accent-success) 26%, transparent);
 }
 
+/* 状态指示小圆点 */
 .rm-dot {
   display: inline-block;
   width: 6px;
@@ -3606,6 +3759,7 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
+/* 空间可见性标签（团队共享 / 个人私有） */
 .rm-scope-pill {
   display: inline-flex;
   align-items: center;
@@ -3624,6 +3778,7 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
+/* 卡片右上角快捷按钮组（悬浮时完全显色） */
 .rm-card-quick {
   display: inline-flex;
   align-items: center;
@@ -3638,6 +3793,7 @@ onMounted(() => {
   opacity: 1;
 }
 
+/* 卡片标题最多两行截断 */
 .rm-card-title {
   margin: 0;
   font-size: 15.5px;
@@ -3652,6 +3808,7 @@ onMounted(() => {
   word-break: break-word;
 }
 
+/* 卡片简介最多两行截断 */
 .rm-card-desc {
   margin: 0;
   font-size: 12.5px;
@@ -3664,6 +3821,7 @@ onMounted(() => {
   word-break: break-word;
 }
 
+/* 卡片底部掌握进度区域（自动推至卡片下方） */
 .rm-card-progress {
   margin-top: auto;
   padding-top: 6px;
@@ -3686,6 +3844,7 @@ onMounted(() => {
   font-weight: 700;
 }
 
+/* 通用进度条底轨与小号变体 */
 .rm-progress-track {
   height: 8px;
   border-radius: 999px;
@@ -3699,6 +3858,7 @@ onMounted(() => {
   border: 0;
 }
 
+/* 进度条填充与全部掌握成功色 */
 .rm-progress-fill {
   height: 100%;
   border-radius: 999px;
@@ -3710,6 +3870,7 @@ onMounted(() => {
   background: var(--accent-success);
 }
 
+/* 卡片页脚：更新时间与进入学习提示 */
 .rm-card-foot {
   display: flex;
   align-items: center;
@@ -3735,6 +3896,7 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+/* 悬浮卡片时向右轻移的进入箭头 */
 .rm-enter-arrow {
   transition: transform 0.16s ease;
 }
@@ -3743,6 +3905,7 @@ onMounted(() => {
   transform: translateX(3px);
 }
 
+/* 网格末尾新建路线图虚线入口卡片 */
 .rm-card-new {
   display: flex;
   flex-direction: column;
@@ -3766,6 +3929,7 @@ onMounted(() => {
   color: var(--accent-primary);
 }
 
+/* 新建卡片圆形加号图标 */
 .rm-new-icon {
   width: 38px;
   height: 38px;
@@ -3789,7 +3953,7 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
-/* 空态卡片 */
+/* 空态卡片（加载中 / 无数据 / 无匹配结果共用） */
 .rm-empty-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -3802,6 +3966,7 @@ onMounted(() => {
   box-shadow: var(--shadow-xs);
 }
 
+/* 紧凑内边距空态变体 */
 .rm-empty-card.rm-empty-compact {
   padding: 28px 20px;
 }
@@ -3813,6 +3978,7 @@ onMounted(() => {
   color: var(--text-primary);
 }
 
+/* 空态中心大图标容器 */
 .rm-empty-icon {
   width: 52px;
   height: 52px;
@@ -3825,7 +3991,7 @@ onMounted(() => {
   margin-bottom: 2px;
 }
 
-/* 详情视图 */
+/* 详情视图顶部返回总览按钮 */
 .rm-back-btn {
   display: inline-flex;
   align-items: center;
@@ -3850,6 +4016,7 @@ onMounted(() => {
   background: var(--accent-soft);
 }
 
+/* 详情页概览主卡片 */
 .rm-hero {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -3861,6 +4028,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 概览顶部标题块与右侧百分比统计区 */
 .rm-hero-top {
   display: flex;
   justify-content: space-between;
@@ -3887,6 +4055,7 @@ onMounted(() => {
   word-break: break-word;
 }
 
+/* 概览右上角完成率统计框 */
 .rm-hero-stats {
   display: grid;
   justify-items: end;
@@ -3912,6 +4081,7 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+/* 详情概览底部快捷工具栏 */
 .rm-hero-toolbar {
   display: flex;
   align-items: center;
@@ -3920,7 +4090,7 @@ onMounted(() => {
   padding-top: 2px;
 }
 
-/* Markdown 内容安全排版 */
+/* Markdown 内容安全排版与基础正文容器 */
 .rm-md {
   font-size: 12.5px;
   line-height: 1.6;
@@ -3928,6 +4098,7 @@ onMounted(() => {
   word-break: break-word;
 }
 
+/* Markdown 段落、加粗、行内代码与链接样式 */
 .rm-md :deep(p) {
   margin: 0 0 4px;
 }
@@ -3959,12 +4130,14 @@ onMounted(() => {
   text-decoration: underline;
 }
 
+/* Markdown 有序与无序列表缩进 */
 .rm-md :deep(ul),
 .rm-md :deep(ol) {
   margin: 4px 0;
   padding-left: 18px;
 }
 
+/* 不同区域的 Markdown 字号与色彩微调 */
 .rm-hero-desc {
   font-size: 13px;
   color: var(--text-secondary);
@@ -3992,6 +4165,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 主区与侧栏纵向卡片间距 */
 .rm-split-main,
 .rm-split-side {
   display: grid;
@@ -3999,6 +4173,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 右侧辅助栏吸顶滚动容器 */
 .rm-split-side {
   position: sticky;
   top: 12px;
@@ -4008,7 +4183,7 @@ onMounted(() => {
   padding: 0 2px 12px;
 }
 
-/* 阶段卡片 */
+/* 阶段卡片容器 */
 .rm-stage-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -4020,6 +4195,7 @@ onMounted(() => {
   box-shadow: var(--shadow-xs);
 }
 
+/* 阶段头部：左侧折叠标题与右侧进度元信息 */
 .rm-stage-head {
   display: flex;
   align-items: flex-start;
@@ -4028,6 +4204,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 阶段折叠触发按钮 */
 .rm-stage-toggle {
   display: flex;
   align-items: flex-start;
@@ -4042,12 +4219,14 @@ onMounted(() => {
   color: inherit;
 }
 
+/* 阶段折叠展开指示箭头 */
 .rm-stage-caret {
   margin-top: 3px;
   color: var(--text-muted);
   flex-shrink: 0;
 }
 
+/* 阶段标题与描述堆叠容器 */
 .rm-stage-title-wrap {
   display: grid;
   gap: 3px;
@@ -4062,6 +4241,7 @@ onMounted(() => {
   line-height: 1.4;
 }
 
+/* 阶段右侧进度条、百分比与快捷加号容器 */
 .rm-stage-meta {
   display: inline-flex;
   align-items: center;
@@ -4070,6 +4250,7 @@ onMounted(() => {
   padding-top: 1px;
 }
 
+/* 阶段迷你进度条底轨与填充段 */
 .rm-stage-bar {
   width: 56px;
   height: 5px;
@@ -4085,6 +4266,7 @@ onMounted(() => {
   transition: width 0.25s ease;
 }
 
+/* 阶段完成度胶囊（全部完成时切换成功色） */
 .rm-stage-pct {
   font-size: 11px;
   font-weight: 600;
@@ -4101,6 +4283,7 @@ onMounted(() => {
   color: var(--accent-success);
 }
 
+/* 阶段内无节点时的占位提示条 */
 .rm-stage-empty {
   margin: 0;
   padding: 12px;
@@ -4111,13 +4294,14 @@ onMounted(() => {
   text-align: center;
 }
 
-/* 节点行 */
+/* 阶段下属节点列表容器 */
 .rm-node-list {
   display: grid;
   gap: 8px;
   min-width: 0;
 }
 
+/* 单个学习节点条目（左侧状态色条 + 选中高亮） */
 .rm-node-item {
   display: flex;
   align-items: flex-start;
@@ -4143,12 +4327,14 @@ onMounted(() => {
   outline-offset: 1px;
 }
 
+/* 节点当前被选中查看侧栏时的强调边框 */
 .rm-node-item.is-selected {
   border-color: color-mix(in srgb, var(--accent-primary) 55%, var(--border-subtle));
   background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-surface));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 16%, transparent);
 }
 
+/* 节点不同掌握状态对应的左侧色条样式 */
 .rm-node-item.st-learning {
   border-left-color: var(--accent-primary);
 }
@@ -4162,6 +4348,7 @@ onMounted(() => {
   border-left-color: var(--accent-warning);
 }
 
+/* 节点主体内容与顶行排布 */
 .rm-node-content {
   flex: 1;
   min-width: 0;
@@ -4177,6 +4364,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 节点内联状态切换下拉框及状态配色 */
 .rm-status-select {
   height: 26px;
   padding: 0 8px;
@@ -4208,6 +4396,7 @@ onMounted(() => {
   color: var(--accent-warning);
 }
 
+/* 节点难度/类型分类标签（必修 / 进阶 / 实战 / 源码） */
 .rm-diff-pill {
   display: inline-flex;
   align-items: center;
@@ -4241,6 +4430,7 @@ onMounted(() => {
   color: var(--accent-success);
 }
 
+/* 节点标题排版（已掌握时追加删除线弱化） */
 .rm-node-title {
   font-size: 13.5px;
   font-weight: 600;
@@ -4254,6 +4444,7 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
+/* 节点下方元信息标签流 */
 .rm-node-meta {
   display: flex;
   align-items: center;
@@ -4262,6 +4453,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 工时、外链、关联文档三类紧凑徽章共用尺寸 */
 .rm-meta-chip,
 .rm-ext-chip,
 .rm-note-chip {
@@ -4276,12 +4468,14 @@ onMounted(() => {
   max-width: 260px;
 }
 
+/* 预估时长 / 打卡时长灰色徽章 */
 .rm-meta-chip {
   background: var(--bg-elevated);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
+/* 外部学习资源链接胶囊 */
 .rm-ext-chip {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -4302,6 +4496,7 @@ onMounted(() => {
   background: var(--accent-soft);
 }
 
+/* 关联知识库文档紫色跳转按钮 */
 .rm-note-chip {
   border: 1px solid color-mix(in srgb, var(--accent-purple) 30%, transparent);
   background: var(--accent-purple-soft);
@@ -4309,6 +4504,7 @@ onMounted(() => {
   cursor: pointer;
 }
 
+/* 节点右侧操作按钮组 */
 .rm-node-actions {
   display: flex;
   align-items: center;
@@ -4316,6 +4512,7 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
+/* 紧凑型工具按钮（节点行与侧栏卡片共用） */
 .rm-mini-btn {
   display: inline-flex;
   align-items: center;
@@ -4341,6 +4538,7 @@ onMounted(() => {
   background: var(--bg-elevated);
 }
 
+/* 纯图标小按钮与危险操作悬浮态 */
 .rm-mini-btn.icon {
   width: 26px;
   padding: 0;
@@ -4352,7 +4550,7 @@ onMounted(() => {
   color: var(--accent-danger);
 }
 
-/* 右侧辅助卡片 */
+/* 右侧辅助卡片基础外观 */
 .rm-side-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -4364,6 +4562,7 @@ onMounted(() => {
   box-shadow: var(--shadow-xs);
 }
 
+/* 辅助卡片头部标题行 */
 .rm-side-head {
   display: flex;
   align-items: center;
@@ -4381,10 +4580,12 @@ onMounted(() => {
   gap: 5px;
 }
 
+/* 侧栏强调图标配色 */
 .rm-spark {
   color: var(--accent-primary);
 }
 
+/* AI 测验侧栏卡片高亮描边与目标节点条 */
 .rm-quiz-card {
   border-color: color-mix(in srgb, var(--accent-primary) 35%, var(--border-subtle));
 }
@@ -4399,6 +4600,7 @@ onMounted(() => {
   background: var(--accent-soft);
 }
 
+/* 测验卡片头部按钮与操作工具栏 */
 .rm-quiz-head-btns {
   display: inline-flex;
   align-items: center;
@@ -4412,6 +4614,7 @@ onMounted(() => {
   gap: 6px;
 }
 
+/* 历史测验记录切换标签列表 */
 .rm-quiz-history {
   display: flex;
   flex-wrap: wrap;
@@ -4443,12 +4646,14 @@ onMounted(() => {
   font-weight: 600;
 }
 
+/* 已有测验记录时的节点测验按钮高亮 */
 .rm-mini-btn.quiz-btn.has-count {
   border-color: color-mix(in srgb, var(--accent-primary) 35%, var(--border-subtle));
   background: var(--accent-soft);
   color: var(--accent-primary);
 }
 
+/* 节点笔记侧栏卡片与可滚动摘要列表 */
 .rm-side-notes-card {
   border-color: color-mix(in srgb, var(--accent-primary) 22%, var(--border-subtle));
 }
@@ -4461,6 +4666,7 @@ onMounted(() => {
   padding-right: 2px;
 }
 
+/* 侧栏单条笔记摘要按钮 */
 .rm-side-note-item {
   width: 100%;
   text-align: left;
@@ -4480,6 +4686,7 @@ onMounted(() => {
   background: var(--bg-elevated);
 }
 
+/* 笔记条目首行标题与可见性标签 */
 .rm-side-note-top {
   display: flex;
   align-items: center;
@@ -4498,6 +4705,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 笔记内容两行预览摘要 */
 .rm-side-note-snippet {
   margin: 0;
   font-size: 12px;
@@ -4510,6 +4718,7 @@ onMounted(() => {
   word-break: break-word;
 }
 
+/* 笔记底部更新时间与同步状态标签 */
 .rm-side-note-meta {
   display: flex;
   align-items: center;
@@ -4527,6 +4736,7 @@ onMounted(() => {
   font-weight: 500;
 }
 
+/* AI 测验正文滚动容器与深层 Markdown 排版 */
 .rm-quiz-out {
   max-height: 520px;
   overflow: auto;
@@ -4536,6 +4746,7 @@ onMounted(() => {
   padding-right: 4px;
 }
 
+/* 测验正文各级小标题间距 */
 .rm-quiz-out :deep(h1),
 .rm-quiz-out :deep(h2),
 .rm-quiz-out :deep(h3),
@@ -4554,6 +4765,7 @@ onMounted(() => {
   margin: 0 0 8px;
 }
 
+/* 测验正文代码块与引用块样式 */
 .rm-quiz-out :deep(pre) {
   margin: 8px 0;
   padding: 8px 10px;
@@ -4576,6 +4788,7 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 
+/* 测验参考答案折叠面板样式 */
 .rm-quiz-out :deep(details) {
   margin: 8px 0;
   padding: 7px 10px;
@@ -4594,6 +4807,7 @@ onMounted(() => {
   margin-bottom: 6px;
 }
 
+/* 打卡表单与复选框行 */
 .rm-checkin-form {
   display: grid;
   gap: 10px;
@@ -4608,6 +4822,7 @@ onMounted(() => {
   cursor: pointer;
 }
 
+/* 团队成员进度看板列表与条目 */
 .rm-team-list {
   display: grid;
   gap: 11px;
@@ -4627,6 +4842,7 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 成员姓名与首字头像 */
 .rm-team-user {
   display: inline-flex;
   align-items: center;
@@ -4656,6 +4872,7 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
+/* 成员掌握统计数字与进度条 */
 .rm-team-nums {
   font-size: 11.5px;
   color: var(--text-muted);
@@ -4683,6 +4900,7 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
+/* 最近打卡历史记录列表 */
 .rm-checkin-list {
   display: grid;
   gap: 10px;
@@ -4701,6 +4919,7 @@ onMounted(() => {
   border-top: 0;
 }
 
+/* 打卡条目顶部日期、作者与时长行 */
 .rm-checkin-top {
   display: flex;
   align-items: center;
@@ -4709,7 +4928,7 @@ onMounted(() => {
   font-size: 12.5px;
 }
 
-/* 时间轴视图 */
+/* 时间轴视图外层列表与单行双列布局 */
 .rm-timeline {
   display: grid;
   gap: 12px;
@@ -4721,6 +4940,7 @@ onMounted(() => {
   gap: 12px;
 }
 
+/* 时间轴左侧轨道：序号圆形徽章与纵向连线 */
 .rm-tl-rail {
   display: flex;
   flex-direction: column;
@@ -4748,6 +4968,7 @@ onMounted(() => {
   border-radius: 99px;
 }
 
+/* 时间轴右侧阶段卡片与节点流式标签 */
 .rm-tl-body {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -4765,6 +4986,7 @@ onMounted(() => {
   gap: 6px;
 }
 
+/* 时间轴节点胶囊及各掌握状态配色 */
 .rm-tl-chip {
   display: inline-flex;
   align-items: center;
@@ -4816,7 +5038,7 @@ onMounted(() => {
   color: var(--accent-warning);
 }
 
-/* 通用按钮与表单控件 */
+/* 通用输入框、下拉选择与多行文本域 */
 input,
 select,
 textarea {
@@ -4832,6 +5054,7 @@ textarea {
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
+/* 表单控件聚焦蓝色高亮外环 */
 input:focus,
 select:focus,
 textarea:focus {
@@ -4844,6 +5067,7 @@ textarea {
   line-height: 1.5;
 }
 
+/* 主按钮与描边次按钮共用尺寸与过渡 */
 .primary,
 .ghost {
   display: inline-flex;
@@ -4861,6 +5085,7 @@ textarea {
   transition: filter 0.14s ease, border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
 
+/* 主题色实心主按钮 */
 .primary {
   border: 1px solid var(--accent-primary);
   background: var(--accent-primary);
@@ -4876,6 +5101,7 @@ textarea {
   cursor: not-allowed;
 }
 
+/* 次级描边按钮及激活/危险/纯图标变体 */
 .ghost {
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
@@ -4907,6 +5133,7 @@ textarea {
   padding: 0;
 }
 
+/* 轻量化无边框图标按钮 */
 .rm-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -4933,7 +5160,7 @@ textarea {
   color: var(--accent-danger);
 }
 
-/* 容器查询：跟随工作区主面板实际宽度自适应 */
+/* 容器查询（中等宽度 <= 860px）：取消双栏吸顶并收敛节点表单为两列 */
 @container (max-width: 860px) {
   .rm-split {
     grid-template-columns: minmax(0, 1fr);
@@ -4953,6 +5180,7 @@ textarea {
   }
 }
 
+/* 容器查询（窄容器 <= 600px）：单列表单、节点纵向堆叠与移动端操作常显 */
 @container (max-width: 600px) {
   .rm-node-form-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -4988,6 +5216,7 @@ textarea {
   }
 }
 
+/* 移动端视口兜底（<= 640px）：总览卡片与表单强制单列 */
 @media (max-width: 640px) {
   .rm-card-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -5004,6 +5233,7 @@ textarea {
   }
 }
 
+/* 关联文档类型前缀微标与节点笔记强调按钮 */
 .rm-doc-type-tag {
   font-size: 10px;
   font-weight: 600;
@@ -5017,6 +5247,7 @@ textarea {
   border-color: color-mix(in srgb, var(--accent-primary) 30%, var(--border-subtle));
 }
 
+/* 打卡转存后同步发布文档的子选项行与类型下拉框 */
 .rm-checkin-sync-row {
   display: flex;
   align-items: center;
@@ -5034,6 +5265,7 @@ textarea {
   color: var(--text-primary);
 }
 
+/* 打卡条底部操作组、头部视角切换及标题组合 */
 .rm-checkin-foot {
   display: flex;
   align-items: center;
@@ -5055,11 +5287,13 @@ textarea {
   gap: 6px;
 }
 
+/* 小号分段控件按钮尺寸（侧栏个人/团队切换） */
 .rm-seg.sm button {
   padding: 2px 7px;
   font-size: 11px;
 }
 
+/* 间隔重复到期复习提醒卡片与条目布局 */
 .rm-due-card {
   display: grid;
   gap: 8px;
@@ -5080,6 +5314,7 @@ textarea {
   justify-content: space-between;
 }
 
+/* 待复习列表容器与单节点信息文本 */
 .rm-due-list {
   display: grid;
   gap: 6px;
