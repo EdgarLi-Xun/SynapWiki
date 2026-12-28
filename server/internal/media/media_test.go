@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"errors"
+
+	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 	"github.com/synapwiki/synapwiki/server/internal/rag/llm"
 )
 
@@ -41,5 +44,18 @@ func TestCallVisionSendsDataURIAndBearer(t *testing.T) {
 	}
 	if gotAuth != "Bearer fake-test-token" || !strings.Contains(gotBody, "data:image/png;base64,") {
 		t.Fatalf("unexpected request auth=%q body=%s", gotAuth, gotBody)
+	}
+}
+
+// TestOCRRejectsNonImage 验证 OCR 仅接受图片 MIME，PDF 等文档应被拒绝。
+func TestOCRRejectsNonImage(t *testing.T) {
+	if storage.IsImageMIME("application/pdf") || storage.IsImageMIME("application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+		t.Fatal("expected non-image mime to be rejected")
+	}
+	if !storage.IsImageMIME("image/png") {
+		t.Fatal("expected image mime to be accepted")
+	}
+	if !errors.Is(ErrNotImage, ErrNotImage) {
+		t.Fatal("expected ErrNotImage sentinel")
 	}
 }

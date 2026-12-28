@@ -44,6 +44,8 @@ const emit = defineEmits<{
   save: []
   /** 预览区点击内部双链时上抛目标名称 */
   wikilink: [target: string]
+  /** 附件上传成功后通知父级刷新附件栏与存储用量 */
+  attachmentsChanged: []
 }>()
 
 // 国际化翻译函数与主题状态仓库
@@ -82,6 +84,11 @@ const aiActionChoice = ref('')
 // 隐藏的图片 OCR 文件选择输入框引用及执行中状态
 const ocrInputRef = ref<HTMLInputElement | null>(null)
 const ocrBusy = ref(false)
+// 隐藏的文档附件选择框
+const attachInputRef = ref<HTMLInputElement | null>(null)
+const attachBusy = ref(false)
+const attachError = ref('')
+const attachAccept = '.pdf,.docx,.xlsx,.csv,.pptx,.doc,.xls,.ppt,.txt,.md,.json,.yaml,.yml,.xml,.log'
 // 发起 AI 辅助时的选区范围，用于替换或下方插入
 let aiRange: { from: number; to: number } | null = null
 // 当前进行中的 AI 流式请求中止控制器
@@ -134,6 +141,7 @@ const slashItems = computed(() => [
   { id: 'danger', label: t('workspace.editor.slash.danger') },
   { id: 'details', label: t('workspace.editor.slash.details') },
   { id: 'code', label: t('workspace.editor.slash.code') },
+  { id: 'attach', label: t('workspace.editor.slash.attach') },
 ])
 
 // 初始化时拆分传入文档的 Frontmatter 与正文
@@ -312,6 +320,7 @@ function applySlash(id: string) {
   if (id === 'note' || id === 'tip' || id === 'warning' || id === 'danger') {
     current.chain().focus().setCallout(id as CalloutKind).run()
   }
+  if (id === 'attach') attachInputRef.value?.click()
   // 关闭斜杠浮层
   slashOpen.value = false
 }
@@ -508,6 +517,58 @@ function insertImage(url: string) {
   setBody(`${body.value}\n\n![image](${url})\n`)
 }
 
+/** 判断文件是否为图片，图片继续走原有插入逻辑。 */
+function isImageFile(file: File) {
+  return file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name)
+}
+
+/**
+ * 上传文档附件并在正文插入 Markdown 链接。
+ */
+async function uploadAttachment(file: File) {
+  if (!props.spaceId || attachBusy.value) return
+  attachBusy.value = true
+  attachError.value = ''
+  try {
+    const form = new FormData()
+    form.set('file', file)
+    form.set('space_id', props.spaceId)
+    if (props.docId) form.set('document_id', props.docId)
+    const data = await api<{ id: string; url: string; filename: string }>('/api/v1/assets', { method: 'POST', body: form })
+    setBody(`${body.value}\n\n[${data.filename || file.name}](${data.url})\n`)
+    emit('attachmentsChanged')
+  } catch (err) {
+    attachError.value = err instanceof ApiClientError ? err.message : t('workspace.editor.attachFailed')
+  } finally {
+    attachBusy.value = false
+  }
+}
+
+async function onAttachFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) await uploadAttachment(file)
+}
+
+async function onEditorDrop(event: DragEvent) {
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (!files.length || !props.spaceId) return
+  event.preventDefault()
+  for (const file of files) {
+    try {
+      if (isImageFile(file)) {
+        const url = await uploadImage(file, props.spaceId, props.docId)
+        insertImage(url)
+      } else {
+        await uploadAttachment(file)
+      }
+    } catch (err) {
+      attachError.value = err instanceof ApiClientError ? err.message : t('workspace.editor.attachFailed')
+    }
+  }
+}
+
 /**
  * 读取当前活跃编辑器中的选中文本并缓存替换范围 aiRange
  */
@@ -669,7 +730,7 @@ function closeAI() {
 }
 
 // 向父组件暴露编辑器控制与图片上传接口
-defineExpose({ toggleMode, switchMode, wrap, uploadImage, insertImage })
+defineExpose({ toggleMode, switchMode, wrap, uploadImage, insertImage, uploadAttachment })
 
 // 切换文档 ID 时重新拆分 frontmatter 与正文并强制同步双编辑器
 watch(
@@ -720,7 +781,7 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- 文档编辑器根节点 -->
-  <div class="editor">
+  <div class="editor" @dragover.prevent @drop="onEditorDrop">
     <!-- 顶部工具栏：编辑模式切换、Vim 开关、Frontmatter 开关、AI 辅助与 OCR -->
     <div class="toolbar">
       <!-- 可视化 / 分屏 / 源码模式切换按钮组 -->
@@ -758,10 +819,15 @@ onBeforeUnmount(() => {
         >
           {{ ocrBusy ? t('workspace.editor.ocrBusy') : t('workspace.editor.ocrBtn') }}
         </button>
+        <input ref="attachInputRef" type="file" :accept="attachAccept" hidden @change="onAttachFileChange" />
+        <button type="button" class="ghost" :disabled="!spaceId || attachBusy" :title="t('workspace.editor.attachTitle')" @click="attachInputRef?.click()">
+          {{ attachBusy ? t('workspace.editor.attachBusy') : t('workspace.editor.attachBtn') }}
+        </button>
       </div>
       <!-- 右侧快捷键说明提示 -->
       <span class="hint">{{ t('workspace.editor.shortcutHint') }}</span>
     </div>
+    <p v-if="attachError" class="attach-error">{{ attachError }}</p>
 
     <!-- AI 辅助与 OCR 结果浮层面板 -->
     <div v-if="aiOpen" class="ai-popover">
@@ -847,6 +913,7 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 编辑器整体纵向布局 */
 .editor { display: grid; gap: 12px; }
+.attach-error { margin: 0; color: #f87171; font-size: 12px; }
 /* 顶部工具栏与分段模式切换按钮组 */
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 0; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
 .mode-group { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface); }

@@ -73,3 +73,61 @@ func (q *Queries) GetAttachmentByID(ctx context.Context, id uuid.UUID) (Attachme
 	)
 	return i, err
 }
+
+const listAttachmentsByDocument = `-- name: ListAttachmentsByDocument :many
+SELECT id, space_id, document_id, filename, content_type, size_bytes, storage_key, created_by, created_at FROM attachments
+WHERE document_id = $1
+ORDER BY created_at DESC
+`
+
+func (q *Queries) ListAttachmentsByDocument(ctx context.Context, documentID pgtype.UUID) ([]Attachment, error) {
+	rows, err := q.db.Query(ctx, listAttachmentsByDocument, documentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.SpaceID,
+			&i.DocumentID,
+			&i.Filename,
+			&i.ContentType,
+			&i.SizeBytes,
+			&i.StorageKey,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteAttachment = `-- name: DeleteAttachment :one
+DELETE FROM attachments WHERE id = $1
+RETURNING id, space_id, document_id, filename, content_type, size_bytes, storage_key, created_by, created_at
+`
+
+func (q *Queries) DeleteAttachment(ctx context.Context, id uuid.UUID) (Attachment, error) {
+	row := q.db.QueryRow(ctx, deleteAttachment, id)
+	var i Attachment
+	err := row.Scan(
+		&i.ID,
+		&i.SpaceID,
+		&i.DocumentID,
+		&i.Filename,
+		&i.ContentType,
+		&i.SizeBytes,
+		&i.StorageKey,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}

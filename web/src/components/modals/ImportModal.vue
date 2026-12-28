@@ -51,6 +51,8 @@ const dragging = ref(false)
 const msg = ref('')
 // 参数校验失败或接口调用失败时的错误消息。
 const err = ref('')
+// 是否在导入 PDF/Office 时保留原文件以支持在线预览，默认勾选。
+const keepOriginal = ref(true)
 
 /**
  * 处理文件选择框变更事件，将选中文件列表同步到响应式状态。
@@ -98,6 +100,7 @@ async function submit() {
       const form = new FormData()
       // 将全部已选文件以同名字段 files 依次附加。
       files.value.forEach((f) => form.append('files', f))
+      form.append('keep_original', keepOriginal.value ? 'true' : 'false')
       // 调用空间多文件导入接口并获取成功导入数量。
       const res = await api<{ count: number }>(`/api/v1/spaces/${props.spaceId}/import/files`, { method: 'POST', body: form })
       // 写入包含导入篇数的成功提示。
@@ -209,7 +212,11 @@ useEscapeLayer(() => props.open, () => emit('close'), 90)
               >
                 <strong>{{ t('modals.import.fileDropTitle') }}</strong>
                 <span class="muted">{{ t('modals.import.fileDropHint') }}</span>
-                <input type="file" multiple accept=".md,.markdown,.txt,.html,.htm,.docx,.pdf,.srt,.vtt,.zip" @change="onFileChange" />
+                <input type="file" multiple accept=".md,.markdown,.txt,.html,.htm,.docx,.pdf,.xlsx,.pptx,.srt,.vtt,.zip" @change="onFileChange" />
+              </label>
+              <label class="keep-original">
+                <input v-model="keepOriginal" type="checkbox" />
+                {{ t('modals.import.keepOriginal') }}
               </label>
               <!-- 已选文件名称标签列表 -->
               <div v-if="files.length" class="file-chips">
@@ -308,6 +315,7 @@ input { border: 1px solid var(--border-subtle); background: var(--bg-canvas); co
 .drop-zone.active { border-color: var(--accent-primary); background: var(--accent-soft); }
 /* 隐藏原生 file 输入控件，由 label 包裹触发 */
 .drop-zone input { display: none; }
+.keep-original { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-muted); }
 /* 已选文件标签容器与单个文件徽章 */
 .file-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .fchip { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg-elevated); color: var(--text-primary); }

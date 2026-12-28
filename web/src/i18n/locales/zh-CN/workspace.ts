@@ -326,6 +326,10 @@ export default {
     ocrBtn: '传图 OCR',
     ocrBusy: 'OCR 中…',
     ocrTitle: '上传截图并调用 VLM 识别文字',
+    attachBtn: '上传附件',
+    attachBusy: '上传中…',
+    attachTitle: '上传 PDF / Word / 表格等文档附件',
+    attachFailed: '上传附件失败',
     shortcutHint: 'Ctrl/Cmd+S 保存 · Ctrl/Cmd+Shift+M 切模式',
     aiResultTitle: 'AI 辅助结果',
     aiStreamingSuffix: '（生成中…）',
@@ -368,7 +372,22 @@ export default {
       danger: 'Callout Danger',
       details: '折叠详情',
       code: '代码块',
+      attach: '上传附件（PDF / Word / 表格）',
     },
+  },
+  attachments: {
+    title: '文档附件',
+    empty: '当前文档暂无附件',
+    upload: '上传附件',
+    preview: '在线预览',
+    insert: '插入正文',
+    download: '下载',
+    delete: '删除',
+    deleteTitle: '删除附件',
+    deleteMessage: '确认删除附件「{name}」？删除后将释放空间存储配额。',
+    loadFailed: '加载附件列表失败',
+    uploadFailed: '上传附件失败',
+    deleteFailed: '删除附件失败',
   },
   // preview 分组文案
   preview: {
@@ -376,6 +395,11 @@ export default {
     whiteboardAria: '内嵌白板草图',
     // wikilinkTitle：含插值或特殊占位，翻译时需保留花括号内容
     wikilinkTitle: '跳转到：{target}',
+    preview: '预览',
+    fullscreen: '全屏预览',
+    download: '下载',
+    expand: '展开预览',
+    collapse: '收起预览',
   },
   // collab 分组文案
   collab: {

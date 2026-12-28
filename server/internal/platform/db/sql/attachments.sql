@@ -9,3 +9,14 @@ RETURNING *;
 -- 按附件 ID 查询附件。
 -- name: GetAttachmentByID :one
 SELECT * FROM attachments WHERE id = $1;
+
+-- 按文档列出附件，最新上传在前。
+-- name: ListAttachmentsByDocument :many
+SELECT * FROM attachments
+WHERE document_id = $1
+ORDER BY created_at DESC;
+
+-- 按附件 ID 删除记录并返回被删行，便于随后清理磁盘文件。
+-- name: DeleteAttachment :one
+DELETE FROM attachments WHERE id = $1
+RETURNING *;

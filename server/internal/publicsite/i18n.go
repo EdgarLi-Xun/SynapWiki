@@ -105,6 +105,10 @@ type publicTexts struct {
 	UserQuestionPrefix string
 	// ErrLLMFailed 模型生成失败时的错误文案。
 	ErrLLMFailed string
+	// AttachmentsHeading 公开文档附件区标题。
+	AttachmentsHeading string
+	// DownloadAttachment 公开附件下载按钮文案。
+	DownloadAttachment string
 }
 
 // textsZH 公开站点简体中文文案。
@@ -153,6 +157,8 @@ var textsZH = publicTexts{
 	UserRefPrefix:      "参考片段：\n",
 	UserQuestionPrefix: "\n访客问题：",
 	ErrLLMFailed:       "模型生成失败，请稍后重试",
+	AttachmentsHeading: "文档附件",
+	DownloadAttachment: "下载",
 }
 
 // textsEN 公开站点英文文案。
@@ -201,6 +207,8 @@ var textsEN = publicTexts{
 	UserRefPrefix:      "Reference excerpts:\n",
 	UserQuestionPrefix: "\nVisitor question: ",
 	ErrLLMFailed:       "Model generation failed. Please try again later.",
+	AttachmentsHeading: "Attachments",
+	DownloadAttachment: "Download",
 }
 
 // normalizePublicLocale 将原始语言标签归一化为公开页支持的 zh-CN 或 en-US，无法识别时返回空字符串。

@@ -222,7 +222,7 @@ func (s *Service) ExportBatchZIP(ctx context.Context, actor space.Actor, spaceID
 			// 剥离 Frontmatter 后提取正文供 DOCX 渲染。
 			_, _, body := chunker.ParseFrontmatter(md)
 			// 将文档标题、正文与内嵌图片渲染为 OOXML (.docx) 字节。
-			data, err := RenderDOCX(d.Title, body, imgs)
+			data, err := RenderDOCX(d.Title, body, imageAssetsOnly(imgs))
 			// 渲染失败时关闭 ZIP 写入器并返回错误。
 			if err != nil {
 				_ = zw.Close()

@@ -1,0 +1,88 @@
+/* 公开站预览增强样式：不依赖主 SPA tokens.css，覆盖弹窗、卡片与按钮。 */
+:root, html[data-mode='dark'] {
+  --bg-surface: #161d2b;
+  --bg-canvas: #0f141e;
+  --bg-elevated: #1e293b;
+  --border-subtle: #2a3548;
+  --text-primary: #e2e8f0;
+  --text-muted: #94a3b8;
+  --accent-primary: #3b82f6;
+}
+html[data-mode='light'] {
+  --bg-surface: #ffffff;
+  --bg-canvas: #f8fafc;
+  --bg-elevated: #f1f5f9;
+  --border-subtle: #e2e8f0;
+  --text-primary: #0f172a;
+  --text-muted: #64748b;
+  --accent-primary: #2563eb;
+}
+.attach-card, .file-previewer .fallback {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 12px 0;
+}
+.attach-card .head, .pub-attachment, .attach-card .actions, .inline-preview, .pub-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.attach-card button, .attach-card a, .inline-preview button, .pub-preview-btn,
+.mask .modal button, .mask .modal a, .pdf-viewer button, .pdf-viewer a,
+.docx-viewer button, .docx-viewer a, .sheet-viewer button, .sheet-viewer a,
+.text-viewer button, .text-viewer a {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.inline-preview button, .pub-preview-btn { color: var(--accent-primary); }
+.mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.72);
+  z-index: 140;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+.mask .modal {
+  width: min(1100px, 100%);
+  max-height: 94vh;
+  overflow: auto;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+.mask .modal header { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
+.mask .modal .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.attach-card .badge, .mask .modal .badge {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+.attach-card .muted, .mask .modal .muted {
+  margin-left: 8px;
+  font-size: 12px;
+}
+.muted { color: var(--text-muted); }
+.pdf-viewer .stage, .sheet-viewer .table-wrap, .docx-viewer .paper-wrap, .text-viewer pre {
+  overflow: auto;
+  max-height: 72vh;
+}

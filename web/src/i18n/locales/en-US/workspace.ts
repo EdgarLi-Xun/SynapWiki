@@ -328,6 +328,10 @@ const workspace: typeof workspaceZh = {
     ocrBtn: 'Image OCR',
     ocrBusy: 'OCR…',
     ocrTitle: 'Upload a screenshot and extract text via VLM',
+    attachBtn: 'Upload file',
+    attachBusy: 'Uploading…',
+    attachTitle: 'Upload PDF / Word / spreadsheet attachments',
+    attachFailed: 'Failed to upload attachment',
     shortcutHint: 'Ctrl/Cmd+S Save · Ctrl/Cmd+Shift+M Mode',
     aiResultTitle: 'AI Assistant Output',
     aiStreamingSuffix: ' (generating…)',
@@ -370,7 +374,22 @@ const workspace: typeof workspaceZh = {
       danger: 'Callout Danger',
       details: 'Collapsible details',
       code: 'Code block',
+      attach: 'Upload attachment (PDF / Word / sheet)',
     },
+  },
+  attachments: {
+    title: 'Document attachments',
+    empty: 'No attachments on this document',
+    upload: 'Upload file',
+    preview: 'Preview',
+    insert: 'Insert into document',
+    download: 'Download',
+    delete: 'Delete',
+    deleteTitle: 'Delete attachment',
+    deleteMessage: 'Delete attachment "{name}"? This will free space storage quota.',
+    loadFailed: 'Failed to load attachments',
+    uploadFailed: 'Failed to upload attachment',
+    deleteFailed: 'Failed to delete attachment',
   },
   // preview 分组文案
   preview: {
@@ -378,6 +397,11 @@ const workspace: typeof workspaceZh = {
     whiteboardAria: 'Embedded whiteboard sketch',
     // wikilinkTitle：含插值或特殊占位，翻译时需保留花括号内容
     wikilinkTitle: 'Jump to: {target}',
+    preview: 'Preview',
+    fullscreen: 'Fullscreen',
+    download: 'Download',
+    expand: 'Expand preview',
+    collapse: 'Collapse preview',
   },
   // collab 分组文案
   collab: {

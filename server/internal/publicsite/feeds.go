@@ -238,7 +238,7 @@ func (h *Handler) CustomDomainMiddleware(next http.Handler) http.Handler {
 		// 去除端口号并转小写提取规范化域名。
 		host := strings.ToLower(strings.Split(r.Host, ":")[0])
 		// 跳过空域名、本机回环地址以及系统保留路由前缀。
-		if host == "" || host == "localhost" || host == "127.0.0.1" || strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/p/") || strings.HasPrefix(r.URL.Path, "/s/") || r.URL.Path == "/healthz" || r.URL.Path == "/mcp" {
+		if host == "" || host == "localhost" || host == "127.0.0.1" || strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/p/") || strings.HasPrefix(r.URL.Path, "/s/") || r.URL.Path == "/healthz" || r.URL.Path == "/mcp" || isPublicStaticAssetPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

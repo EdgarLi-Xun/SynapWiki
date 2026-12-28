@@ -2,6 +2,7 @@
 package importer
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -17,7 +18,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/synapwiki/synapwiki/server/internal/doc"
+	"github.com/synapwiki/synapwiki/server/internal/platform/db/dbgen"
 	"github.com/synapwiki/synapwiki/server/internal/platform/runtime"
 	"github.com/synapwiki/synapwiki/server/internal/platform/storage"
 	"github.com/synapwiki/synapwiki/server/internal/space"
@@ -69,6 +72,16 @@ func (s *Service) requireWriteSpace(ctx context.Context, actor space.Actor, spac
 
 // ImportParsed 把解析出的文档批量落库并发布触发索引。
 func (s *Service) ImportParsed(ctx context.Context, actor space.Actor, spaceID uuid.UUID, items []ParsedDoc, sourceType string) ([]doc.Document, error) {
+	return s.importParsed(ctx, actor, spaceID, items, sourceType, true)
+}
+
+// ImportParsedDraft 把解析出的文档批量落库但不立即发布，供随后保留原件时只发布一次。
+func (s *Service) ImportParsedDraft(ctx context.Context, actor space.Actor, spaceID uuid.UUID, items []ParsedDoc, sourceType string) ([]doc.Document, error) {
+	return s.importParsed(ctx, actor, spaceID, items, sourceType, false)
+}
+
+// importParsed 按 publish 开关决定是否在落库后立即发布。
+func (s *Service) importParsed(ctx context.Context, actor space.Actor, spaceID uuid.UUID, items []ParsedDoc, sourceType string, publish bool) ([]doc.Document, error) {
 	// 先确认操作者对目标空间拥有写入权限。
 	if err := s.requireWriteSpace(ctx, actor, spaceID); err != nil {
 		return nil, err
@@ -89,15 +102,81 @@ func (s *Service) ImportParsed(ctx context.Context, actor space.Actor, spaceID u
 		}
 		// 回写文档来源类型（忽略非关键 SQL 更新错误）。
 		_, _ = s.rt.Pool().Exec(ctx, `UPDATE documents SET source_type = $2 WHERE id = $1`, d.ID, sourceType)
-		// 尝试立即发布文档以触发索引构建；发布成功时使用最新版本覆盖返回值。
-		if pub, pErr := s.docs.Publish(ctx, actor, d.ID); pErr == nil {
-			d = pub
+		// 需要立即发布时触发索引构建；发布成功时使用最新版本覆盖返回值。
+		if publish {
+			if pub, pErr := s.docs.Publish(ctx, actor, d.ID); pErr == nil {
+				d = pub
+			}
 		}
 		// 将成功落库的文档追加到返回切片。
 		created = append(created, d)
 	}
 	// 返回本次批量导入成功的文档列表。
 	return created, nil
+}
+
+// PublishImported 发布已导入文档，用于保留原件失败后的兜底索引。
+func (s *Service) PublishImported(ctx context.Context, actor space.Actor, created doc.Document) (doc.Document, error) {
+	return s.docs.Publish(ctx, actor, created.ID)
+}
+
+// keepOriginalExt 判断导入文件是否属于可保留原件并在线预览的格式。
+func keepOriginalExt(filename string) bool {
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".pdf", ".docx", ".xlsx", ".pptx":
+		return true
+	default:
+		return false
+	}
+}
+
+// AttachOriginal 将导入原文件保存为文档附件，并在正文顶部插入附件引用后重新发布以维持检索索引。
+func (s *Service) AttachOriginal(ctx context.Context, actor space.Actor, spaceID uuid.UUID, created doc.Document, filename string, data []byte) (doc.Document, error) {
+	if s.store == nil || len(data) == 0 {
+		return created, nil
+	}
+	key, size, detected, err := s.store.Save(ctx, bytes.NewReader(data), filename, "")
+	if err != nil {
+		return created, err
+	}
+	safeName := sanitizeImportFilename(filename)
+	att, err := s.rt.Queries().CreateAttachment(ctx, dbgen.CreateAttachmentParams{
+		SpaceID:     spaceID,
+		DocumentID:  pgtype.UUID{Bytes: created.ID, Valid: true},
+		Filename:    safeName,
+		ContentType: detected,
+		SizeBytes:   size,
+		StorageKey:  key,
+		CreatedBy:   actor.ID,
+	})
+	if err != nil {
+		_ = s.store.Delete(key)
+		return created, err
+	}
+	link := fmt.Sprintf("[%s](/api/v1/assets/%s)", safeName, att.ID.String())
+	content := link + "\n\n" + created.ContentMd
+	updated, err := s.docs.Update(ctx, actor, created.ID, doc.UpdateInput{ContentMd: &content})
+	if err != nil {
+		return created, err
+	}
+	pub, pErr := s.docs.Publish(ctx, actor, updated.ID)
+	if pErr != nil {
+		return updated, pErr
+	}
+	return pub, nil
+}
+
+// sanitizeImportFilename 清洗导入原文件名，避免路径穿越与过长名称入库。
+func sanitizeImportFilename(raw string) string {
+	base := filepath.Base(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/"))
+	if base == "" || base == "." || base == "/" {
+		return "file"
+	}
+	runes := []rune(base)
+	if len(runes) > 200 {
+		return string(runes[:200])
+	}
+	return base
 }
 
 // ImportURL 通过 SSRF 防护客户端抓取单页 URL 并导入。

@@ -4,7 +4,7 @@
  * 将 Markdown 原文渲染为经过安全消毒的 HTML，并按需增强 Shiki 代码高亮卡片、
  * 代码组标签页、Mermaid 图表、KaTeX 数学公式、OpenAPI 接口概览、SVG 白板及双链按钮。
  */
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { marked } from 'marked'
 import mermaid from 'mermaid'
@@ -56,9 +56,16 @@ function preprocessCodeGroups(source: string) {
  * 执行完整的 Markdown 解析、安全消毒与 DOM 后处理增强流程。
  * 通过递增序号防止多次异步渲染乱序覆盖最终画面。
  */
+let previewCleanup: (() => void) | null = null
+
 async function render() {
   // 分配本次渲染序号，用于后续异步节点后校验是否已被新渲染抢占
   const seq = ++renderSeq
+  // 重渲染前先卸载当前预览根节点上的附件子应用，避免泄漏
+  previewCleanup?.()
+  previewCleanup = null
+  const preview = await import('../preview/enhanceAssets')
+  if (seq !== renderSeq) return
   // 暂存 KaTeX 渲染结果，避免 sanitizeHtml 误删数学公式标签
   const mathTokens: string[] = []
   /**
@@ -146,6 +153,15 @@ async function render() {
   enhanceCodeGroups()
   // 将正文中的 `[[目标|别名]]` 双链语法替换为可点击按钮
   enhanceWikiLinks()
+  // 将附件链接增强为预览卡片或行内预览按钮
+  if (articleRef.value) {
+    const cleanup = await preview.enhanceAssetLinks(articleRef.value)
+    if (seq !== renderSeq) {
+      cleanup()
+      return
+    }
+    previewCleanup = cleanup
+  }
   // 查找所有待渲染的 Mermaid 图表容器
   const mermaidNodes = articleRef.value?.querySelectorAll('.mermaid')
   // 若存在 Mermaid 图表则按当前明暗主题初始化并批量渲染，吞掉单图语法异常
@@ -563,6 +579,11 @@ watch(() => theme.resolvedMode, () => void render())
 watch([() => theme.shikiLight, () => theme.shikiDark], () => void render())
 // 监听界面语言切换以刷新复制按钮与卡片文案
 watch(locale, () => void render())
+// 卸载时清理动态挂载的附件预览组件
+onBeforeUnmount(() => {
+  previewCleanup?.()
+  previewCleanup = null
+})
 </script>
 
 <template>

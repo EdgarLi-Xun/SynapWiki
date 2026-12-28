@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -54,11 +55,13 @@ func (h *Handler) ImportFiles(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_ID", "空间标识无效")
 		return
 	}
-	// 解析 multipart 上传表单，内存缓冲上限为 32 MiB。
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	// 限制整次导入请求体大小，并降低 multipart 内存缓冲，避免大文件导入 OOM。
+	r.Body = http.MaxBytesReader(w, r.Body, 200<<20)
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_UPLOAD", "无法解析上传文件")
 		return
 	}
+	keepOriginal := strings.EqualFold(strings.TrimSpace(r.FormValue("keep_original")), "true")
 	// 优先读取多文件字段 files。
 	files := r.MultipartForm.File["files"]
 	// 未提供 files 字段时回退兼容单文件字段 file。
@@ -70,40 +73,45 @@ func (h *Handler) ImportFiles(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_UPLOAD", "请至少选择一个文件")
 		return
 	}
-	// 汇总所有上传文件解析出的 Markdown 文档列表。
-	parsed := []ParsedDoc{}
-	// 逐个读取并解析上传文件。
+	created := []doc.Document{}
 	for _, fh := range files {
-		// 打开单个上传文件流。
 		f, err := fh.Open()
-		// 打开失败时跳过当前文件继续处理其余文件。
 		if err != nil {
 			continue
 		}
-		// 多读 1 字节用于判断是否超过单文件上限 maxSingleBytes。
 		data, err := io.ReadAll(io.LimitReader(f, maxSingleBytes+1))
-		// 读取完毕立即关闭文件句柄。
 		_ = f.Close()
-		// 读取出错或文件超限时跳过当前文件。
 		if err != nil || len(data) > maxSingleBytes {
 			continue
 		}
-		// 按文件扩展名解析为一组 ParsedDoc。
 		docs, err := ParseFile(fh.Filename, data)
-		// 任意文件解析失败时立即返回 400 并透传错误信息。
 		if err != nil {
 			httpx.Error(w, r, http.StatusBadRequest, "PARSE_FAILED", err.Error())
 			return
 		}
-		// 追加解析出的文档到待导入集合。
-		parsed = append(parsed, docs...)
-	}
-	// 将解析完成的文档批量写入目标空间，来源标记为 import。
-	created, err := h.svc.ImportParsed(r.Context(), actorFrom(r), spaceID, parsed, "import")
-	// 导入服务出错时统一映射 HTTP 状态码与错误响应。
-	if err != nil {
-		writeErr(w, r, err)
-		return
+		keep := keepOriginal && keepOriginalExt(fh.Filename)
+		var imported []doc.Document
+		if keep {
+			imported, err = h.svc.ImportParsedDraft(r.Context(), actorFrom(r), spaceID, docs, "import")
+		} else {
+			imported, err = h.svc.ImportParsed(r.Context(), actorFrom(r), spaceID, docs, "import")
+		}
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if keep && len(imported) > 0 {
+			updated, aErr := h.svc.AttachOriginal(r.Context(), actorFrom(r), spaceID, imported[0], fh.Filename, data)
+			if aErr != nil {
+				slog.Warn("keep original attachment failed", "filename", fh.Filename, "doc_id", imported[0].ID, "err", aErr)
+				if pub, pErr := h.svc.PublishImported(r.Context(), actorFrom(r), imported[0]); pErr == nil {
+					imported[0] = pub
+				}
+			} else {
+				imported[0] = updated
+			}
+		}
+		created = append(created, imported...)
 	}
 	// 记录文件批量导入成功的审计日志。
 	h.audit.RecordFromRequest(r, audit.Entry{

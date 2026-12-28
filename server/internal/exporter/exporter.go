@@ -140,7 +140,28 @@ func escapeTypst(s string) string {
 	return r.Replace(s)
 }
 
-// collectAssets 扫描 Markdown 中的平台附件引用，加载同空间附件字节（单文件上限 10 MiB）并生成相对路径重写映射。
+// isImageAssetExt 判断存储扩展名是否为可嵌入 DOCX 的图片类型。
+func isImageAssetExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	default:
+		return false
+	}
+}
+
+// imageAssetsOnly 过滤出可嵌入 Word 的图片附件，避免把 PDF/DOCX 二进制写入 <w:drawing>。
+func imageAssetsOnly(imgs map[string]EmbeddedImage) map[string]EmbeddedImage {
+	out := map[string]EmbeddedImage{}
+	for ref, img := range imgs {
+		if isImageAssetExt(img.Ext) {
+			out[ref] = img
+		}
+	}
+	return out
+}
+
+// collectAssets 扫描 Markdown 中的平台附件引用，加载同空间附件字节并生成相对路径重写映射。
 func (s *Service) collectAssets(ctx context.Context, spaceID uuid.UUID, markdown string) (map[string]EmbeddedImage, map[string]string) {
 	// 存放附件引用路径到图片资源数据的映射。
 	imgs := map[string]EmbeddedImage{}
@@ -174,8 +195,8 @@ func (s *Service) collectAssets(ctx context.Context, spaceID uuid.UUID, markdown
 		if err != nil {
 			continue
 		}
-		// 读取附件内容并限制最大读取量为 10 MiB，防止大文件耗尽内存。
-		data, err := io.ReadAll(io.LimitReader(rc, 10<<20))
+		// 读取附件内容并限制最大读取量为当前上传上限，防止大文件耗尽内存。
+		data, err := io.ReadAll(io.LimitReader(rc, storage.MaxUploadBytes()))
 		// 立即关闭读取流释放句柄（忽略关闭错误）。
 		_ = rc.Close()
 		// 读取失败时跳过该附件。
@@ -253,8 +274,8 @@ func (s *Service) ExportDocument(ctx context.Context, actor space.Actor, docID u
 		imgs, _ := s.collectAssets(ctx, d.SpaceID, md)
 		// 解析并剥离 Frontmatter，取正文内容传给 DOCX 渲染器。
 		_, _, body := chunker.ParseFrontmatter(md)
-		// 调用原生 OOXML 渲染器生成 .docx 字节数据。
-		data, err := RenderDOCX(d.Title, body, imgs)
+		// 调用原生 OOXML 渲染器生成 .docx 字节数据，仅嵌入图片附件。
+		data, err := RenderDOCX(d.Title, body, imageAssetsOnly(imgs))
 		if err != nil {
 			return ExportedFile{}, err
 		}

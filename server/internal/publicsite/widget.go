@@ -5,6 +5,7 @@ package publicsite
 import (
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"net/http"
 	"strings"
 
@@ -188,14 +189,18 @@ func (h *Handler) ServeDocByLocale(w http.ResponseWriter, r *http.Request) {
 	if normalizePublicLocale(locale) == "" {
 		texts = getPublicTexts(resolvePublicLocale(r))
 	}
+	atts := h.listDocumentAttachments(r, sp.ID, d.ID)
+	needPreview := h.hasNonImageAttachment(r, sp.ID, body, atts)
 	// 组装文档模板渲染数据。
 	data := map[string]any{
-		"Space":     sp,
-		"Doc":       d,
-		"Docs":      docs,
-		"Body":      h.renderMD(body, sp.Slug),
-		"AccentCSS": accentStyle(sp.BrandAccent),
-		"T":         texts,
+		"Space":       sp,
+		"Doc":         d,
+		"Docs":        docs,
+		"Body":        h.renderMD(body, sp.Slug),
+		"Attachments": template.HTML(renderAttachmentSection(atts, "/p/"+sp.Slug+"/assets/", texts.DownloadAttachment, texts.AttachmentsHeading)),
+		"PreviewJS":   template.HTML(previewScriptTag(needPreview)),
+		"AccentCSS":   accentStyle(sp.BrandAccent),
+		"T":           texts,
 	}
 	// 使用共享文档模板输出 HTML 响应。
 	renderTemplate(w, docTmpl, data)

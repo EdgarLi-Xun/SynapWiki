@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -65,5 +66,61 @@ func TestParseDOCXAndRejectZipSlip(t *testing.T) {
 	_ = sw.Close()
 	if _, err := ParseZIP(slip.Bytes()); err == nil {
 		t.Fatal("expected zip slip rejection")
+	}
+}
+
+// TestParseXLSXAndPPTXText 验证表格与幻灯片导入可提取文本大纲。
+func TestParseXLSXAndPPTXText(t *testing.T) {
+	var xbuf bytes.Buffer
+	xw := zip.NewWriter(&xbuf)
+	sw, _ := xw.Create("xl/sharedStrings.xml")
+	_, _ = sw.Write([]byte(`<sst><si><t>销售额</t></si></sst>`))
+	_ = xw.Close()
+	docs, err := ParseFile("report.xlsx", xbuf.Bytes())
+	if err != nil || len(docs) != 1 || !strings.Contains(docs[0].ContentMd, "销售额") {
+		t.Fatalf("xlsx parse: %+v err=%v", docs, err)
+	}
+
+	var pbuf bytes.Buffer
+	pw := zip.NewWriter(&pbuf)
+	sl, _ := pw.Create("ppt/slides/slide1.xml")
+	_, _ = sl.Write([]byte(`<p:sld><a:t>封面标题</a:t></p:sld>`))
+	_ = pw.Close()
+	docs, err = ParseFile("deck.pptx", pbuf.Bytes())
+	if err != nil || len(docs) != 1 || !strings.Contains(docs[0].ContentMd, "封面标题") {
+		t.Fatalf("pptx parse: %+v err=%v", docs, err)
+	}
+}
+
+// TestOfficeZipBombLimits 验证 XLSX/PPTX 解析会拒绝条目数或解压总体积超限的压缩包。
+func TestOfficeZipBombLimits(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for i := 0; i < maxOfficeZipFiles+1; i++ {
+		w, _ := zw.Create(fmt.Sprintf("xl/worksheets/sheet%d.xml", i))
+		_, _ = w.Write([]byte("<xml/>"))
+	}
+	_ = zw.Close()
+	if _, err := ParseXLSXText(buf.Bytes()); err == nil {
+		t.Fatal("expected xlsx entry count limit to fail")
+	}
+
+	var big bytes.Buffer
+	bw := zip.NewWriter(&big)
+	sw, _ := bw.Create("xl/sharedStrings.xml")
+	chunk := bytes.Repeat([]byte("a"), 1<<20)
+	for i := 0; i < (maxZipTotalBytes>>20)+1; i++ {
+		_, _ = sw.Write(chunk)
+	}
+	_ = bw.Close()
+	if _, err := ParseXLSXText(big.Bytes()); err == nil {
+		t.Fatal("expected xlsx extracted size limit to fail")
+	}
+}
+
+// TestKeepOriginalExt 验证仅 PDF/Office 新格式会保留原文件。
+func TestKeepOriginalExt(t *testing.T) {
+	if !keepOriginalExt("a.PDF") || keepOriginalExt("a.md") || keepOriginalExt("a.zip") {
+		t.Fatal("unexpected keepOriginalExt result")
 	}
 }

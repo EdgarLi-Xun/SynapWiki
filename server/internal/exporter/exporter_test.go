@@ -71,6 +71,21 @@ func TestRenderDOCXOrderedListAndInlineStyles(t *testing.T) {
 	}
 }
 
+// TestImageAssetsOnlyFiltersNonImages 验证导出 DOCX 时不会把 PDF 等非图片附件当作图片。
+func TestImageAssetsOnlyFiltersNonImages(t *testing.T) {
+	imgs := map[string]EmbeddedImage{
+		"/api/v1/assets/11111111-1111-1111-1111-111111111111": {Ext: ".png", Data: []byte{0x89}},
+		"/api/v1/assets/22222222-2222-2222-2222-222222222222": {Ext: ".pdf", Data: []byte("%PDF")},
+	}
+	got := imageAssetsOnly(imgs)
+	if len(got) != 1 {
+		t.Fatalf("expected only image assets, got %#v", got)
+	}
+	if _, ok := got["/api/v1/assets/11111111-1111-1111-1111-111111111111"]; !ok {
+		t.Fatal("expected png to be kept")
+	}
+}
+
 // TestStripFrontmatterAndTypst 验证 Strip Frontmatter And Typst。
 func TestStripFrontmatterAndTypst(t *testing.T) {
 	raw := "---\ntitle: A\n---\n\n# H1\n\nprice $10"

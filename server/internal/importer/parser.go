@@ -19,10 +19,12 @@ import (
 const (
 	// maxZipFiles 普通 ZIP 导入包允许包含的最大文件条目数。
 	maxZipFiles = 200
+	// maxOfficeZipFiles OOXML（XLSX/PPTX）导入允许的最大条目数，与附件探测上限对齐。
+	maxOfficeZipFiles = 2048
 	// maxZipTotalBytes 单个 ZIP 导入包允许解压读取的最大总字节数（32 MiB）。
 	maxZipTotalBytes = 32 << 20
-	// maxSingleBytes 单个导入文件允许读取的最大字节数（8 MiB）。
-	maxSingleBytes = 8 << 20
+	// maxSingleBytes 单个导入文件允许读取的最大字节数（50 MiB，与默认附件上限对齐）。
+	maxSingleBytes = 50 << 20
 )
 
 // ParsedDoc 是各导入格式统一产出的文档结构。
@@ -95,6 +97,18 @@ func ParseFile(filename string, data []byte) ([]ParsedDoc, error) {
 	case ".pdf":
 		// 提取 PDF 内嵌纯文本流内容。
 		md, err := ParsePDFText(data)
+		if err != nil {
+			return nil, err
+		}
+		return []ParsedDoc{{Title: baseTitle, ContentMd: md}}, nil
+	case ".xlsx":
+		md, err := ParseXLSXText(data)
+		if err != nil {
+			return nil, err
+		}
+		return []ParsedDoc{{Title: baseTitle, ContentMd: md}}, nil
+	case ".pptx":
+		md, err := ParsePPTXText(data)
 		if err != nil {
 			return nil, err
 		}
@@ -429,4 +443,123 @@ func ParseZIP(data []byte) ([]ParsedDoc, error) {
 	}
 	// 返回批量解析出的文档列表。
 	return out, nil
+}
+
+// ParseXLSXText 从 XLSX 共享字符串中提取纯文本，供导入后的 RAG 索引使用。
+func ParseXLSXText(data []byte) (string, error) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "", fmt.Errorf("invalid xlsx archive: %w", err)
+	}
+	if err := guardOfficeZip(zr); err != nil {
+		return "", err
+	}
+	var texts []string
+	var total int64
+	for _, f := range zr.File {
+		name := strings.ToLower(strings.ReplaceAll(f.Name, "\\", "/"))
+		if name != "xl/sharedstrings.xml" && (!strings.HasPrefix(name, "xl/worksheets/") || !strings.HasSuffix(name, ".xml")) {
+			continue
+		}
+		remaining := int64(maxZipTotalBytes) - total
+		if remaining <= 0 {
+			return "", fmt.Errorf("xlsx extracted size exceeds limit")
+		}
+		raw, n, err := readZipEntryLimited(f, remaining)
+		if err != nil {
+			return "", err
+		}
+		total += n
+		if total > maxZipTotalBytes {
+			return "", fmt.Errorf("xlsx extracted size exceeds limit")
+		}
+		texts = append(texts, extractXMLText(raw)...)
+	}
+	if len(texts) == 0 {
+		return "（Excel 原文件已保留，可在附件区预览或下载。）", nil
+	}
+	return strings.Join(texts, "\n"), nil
+}
+
+// ParsePPTXText 从 PPTX 幻灯片 XML 中提取纯文本大纲。
+func ParsePPTXText(data []byte) (string, error) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "", fmt.Errorf("invalid pptx archive: %w", err)
+	}
+	if err := guardOfficeZip(zr); err != nil {
+		return "", err
+	}
+	var slides []string
+	var total int64
+	for _, f := range zr.File {
+		name := strings.ToLower(strings.ReplaceAll(f.Name, "\\", "/"))
+		if !strings.HasPrefix(name, "ppt/slides/slide") || !strings.HasSuffix(name, ".xml") {
+			continue
+		}
+		remaining := int64(maxZipTotalBytes) - total
+		if remaining <= 0 {
+			return "", fmt.Errorf("pptx extracted size exceeds limit")
+		}
+		raw, n, err := readZipEntryLimited(f, remaining)
+		if err != nil {
+			return "", err
+		}
+		total += n
+		if total > maxZipTotalBytes {
+			return "", fmt.Errorf("pptx extracted size exceeds limit")
+		}
+		parts := extractXMLText(raw)
+		if len(parts) > 0 {
+			slides = append(slides, "## "+filepath.Base(name)+"\n\n"+strings.Join(parts, "\n"))
+		}
+	}
+	if len(slides) == 0 {
+		return "（PPT 原文件已保留，可下载查看。）", nil
+	}
+	return strings.Join(slides, "\n\n"), nil
+}
+
+// guardOfficeZip 限制 OOXML 压缩包条目数，防止 zip bomb 耗尽内存。
+func guardOfficeZip(zr *zip.Reader) error {
+	if len(zr.File) == 0 || len(zr.File) > maxOfficeZipFiles {
+		return fmt.Errorf("office archive entry count exceeds limit")
+	}
+	return nil
+}
+
+// readZipEntryLimited 按上限读取单个压缩条目，超限时返回错误。
+func readZipEntryLimited(f *zip.File, limit int64) ([]byte, int64, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rc.Close()
+	raw, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	if err != nil {
+		return nil, 0, err
+	}
+	if int64(len(raw)) > limit {
+		return nil, 0, fmt.Errorf("office archive entry too large")
+	}
+	return raw, int64(len(raw)), nil
+}
+
+// extractXMLText 提取 XML 文本节点中的可见字符串。
+func extractXMLText(raw []byte) []string {
+	decoder := xml.NewDecoder(bytes.NewReader(raw))
+	var out []string
+	for {
+		tok, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		if cd, ok := tok.(xml.CharData); ok {
+			text := strings.TrimSpace(string(cd))
+			if text != "" {
+				out = append(out, text)
+			}
+		}
+	}
+	return out
 }

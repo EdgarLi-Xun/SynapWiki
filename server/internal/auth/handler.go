@@ -904,10 +904,16 @@ func (h *Handler) UploadAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 将图片写入存储后端，由存储层校验真实图片格式与类型并返回存储键 key。
-	key, _, _, err := h.store.Save(r.Context(), bytes.NewReader(data), header.Filename, header.Header.Get("Content-Type"))
+	// 将文件写入存储后端，由存储层校验真实类型并返回存储键 key。
+	key, _, detected, err := h.store.Save(r.Context(), bytes.NewReader(data), header.Filename, header.Header.Get("Content-Type"))
 	if err != nil {
 		// 格式不支持或存储校验失败时返回 400 错误。
+		httpx.Error(w, r, http.StatusBadRequest, "INVALID_AVATAR", "仅支持 PNG/JPEG/GIF/WebP 图片且不超过 2MB")
+		return
+	}
+	// 附件存储已扩展到文档类型，头像仍必须是图片，防止 PDF 等被登记为头像。
+	if !storage.IsImageMIME(detected) {
+		_ = h.store.Delete(key)
 		httpx.Error(w, r, http.StatusBadRequest, "INVALID_AVATAR", "仅支持 PNG/JPEG/GIF/WebP 图片且不超过 2MB")
 		return
 	}

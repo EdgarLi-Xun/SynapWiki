@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"os/signal"
@@ -53,6 +54,8 @@ import (
 func main() {
 	// 配置加载完成前先设置标准输出 JSON 日志处理器，保证启动阶段报错结构化输出
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	// 确保 pdf.worker 等 .mjs 静态资源以 JavaScript MIME 输出，避免浏览器拒绝执行模块脚本。
+	_ = mime.AddExtensionType(".mjs", "text/javascript; charset=utf-8")
 
 	// 加载应用配置
 	cfg, err := config.Load()

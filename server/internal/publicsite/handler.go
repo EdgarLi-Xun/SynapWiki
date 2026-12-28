@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"html/template"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -328,6 +327,8 @@ func (h *Handler) SpaceRoutes() http.Handler {
 	r.Get("/{slug}/search", h.ServePublicSearch)
 	// 注册技术博客列表页路由。
 	r.Get("/{slug}/blog", h.ServeBlogIndex)
+	// 注册公开空间附件元信息路由（须写在下载路由之前）。
+	r.Get("/{slug}/assets/{id}/meta", h.ServePublicAssetMeta)
 	// 注册公开空间附件读取路由。
 	r.Get("/{slug}/assets/{id}", h.ServePublicAsset)
 	// 注册无尾斜杠的空间首页路由。
@@ -346,6 +347,9 @@ func (h *Handler) SpaceRoutes() http.Handler {
 func (h *Handler) ShareRoutes() http.Handler {
 	// 创建 chi 子路由器。
 	r := chi.NewRouter()
+	// 注册分享附件元信息与下载路由，须写在分享页路由之前。
+	r.Get("/{token}/assets/{id}/meta", h.ServeShareAssetMeta)
+	r.Get("/{token}/assets/{id}", h.ServeShareAsset)
 	// 注册分享页访问路由。
 	r.Get("/{token}", h.ServeShare)
 	// 返回组装好的子路由器。
@@ -670,54 +674,6 @@ func serveWithETag(w http.ResponseWriter, r *http.Request, contentType string, b
 	_, _ = w.Write(body)
 }
 
-// ServePublicAsset 仅允许读取公开空间内已存在的附件。
-func (h *Handler) ServePublicAsset(w http.ResponseWriter, r *http.Request) {
-	// 读取空间 slug 路由参数。
-	slug := chi.URLParam(r, "slug")
-	// 加载并校验公开团队空间。
-	sp, ok := h.loadPublicSpace(r, slug)
-	// 空间不存在或未公开时返回 404。
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	// 解析附件 ID 为 UUID。
-	assetID, err := uuid.Parse(chi.URLParam(r, "id"))
-	// ID 格式非法时返回 404。
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	// 声明附件存储键、内容类型与所属空间 ID。
-	var storageKey, contentType string
-	var assetSpaceID uuid.UUID
-	// 查询附件元信息并严格校验其归属于当前公开空间，防止跨空间越权读取。
-	if err := h.rt.Pool().QueryRow(r.Context(), `SELECT space_id, storage_key, content_type FROM attachments WHERE id = $1`, assetID).Scan(&assetSpaceID, &storageKey, &contentType); err != nil || assetSpaceID != sp.ID {
-		http.NotFound(w, r)
-		return
-	}
-	// 从底层对象存储打开附件读取流。
-	rc, detected, err := h.store.Open(storageKey)
-	// 存储读取失败时返回 404。
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	// 函数返回前关闭存储流句柄。
-	defer rc.Close()
-	// 数据库未记录 MIME 类型时使用存储层嗅探出的类型。
-	if contentType == "" {
-		contentType = detected
-	}
-	// 设置内容类型响应头。
-	w.Header().Set("Content-Type", contentType)
-	// 禁止浏览器 MIME 嗅探以降低 XSS 风险。
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// 允许公共缓存 5 分钟。
-	w.Header().Set("Cache-Control", "public, max-age=300")
-	// 流式拷贝附件内容至 HTTP 响应（忽略客户端中断等错误）。
-	_, _ = io.Copy(w, rc)
-}
 
 // ServeSpaceIndex 渲染公开团队空间首页（支持普通文档列表与 FAQ 折叠视图）。
 func (h *Handler) ServeSpaceIndex(w http.ResponseWriter, r *http.Request) {
@@ -748,21 +704,27 @@ func (h *Handler) ServeSpaceIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	// 仅在默认视图为 faq 时预渲染所有文档正文作为折叠内容。
 	var faqs []faqItem
+	needPreview := false
+	texts := getPublicTexts(resolvePublicLocale(r))
 	if sp.DefaultView == "faq" {
-		// 遍历公开文档并逐篇渲染为 HTML 折叠项。
 		for _, d := range docs {
 			_, _, body := chunker.ParseFrontmatter(d.ContentMd)
-			faqs = append(faqs, faqItem{Slug: d.Slug, Title: d.Title, Body: h.renderMD(body, sp.Slug)})
+			atts := h.listDocumentAttachments(r, sp.ID, d.ID)
+			if h.hasNonImageAttachment(r, sp.ID, body, atts) {
+				needPreview = true
+			}
+			htmlBody := string(h.renderMD(body, sp.Slug)) + renderAttachmentSection(atts, "/p/"+sp.Slug+"/assets/", texts.DownloadAttachment, texts.AttachmentsHeading)
+			faqs = append(faqs, faqItem{Slug: d.Slug, Title: d.Title, Body: template.HTML(htmlBody)})
 		}
 	}
-	// 组装首页模板渲染上下文。
 	data := map[string]any{
 		"Space":     sp,
 		"Docs":      docs,
 		"FAQs":      faqs,
 		"IsFAQ":     sp.DefaultView == "faq",
+		"PreviewJS": template.HTML(previewScriptTag(needPreview)),
 		"AccentCSS": accentStyle(sp.BrandAccent),
-		"T":         getPublicTexts(resolvePublicLocale(r)),
+		"T":         texts,
 	}
 	// 使用空间首页模板输出 HTML 响应。
 	renderTemplate(w, indexTmpl, data)
@@ -777,27 +739,13 @@ func (h *Handler) ServeDoc(w http.ResponseWriter, r *http.Request) {
 	locale := resolvePublicLocale(r)
 	// 加载对应语言文案。
 	texts := getPublicTexts(locale)
-	// 构造包含语言标识的文档缓存键。
-	cacheKey := "doc:" + slug + ":" + docSlug + ":" + texts.Lang
-	// 命中缓存时直接输出 HTML 与安全响应头。
-	if body, ok := h.getCached(cacheKey); ok {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Add("Vary", "Accept-Language")
-		w.Header().Add("Vary", "Cookie")
-		_, _ = w.Write(body)
-		return
-	}
-	// 未命中缓存时加载公开空间。
+	// 先加载公开空间与文档，再用附件指纹构造缓存键，避免附件变更后仍命中旧 HTML。
 	sp, ok := h.loadPublicSpace(r, slug)
-	// 空间不存在或未公开时返回 404。
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	// 声明目标文档结构体。
 	var d publicDoc
-	// 按空间与文档 slug 查询未删除、非文件夹且已发布公开的文档。
 	err := h.rt.Pool().QueryRow(r.Context(), `
 		SELECT id, slug, title, doc_type, content_md, published_at
 		FROM documents
@@ -806,25 +754,33 @@ func (h *Handler) ServeDoc(w http.ResponseWriter, r *http.Request) {
 		  AND status = 'published'
 		  AND (visibility IS NULL OR visibility = 'public')
 	`, sp.ID, docSlug).Scan(&d.ID, &d.Slug, &d.Title, &d.DocType, &d.ContentMd, &d.PublishedAt)
-	// 文档不存在或未公开时返回 404。
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	// 加载同空间其余公开文档用于双向链接解析（忽略错误不阻断主流程）。
+	atts := h.listDocumentAttachments(r, sp.ID, d.ID)
+	cacheKey := "doc:" + slug + ":" + docSlug + ":" + texts.Lang + ":" + attachmentsFingerprint(atts)
+	if cached, hit := h.getCached(cacheKey); hit {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Add("Vary", "Accept-Language")
+		w.Header().Add("Vary", "Cookie")
+		_, _ = w.Write(cached)
+		return
+	}
 	docs, _ := h.loadPublicDocs(r, sp.ID)
-	// 剥离 frontmatter 提取纯正文。
 	_, _, body := chunker.ParseFrontmatter(d.ContentMd)
-	// 将 [[WikiLink]] 仅替换到已发布的公开文档链接。
 	body = resolvePublicWikiLinks(body, sp.Slug, docs)
-	// 组装文档页面模板数据。
+	needPreview := h.hasNonImageAttachment(r, sp.ID, body, atts)
 	data := map[string]any{
-		"Space":     sp,
-		"Doc":       d,
-		"Docs":      docs,
-		"Body":      h.renderMD(body, sp.Slug),
-		"AccentCSS": accentStyle(sp.BrandAccent),
-		"T":         texts,
+		"Space":        sp,
+		"Doc":          d,
+		"Docs":         docs,
+		"Body":         h.renderMD(body, sp.Slug),
+		"Attachments":  template.HTML(renderAttachmentSection(atts, "/p/"+sp.Slug+"/assets/", texts.DownloadAttachment, texts.AttachmentsHeading)),
+		"PreviewJS":    template.HTML(previewScriptTag(needPreview)),
+		"AccentCSS":    accentStyle(sp.BrandAccent),
+		"T":            texts,
 	}
 	// 先渲染到内存缓冲区以便写入缓存后再输出给客户端。
 	var buf bytes.Buffer
@@ -891,34 +847,56 @@ func (h *Handler) ServeShare(w http.ResponseWriter, r *http.Request) {
 	// 声明待展示内容的标题与 Markdown 正文。
 	var title, content string
 	// 单文档分享分支：读取未删除文档的标题与内容。
+	var spaceID uuid.UUID
 	if targetType == "document" {
-		if err := h.rt.Pool().QueryRow(r.Context(), `SELECT title, content_md FROM documents WHERE id = $1 AND deleted_at IS NULL`, targetID).Scan(&title, &content); err != nil {
+		if err := h.rt.Pool().QueryRow(r.Context(), `SELECT space_id, title, content_md FROM documents WHERE id = $1 AND deleted_at IS NULL`, targetID).Scan(&spaceID, &title, &content); err != nil {
 			http.NotFound(w, r)
 			return
 		}
 	} else {
-		// 空间分享分支：读取空间名称与描述。
 		if err := h.rt.Pool().QueryRow(r.Context(), `SELECT name, COALESCE(description, '') FROM spaces WHERE id = $1`, targetID).Scan(&title, &content); err != nil {
 			http.NotFound(w, r)
 			return
 		}
+		spaceID = targetID
 	}
-	// 剥离 frontmatter 提取正文内容。
 	_, _, body := chunker.ParseFrontmatter(content)
-	// 使用分享页模板渲染 HTML（分享页不重写公开空间附件前缀）。
-	renderTemplate(w, shareTmpl, map[string]any{"Title": title, "Body": h.renderMD(body, ""), "Token": token, "AllowAIQA": allowAIQA, "T": texts})
+	var atts []publicAttachment
+	needPreview := false
+	attachHTML := ""
+	if targetType == "document" {
+		atts = h.listDocumentAttachments(r, spaceID, targetID)
+		needPreview = h.hasNonImageAttachment(r, spaceID, body, atts)
+		attachHTML = renderAttachmentSection(atts, "/s/"+token+"/assets/", texts.DownloadAttachment, texts.AttachmentsHeading)
+	} else {
+		needPreview = h.hasNonImageAttachment(r, spaceID, body, nil)
+	}
+	renderTemplate(w, shareTmpl, map[string]any{
+		"Title":       title,
+		"Body":        h.renderMDShare(body, token),
+		"Token":       token,
+		"AllowAIQA":   allowAIQA,
+		"Attachments": template.HTML(attachHTML),
+		"PreviewJS":   template.HTML(previewScriptTag(needPreview)),
+		"T":           texts,
+	})
 }
 
 // renderMD 将 Markdown 转换为 HTML，并在公开空间上下文中将内部附件路径重写为公开附件路径。
 func (h *Handler) renderMD(md, publicSpaceSlug string) template.HTML {
-	// 处于公开空间页面时重写附件前缀以确保匿名访客可访问。
 	if publicSpaceSlug != "" {
 		md = strings.ReplaceAll(md, "/api/v1/assets/", "/p/"+publicSpaceSlug+"/assets/")
 	}
-	// 使用 Goldmark 将 Markdown 渲染到缓冲区。
 	var buf bytes.Buffer
 	_ = h.md.Convert([]byte(md), &buf)
-	// 将渲染结果标记为可信 HTML 片段供模板直接输出。
+	return template.HTML(buf.String())
+}
+
+// renderMDShare 将分享正文中的站内附件路径重写为当前分享令牌可访问的地址。
+func (h *Handler) renderMDShare(md, token string) template.HTML {
+	md = strings.ReplaceAll(md, "/api/v1/assets/", "/s/"+token+"/assets/")
+	var buf bytes.Buffer
+	_ = h.md.Convert([]byte(md), &buf)
 	return template.HTML(buf.String())
 }
 
@@ -970,6 +948,12 @@ details{background:var(--surface);border:1px solid var(--border);border-radius:1
 .muted{color:var(--muted);font-size:13px}.pill{margin-left:auto;font-size:12px;color:var(--accent);text-decoration:none}.pill-lite{font-size:12px;color:var(--accent);text-decoration:none}
 .mode-btn{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
 img{max-width:100%;border-radius:8px}
+.pub-attachments{margin:24px 0;padding:14px 16px;background:var(--surface);border:1px solid var(--border);border-radius:10px}
+.pub-attachments h2{margin:0 0 10px;font-size:16px}
+.pub-attachments ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.pub-attachment{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pub-attachment a{color:var(--accent)}
+a[href*="/assets/"]{color:var(--accent);word-break:break-all}
 button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
 input{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;width:100%;box-sizing:border-box}
 .site-footer{max-width:900px;margin:32px auto 24px;padding:12px 20px 0;border-top:1px solid var(--border);color:var(--muted);font-size:12px;text-align:center;font-variant-numeric:tabular-nums}
@@ -981,23 +965,23 @@ var indexTmpl = template.Must(template.New("index").Funcs(templateFuncs).Parse(b
 <main><h1>{{.Space.Name}}</h1>{{if .Space.Description}}<p class="muted">{{.Space.Description}}</p>{{end}}
 {{if .IsFAQ}}{{range .FAQs}}<details><summary><strong>{{.Title}}</strong></summary>{{.Body}}</details>{{end}}
 {{else}}<div class="list">{{range .Docs}}<a href="/p/{{$.Space.Slug}}/{{.Slug}}"><strong>{{.Title}}</strong> <span class="muted">· {{.DocType}}</span></a>{{else}}<p class="muted">{{.T.NoPublicDocs}}</p>{{end}}</div>{{end}}
-</main>` + siteFooterHTML + `</body></html>`))
+</main>{{if .PreviewJS}}{{.PreviewJS}}{{end}}` + siteFooterHTML + `</body></html>`))
 
 // docTmpl 为公开空间单篇文档页面的预编译 HTML 模板。
 var docTmpl = template.Must(template.New("doc").Funcs(templateFuncs).Parse(baseStyleAndHead + `<title>{{.Doc.Title}} - {{.Space.Name}}</title><meta name="description" content="{{.Doc.Title}}">{{if .AccentCSS}}<style>{{.AccentCSS}}</style>{{end}}</head><body>
 <header><a href="/p/{{.Space.Slug}}" style="display:inline-flex;align-items:center;gap:8px">{{if .Space.BrandLogo}}<img src="{{.Space.BrandLogo}}" alt="" style="width:24px;height:24px;border-radius:6px;object-fit:contain">{{end}}← {{.Space.Name}}</a><a class="pill" href="/p/{{.Space.Slug}}/llms-full.txt">/llms-full.txt</a>` + langToggleBtn + modeToggleBtn + `</header>
-<main><article><h1>{{.Doc.Title}}</h1>{{.Body}}</article></main>` + siteFooterHTML + `</body></html>`))
+<main><article><h1>{{.Doc.Title}}</h1>{{.Body}}{{.Attachments}}</article></main>{{if .PreviewJS}}{{.PreviewJS}}{{end}}` + siteFooterHTML + `</body></html>`))
 
 // shareTmpl 为加密/公开分享内容展示页（含可选匿名 AI 问答表单）的预编译 HTML 模板。
 var shareTmpl = template.Must(template.New("share").Funcs(templateFuncs).Parse(baseStyleAndHead + `<title>{{.Title}} - {{.T.ShareTitle}}</title></head><body>
 <header><strong>{{.T.ShareTitle}}</strong><span style="margin-left:auto"></span>` + langToggleBtn + modeToggleBtn + `</header>
-<main><article><h1>{{.Title}}</h1>{{.Body}}</article>
+<main><article><h1>{{.Title}}</h1>{{.Body}}{{.Attachments}}</article>
 {{if .AllowAIQA}}<section style="margin-top:28px;padding:16px;background:var(--surface);border:1px solid var(--border);border-radius:12px">
 <h3 style="margin:0 0 8px">{{.T.ShareAIHeading}}</h3>
 <form id="sw-ask" style="display:flex;gap:8px"><input id="sw-q" placeholder="{{.T.ShareAIPlaceholder}}" required><button type="submit">{{.T.ShareAISubmit}}</button></form>
 <div id="sw-a" style="margin-top:10px;white-space:pre-wrap;font-size:14px"></div>
 <script>document.getElementById('sw-ask').addEventListener('submit',async function(ev){ev.preventDefault();var out=document.getElementById('sw-a');out.textContent='{{.T.ShareAILoading}}';var r=await fetch('/api/v1/public/shares/{{.Token}}/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:document.getElementById('sw-q').value})});var j=await r.json().catch(function(){return null});if(!r.ok){out.textContent=(j&&j.error&&j.error.message)||'{{.T.ShareAIError}}';return}out.textContent=(j&&j.data&&j.data.answer)||''});</script>
-</section>{{end}}</main>` + siteFooterHTML + `</body></html>`))
+</section>{{end}}</main>{{if .PreviewJS}}{{.PreviewJS}}{{end}}` + siteFooterHTML + `</body></html>`))
 
 // passwordTmpl 为受密码保护分享链接的访问密码校验表单模板。
 var passwordTmpl = template.Must(template.New("pwd").Funcs(templateFuncs).Parse(baseStyleAndHead + `<title>{{.T.PwdTitle}}</title></head><body>

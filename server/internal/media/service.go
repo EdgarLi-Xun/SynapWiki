@@ -33,6 +33,8 @@ var (
 	ErrNoVLM = errors.New("no vlm model configured")
 	// ErrNotFound 表示目标附件不存在、无权访问或底层存储对象缺失。
 	ErrNotFound = errors.New("asset not found")
+	// ErrNotImage 表示目标附件不是图片，不能送入视觉模型做 OCR。
+	ErrNotImage = errors.New("ocr only supports image assets")
 )
 
 // Service 提供基于默认 VLM 模型（OpenAI 兼容 Vision 接口）的图片 OCR 与白板描述提取适配器。
@@ -71,6 +73,10 @@ func (s *Service) ExtractAssetOCR(ctx context.Context, actor space.Actor, assetI
 	// 校验调用者对附件所属空间是否具备访问权限，无权时统一返回 ErrNotFound 避免暴露存在性。
 	if _, _, err := s.spaces.ResolveAccess(ctx, actor, item.SpaceID); err != nil {
 		return "", false, ErrNotFound
+	}
+	// OCR 仅接受图片附件，避免把 PDF/Word 等大文档 Base64 传给视觉模型。
+	if !storage.IsImageMIME(item.ContentType) {
+		return "", false, ErrNotImage
 	}
 	// 获取当前系统配置的默认 VLM 视觉模型。
 	vlmModel, ok, err := s.models.DefaultVLM(ctx)
@@ -328,6 +334,8 @@ func (h *Handler) ExtractOCR(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, ErrNotFound):
 			// 附件不存在或无权限访问时返回 404。
 			httpx.Error(w, r, http.StatusNotFound, "ASSET_NOT_FOUND", "附件不存在或无权访问")
+		case errors.Is(err, ErrNotImage):
+			httpx.Error(w, r, http.StatusBadRequest, "OCR_IMAGE_ONLY", "仅支持对图片附件执行 OCR")
 		default:
 			// 其他视觉模型调用异常记录错误日志并返回 502 网关错误。
 			slog.Error("vlm ocr error", "request_id", httpx.RequestIDFrom(r), "err", err)

@@ -446,8 +446,14 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 				r.Delete("/share-links/{id}", h.Share.Delete)
 				// 上传附件资源。
 				r.Post("/assets", h.Asset.Upload)
+				// 获取指定附件元信息（须注册在 /assets/{id} 之前，避免被当成普通下载）。
+				r.Get("/assets/{id}/meta", h.Asset.Meta)
 				// 获取指定附件资源。
 				r.Get("/assets/{id}", h.Asset.Get)
+				// 删除指定附件。
+				r.Delete("/assets/{id}", h.Asset.Delete)
+				// 列出指定文档关联的附件。
+				r.Get("/documents/{id}/attachments", h.Asset.ListByDocument)
 				// 对指定附件执行 OCR 文字识别。
 				r.Post("/assets/{id}/ocr", h.Media.ExtractOCR)
 				// 列出收件箱条目。

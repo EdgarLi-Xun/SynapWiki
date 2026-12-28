@@ -31,6 +31,7 @@ import { extractToc, splitFrontmatter } from '../lib/markdown'
 import DocTree, { type MovePayload, type TreeNode } from '../components/tree/DocTree.vue'
 // 引入文档编辑器组件
 import DocEditor from '../components/editor/DocEditor.vue'
+import DocAttachmentBar from '../components/preview/DocAttachmentBar.vue'
 // 引入命令面板组件及搜索命中类型
 import CommandPalette, { type SearchHit } from '../components/command-palette/CommandPalette.vue'
 // 引入右侧/移动端 AI 问答面板组件
@@ -272,6 +273,7 @@ function formatStorageBytes(bytes: number) {
 const mainRef = ref<HTMLElement | null>(null)
 // 文档编辑器组件实例引用
 const editorRef = ref<InstanceType<typeof DocEditor> | null>(null)
+const attachBarRef = ref<InstanceType<typeof DocAttachmentBar> | null>(null)
 // 可选主题预设列表
 const presets: ThemePreset[] = ['midnight', 'emerald', 'slate', 'paper']
 
@@ -1239,20 +1241,36 @@ async function toggleExcludeAI() {
   }
 }
 
+async function onAttachmentsChanged() {
+  await attachBarRef.value?.reload()
+  void loadStorageUsage()
+}
+
+function insertAttachmentMarkdown(markdown: string) {
+  draft.value = `${draft.value}\n\n${markdown}\n`
+}
+
 // 监听工作台粘贴事件，支持直接粘贴剪贴板图片并插入编辑器
 async function onPaste(event: ClipboardEvent) {
   const target = event.target as HTMLElement | null
   // 在普通输入框或文本域内粘贴时保持浏览器默认行为
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
   // 查找剪贴板中的首个图片文件
-  const file = Array.from(event.clipboardData?.files ?? []).find((item) => item.type.startsWith('image/'))
-  if (!file || !spaces.currentId || !current.value || current.value.is_folder || !editorRef.value) return
-  // 阻止默认粘贴行为并上传图片后插入 Markdown 图片语法
+  const files = Array.from(event.clipboardData?.files ?? [])
+  const image = files.find((item) => item.type.startsWith('image/'))
+  const other = files.find((item) => !item.type.startsWith('image/'))
+  if ((!image && !other) || !spaces.currentId || !current.value || current.value.is_folder || !editorRef.value) return
   event.preventDefault()
   actionError.value = ''
   try {
-    const url = await editorRef.value.uploadImage(file, spaces.currentId, current.value.id)
-    editorRef.value.insertImage(url)
+    if (image) {
+      const url = await editorRef.value.uploadImage(image, spaces.currentId, current.value.id)
+      editorRef.value.insertImage(url)
+    } else if (other) {
+      await editorRef.value.uploadAttachment(other)
+      await attachBarRef.value?.reload()
+      void loadStorageUsage()
+    }
   } catch (err) {
     reportError(err, t('workspace.errors.uploadImageFailed'))
   }
@@ -1752,7 +1770,16 @@ async function changePreset(preset: ThemePreset) {
             <!-- AI 向量索引错误详情提示 -->
             <p v-if="current.index_error" class="index-error">{{ t('workspace.doc.indexHint', { error: current.index_error }) }}</p>
             <!-- Markdown 富文本/源码编辑器组件 -->
-            <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" :space-id="current.space_id" @wikilink="openWikiLink" />
+            <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" :space-id="current.space_id" @wikilink="openWikiLink" @attachments-changed="onAttachmentsChanged" />
+            <DocAttachmentBar
+              v-if="!current.is_folder"
+              ref="attachBarRef"
+              :doc-id="current.id"
+              :space-id="current.space_id"
+              :can-write="spaces.current?.can_write !== false"
+              @insert="insertAttachmentMarkdown"
+              @changed="onAttachmentsChanged"
+            />
             <!-- 文档底部协作、评论与反向链接区块 -->
             <DocCollabSection :doc-id="current.id" @open-doc="openDoc" />
           </article>
