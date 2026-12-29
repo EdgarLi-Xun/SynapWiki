@@ -167,6 +167,10 @@ export default {
       minOneType: '至少需要保留 1 种支持类型',
       // multiTypeHint：含插值或特殊占位，翻译时需保留花括号内容
       multiTypeHint: '已启用 {count} 种能力，将共用下方 Base URL 与模型标识；请确认上游同一模型 ID 支持所选协议。',
+      protocolMixWarning: '提示：Chat / VLM 对话模型通常不支持 /embeddings 或 /rerank 协议；将纯对话模型误配为 Embedding 会导致全库向量索引失败。建议分开配置并保存后执行连通性测试。',
+      protocolMixConfirmTitle: '确认混选模型能力',
+      protocolMixConfirmMsg: '当前同时勾选了对话/视觉（Chat/VLM）与向量/精排（Embedding/Rerank），共用同一个模型标识。绝大多数上游模型不同时支持这些协议，误配 Embedding 会导致文档向量化全部失败。确认仍要保存吗？',
+      protocolMixConfirmBtn: '确认保存',
       displayName: '显示名称',
       displayNamePlaceholder: '例如：本地 Ollama bge-m3',
       provider: '提供方标识',

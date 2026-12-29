@@ -173,6 +173,7 @@ export default {
     errInvalidExpiry: '请选择有效的自定义过期时间',
     errCreateFailed: '生成分享链接失败',
     errRevokeFailed: '撤销失败',
+    errCopyFailed: '复制失败，请手动复制链接',
     msgCopied: '已复制到剪贴板',
   },
   // teamSync 分组文案

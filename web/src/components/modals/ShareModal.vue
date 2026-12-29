@@ -4,9 +4,9 @@
  * 负责空间或文档的可见性切换、公开链接展示、加密/限期分享链接创建与吊销，
  * 并在个人空间下提示隔离规则或引导同步到团队空间；触发敏感信息扫描时联动 SecretScanModal。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Copy, ExternalLink, Trash2, Users, X } from 'lucide-vue-next'
+import { AlertCircle, Check, Copy, ExternalLink, Trash2, Users, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
 import { formatDate } from '../../i18n'
 import { useSpaceStore } from '../../stores/space'
@@ -82,6 +82,12 @@ const customExpiresAt = ref('')
 const err = ref('')
 // 当前操作成功提示文案
 const msg = ref('')
+// 最近一次复制成功的链接键名，用于短暂切换对勾图标反馈
+const copiedKey = ref<string | null>(null)
+// 复制操作悬浮弹框状态（含文案与语义色调）
+const copyToast = ref<{ text: string; tone: 'ok' | 'err' } | null>(null)
+// 控制悬浮弹框自动消失的定时器句柄
+let copyTimer: ReturnType<typeof setTimeout> | null = null
 // 敏感信息扫描结果弹窗显隐状态
 const scanOpen = ref(false)
 // 后端返回的敏感信息扫描命中详情
@@ -247,33 +253,109 @@ async function revoke(id: string) {
 }
 
 /**
- * 将给定文本写入系统剪贴板并更新提示消息。
- * @param text 待复制的 URL 文本
+ * 清理复制状态与悬浮弹框定时器，避免关闭弹窗或卸载组件后残留状态。
  */
-function copyText(text: string) {
-  // 使用 Clipboard API 异步复制，完成后写入已复制提示
-  void navigator.clipboard?.writeText(text).then(() => {
-    msg.value = t('modals.share.msgCopied')
-  })
+function clearCopyFeedback() {
+  if (copyTimer) {
+    clearTimeout(copyTimer)
+    copyTimer = null
+  }
+  copiedKey.value = null
+  copyToast.value = null
+}
+
+/**
+ * 展示临时悬浮弹框反馈，重复点击时自动重置倒计时。
+ * @param text 弹框提示文案
+ * @param tone 弹框色调（ok 成功 / err 失败）
+ * @param key 可选的已复制链接键名，成功时同步高亮对应按钮图标
+ */
+function showCopyToast(text: string, tone: 'ok' | 'err', key?: string) {
+  if (copyTimer) {
+    clearTimeout(copyTimer)
+    copyTimer = null
+  }
+  copyToast.value = { text, tone }
+  copiedKey.value = tone === 'ok' && key ? key : null
+  copyTimer = setTimeout(() => {
+    copyToast.value = null
+    copiedKey.value = null
+    copyTimer = null
+  }, tone === 'ok' ? 2000 : 2600)
+}
+
+/**
+ * 剪贴板 API 不可用或受限时，使用临时 textarea 执行回退复制。
+ * @param text 待复制的 URL 文本
+ * @return 是否复制成功
+ */
+function fallbackCopy(text: string): boolean {
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    ta.style.pointerEvents = 'none'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return ok
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 将给定文本写入系统剪贴板，并通过悬浮弹框与按钮对勾反馈结果。
+ * @param text 待复制的 URL 文本
+ * @param key 用于标识当前复制按钮的唯一键名
+ */
+async function copyText(text: string, key = text) {
+  let ok = false
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      ok = true
+    } catch {
+      ok = fallbackCopy(text)
+    }
+  } else {
+    ok = fallbackCopy(text)
+  }
+  if (ok) {
+    err.value = ''
+    showCopyToast(t('modals.share.msgCopied'), 'ok', key)
+  } else {
+    err.value = t('modals.share.errCopyFailed')
+    showCopyToast(t('modals.share.errCopyFailed'), 'err')
+  }
 }
 
 // 注册 Esc 键关闭层级，优先响应本弹窗
 useEscapeLayer(() => props.open, () => emit('close'), 90)
-// 监听弹窗打开状态，每次打开时同步可见性、清空提示并刷新分享链接列表
+// 监听弹窗打开状态，打开时同步可见性并刷新列表，关闭时清理复制反馈定时器
 watch(
   () => props.open,
   (val) => {
     if (val) {
       // 重置可见性为父级传入的当前值
       vis.value = props.currentVisibility || 'private'
-      // 清空上次的提示文案
+      // 清空上次的提示文案与复制反馈
       msg.value = ''
       err.value = ''
+      clearCopyFeedback()
       // 异步拉取最新分享链接
       void loadLinks()
+    } else {
+      clearCopyFeedback()
     }
   },
 )
+onBeforeUnmount(() => {
+  clearCopyFeedback()
+})
 </script>
 
 <template>
@@ -341,13 +423,83 @@ watch(
                 <code :title="publicURL">{{ publicURL }}</code>
                 <span class="line-actions">
                   <a :href="publicURL" target="_blank" rel="noopener noreferrer" class="mini" :title="t('modals.share.openInNewTab')"><ExternalLink :size="12" /></a>
-                  <button type="button" class="mini" @click="copyText(publicURL)"><Copy :size="12" /></button>
+                  <button
+                    type="button"
+                    class="mini"
+                    :class="{ copied: copiedKey === publicURL }"
+                    :title="copiedKey === publicURL ? t('common.actions.copied') : t('common.actions.copy')"
+                    :aria-label="copiedKey === publicURL ? t('common.actions.copied') : t('common.actions.copy')"
+                    @click="copyText(publicURL)"
+                  >
+                    <Check v-if="copiedKey === publicURL" :size="12" />
+                    <Copy v-else :size="12" />
+                  </button>
                 </span>
               </div>
-              <div class="pub-line"><code :title="`${publicURL}/llms.txt`">{{ publicURL }}/llms.txt</code><span class="line-actions"><button type="button" class="mini" @click="copyText(`${publicURL}/llms.txt`)"><Copy :size="12" /></button></span></div>
-              <div class="pub-line"><code :title="`${publicURL}/llms-full.txt`">{{ publicURL }}/llms-full.txt</code><span class="line-actions"><button type="button" class="mini" @click="copyText(`${publicURL}/llms-full.txt`)"><Copy :size="12" /></button></span></div>
-              <div class="pub-line"><code :title="`${publicURL}/rss.xml`">{{ publicURL }}/rss.xml</code><span class="line-actions"><button type="button" class="mini" @click="copyText(`${publicURL}/rss.xml`)"><Copy :size="12" /></button></span></div>
-              <div class="pub-line"><code :title="`${publicURL}/atom.xml`">{{ publicURL }}/atom.xml</code><span class="line-actions"><button type="button" class="mini" @click="copyText(`${publicURL}/atom.xml`)"><Copy :size="12" /></button></span></div>
+              <div class="pub-line">
+                <code :title="`${publicURL}/llms.txt`">{{ publicURL }}/llms.txt</code>
+                <span class="line-actions">
+                  <button
+                    type="button"
+                    class="mini"
+                    :class="{ copied: copiedKey === `${publicURL}/llms.txt` }"
+                    :title="copiedKey === `${publicURL}/llms.txt` ? t('common.actions.copied') : t('common.actions.copy')"
+                    :aria-label="copiedKey === `${publicURL}/llms.txt` ? t('common.actions.copied') : t('common.actions.copy')"
+                    @click="copyText(`${publicURL}/llms.txt`)"
+                  >
+                    <Check v-if="copiedKey === `${publicURL}/llms.txt`" :size="12" />
+                    <Copy v-else :size="12" />
+                  </button>
+                </span>
+              </div>
+              <div class="pub-line">
+                <code :title="`${publicURL}/llms-full.txt`">{{ publicURL }}/llms-full.txt</code>
+                <span class="line-actions">
+                  <button
+                    type="button"
+                    class="mini"
+                    :class="{ copied: copiedKey === `${publicURL}/llms-full.txt` }"
+                    :title="copiedKey === `${publicURL}/llms-full.txt` ? t('common.actions.copied') : t('common.actions.copy')"
+                    :aria-label="copiedKey === `${publicURL}/llms-full.txt` ? t('common.actions.copied') : t('common.actions.copy')"
+                    @click="copyText(`${publicURL}/llms-full.txt`)"
+                  >
+                    <Check v-if="copiedKey === `${publicURL}/llms-full.txt`" :size="12" />
+                    <Copy v-else :size="12" />
+                  </button>
+                </span>
+              </div>
+              <div class="pub-line">
+                <code :title="`${publicURL}/rss.xml`">{{ publicURL }}/rss.xml</code>
+                <span class="line-actions">
+                  <button
+                    type="button"
+                    class="mini"
+                    :class="{ copied: copiedKey === `${publicURL}/rss.xml` }"
+                    :title="copiedKey === `${publicURL}/rss.xml` ? t('common.actions.copied') : t('common.actions.copy')"
+                    :aria-label="copiedKey === `${publicURL}/rss.xml` ? t('common.actions.copied') : t('common.actions.copy')"
+                    @click="copyText(`${publicURL}/rss.xml`)"
+                  >
+                    <Check v-if="copiedKey === `${publicURL}/rss.xml`" :size="12" />
+                    <Copy v-else :size="12" />
+                  </button>
+                </span>
+              </div>
+              <div class="pub-line">
+                <code :title="`${publicURL}/atom.xml`">{{ publicURL }}/atom.xml</code>
+                <span class="line-actions">
+                  <button
+                    type="button"
+                    class="mini"
+                    :class="{ copied: copiedKey === `${publicURL}/atom.xml` }"
+                    :title="copiedKey === `${publicURL}/atom.xml` ? t('common.actions.copied') : t('common.actions.copy')"
+                    :aria-label="copiedKey === `${publicURL}/atom.xml` ? t('common.actions.copied') : t('common.actions.copy')"
+                    @click="copyText(`${publicURL}/atom.xml`)"
+                  >
+                    <Check v-if="copiedKey === `${publicURL}/atom.xml`" :size="12" />
+                    <Copy v-else :size="12" />
+                  </button>
+                </span>
+              </div>
             </div>
           </template>
 
@@ -383,7 +535,17 @@ watch(
                 <code :title="`${origin}${item.share_url}`">{{ `${origin}${item.share_url}` }}</code>
                 <div v-if="!item.revoked_at" class="line-actions">
                   <a :href="`${origin}${item.share_url}`" target="_blank" rel="noopener noreferrer" class="mini" :title="t('modals.share.openInNewTab')"><ExternalLink :size="12" /></a>
-                  <button type="button" class="mini" @click="copyText(`${origin}${item.share_url}`)"><Copy :size="12" /></button>
+                  <button
+                    type="button"
+                    class="mini"
+                    :class="{ copied: copiedKey === `${origin}${item.share_url}` }"
+                    :title="copiedKey === `${origin}${item.share_url}` ? t('common.actions.copied') : t('common.actions.copy')"
+                    :aria-label="copiedKey === `${origin}${item.share_url}` ? t('common.actions.copied') : t('common.actions.copy')"
+                    @click="copyText(`${origin}${item.share_url}`)"
+                  >
+                    <Check v-if="copiedKey === `${origin}${item.share_url}`" :size="12" />
+                    <Copy v-else :size="12" />
+                  </button>
                   <button type="button" class="mini danger" @click="revoke(item.id)"><Trash2 :size="12" /></button>
                 </div>
               </div>
@@ -402,6 +564,22 @@ watch(
           <!-- 成功反馈文本 -->
           <p v-if="msg" class="ok">{{ msg }}</p>
         </div>
+      </div>
+    </Transition>
+  </Teleport>
+  <!-- 复制结果悬浮弹框反馈，置于弹窗遮罩之上 -->
+  <Teleport to="body">
+    <Transition name="sw-toast">
+      <div
+        v-if="copyToast"
+        class="copy-toast"
+        :class="copyToast.tone"
+        role="status"
+        aria-live="polite"
+      >
+        <Check v-if="copyToast.tone === 'ok'" :size="15" />
+        <AlertCircle v-else :size="15" />
+        <span>{{ copyToast.text }}</span>
       </div>
     </Transition>
   </Teleport>
@@ -453,6 +631,7 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .pill.rev { color: var(--accent-danger); }
 .mini { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1; border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary); border-radius: 6px; padding: 4px 6px; cursor: pointer; text-decoration: none; }
 .mini:hover { background: var(--bg-elevated); }
+.mini.copied { color: var(--accent-success); border-color: color-mix(in srgb, var(--accent-success) 45%, transparent); background: var(--accent-success-soft); }
 .mini.danger { color: var(--accent-danger); }
 .mini.danger:hover { background: var(--accent-danger-soft); border-color: color-mix(in srgb, var(--accent-danger) 35%, transparent); }
 /* 主次按钮与辅助提示文本 */
@@ -469,6 +648,12 @@ header { display: flex; justify-content: space-between; align-items: center; }
 /* 错误与成功反馈消息 */
 .err { color: var(--accent-danger); font-size: 12px; margin: 0; }
 .ok { color: var(--accent-success); font-size: 12px; margin: 0; }
+/* 复制成功/失败顶部悬浮弹框 */
+.copy-toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); z-index: 120; pointer-events: none; display: inline-flex; align-items: center; gap: 7px; max-width: min(92vw, 360px); padding: 9px 14px; border-radius: 10px; background: var(--bg-surface); border: 1px solid var(--border-subtle); box-shadow: var(--shadow-lg); font-size: 13px; font-weight: 500; color: var(--text-primary); }
+.copy-toast.ok { border-color: color-mix(in srgb, var(--accent-success) 40%, transparent); color: var(--accent-success); }
+.copy-toast.err { border-color: color-mix(in srgb, var(--accent-danger) 40%, transparent); color: var(--accent-danger); }
+.sw-toast-enter-active, .sw-toast-leave-active { transition: opacity 0.18s ease, transform 0.18s ease; }
+.sw-toast-enter-from, .sw-toast-leave-to { opacity: 0; transform: translate(-50%, -8px); }
 /* 窄屏下可见性卡片改为单列排列 */
 @media (max-width: 520px) { .vis-grid { grid-template-columns: 1fr; } }
 </style>

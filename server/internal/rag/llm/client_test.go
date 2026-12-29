@@ -299,3 +299,77 @@ func TestChatStreamReasoningEffortAndMaxTokens(t *testing.T) {
 		}
 	})
 }
+
+// TestEmbedHTTP200ErrorAndEmptyDiagnostics 验证 HTTP 200 错误体或空向量响应能输出可读脱敏诊断。
+func TestEmbedHTTP200ErrorAndEmptyDiagnostics(t *testing.T) {
+	t.Run("minimax base_resp error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"base_resp":{"status_code":2013,"status_msg":"invalid model for sk-secret-mm"}}`))
+		}))
+		defer srv.Close()
+
+		client := NewClient(5 * time.Second)
+		_, err := client.Embed(context.Background(), Endpoint{
+			Provider:        "minimax",
+			BaseURL:         srv.URL + "/v1",
+			ModelIdentifier: "MiniMax-M4",
+			APIKey:          "sk-secret-mm",
+		}, []string{"a", "b"})
+		if err == nil || !strings.Contains(err.Error(), "status_code=2013") || !strings.Contains(err.Error(), "invalid model") || strings.Contains(err.Error(), "sk-secret-mm") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("openai inline error redacts key", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"error":{"message":"bad key sk-secret-oa"}}`))
+		}))
+		defer srv.Close()
+
+		client := NewClient(5 * time.Second)
+		_, err := client.Embed(context.Background(), Endpoint{
+			Provider:        "openai",
+			BaseURL:         srv.URL + "/v1",
+			ModelIdentifier: "text-embedding-3-small",
+			APIKey:          "sk-secret-oa",
+		}, []string{"a"})
+		if err == nil || !strings.Contains(err.Error(), "bad key") || strings.Contains(err.Error(), "sk-secret-oa") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("empty data includes response snippet", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"data":[],"note":"empty"}`))
+		}))
+		defer srv.Close()
+
+		client := NewClient(5 * time.Second)
+		_, err := client.Embed(context.Background(), Endpoint{
+			Provider:        "custom",
+			BaseURL:         srv.URL + "/v1",
+			ModelIdentifier: "m1",
+		}, []string{"a", "b"})
+		if err == nil || !strings.Contains(err.Error(), "got 0, want 2") || !strings.Contains(err.Error(), `"note":"empty"`) {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("ollama empty embeddings includes response snippet", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"embeddings":[],"detail":"no model"}`))
+		}))
+		defer srv.Close()
+
+		client := NewClient(5 * time.Second)
+		_, err := client.Embed(context.Background(), Endpoint{
+			Provider:        "ollama",
+			BaseURL:         srv.URL,
+			ModelIdentifier: "bge-m3",
+			IsLocal:         true,
+		}, []string{"a"})
+		if err == nil || !strings.Contains(err.Error(), "got 0, want 1") || !strings.Contains(err.Error(), `"detail":"no model"`) {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+}

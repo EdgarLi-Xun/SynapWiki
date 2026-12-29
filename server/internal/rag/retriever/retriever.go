@@ -4,6 +4,7 @@ package retriever
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"strings"
@@ -323,6 +324,7 @@ func (s *Service) Search(ctx context.Context, actorID uuid.UUID, input SearchInp
 		embedModel, hasEmbed, err := s.models.DefaultEmbedding(ctx)
 		// 读取模型配置报错时降级为纯词法检索。
 		if err != nil {
+			slog.Warn("rag search load default embedding model failed; degrading to lexical", "err", err)
 			degraded = true
 			degradeReason = "读取 Embedding 模型失败，已降级为词法检索"
 			mode = "lexical"
@@ -336,6 +338,18 @@ func (s *Service) Search(ctx context.Context, actorID uuid.UUID, input SearchInp
 			vecs, err := s.llmCli.Embed(ctx, embedModel.Endpoint, []string{query})
 			// 接口失败或返回空向量时降级为词法检索。
 			if err != nil || len(vecs) == 0 || len(vecs[0]) == 0 {
+				if err != nil {
+					slog.Warn("rag search query embedding failed; degrading to lexical",
+						"provider", embedModel.Endpoint.Provider,
+						"model", embedModel.Endpoint.ModelIdentifier,
+						"err", err,
+					)
+				} else {
+					slog.Warn("rag search query embedding returned empty vector; degrading to lexical",
+						"provider", embedModel.Endpoint.Provider,
+						"model", embedModel.Endpoint.ModelIdentifier,
+					)
+				}
 				degraded = true
 				degradeReason = "查询向量化失败，已降级为词法检索"
 				mode = "lexical"

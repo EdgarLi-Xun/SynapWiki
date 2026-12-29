@@ -169,6 +169,10 @@ const settings: typeof settingsZh = {
       minOneType: 'At least one capability type must remain enabled',
       // multiTypeHint：含插值或特殊占位，翻译时需保留花括号内容
       multiTypeHint: '{count} capabilities enabled and sharing the Base URL and model ID below. Verify the upstream model ID supports all selected protocols.',
+      protocolMixWarning: 'Warning: Chat/VLM models usually do not support /embeddings or /rerank. Assigning a chat-only model as Embedding will cause all document indexing to fail. Configure separate models and run a connectivity probe after saving.',
+      protocolMixConfirmTitle: 'Confirm Mixed Capabilities',
+      protocolMixConfirmMsg: 'You enabled Chat/VLM together with Embedding/Rerank on the same model ID. Most upstream models do not support all of these protocols, and misconfiguring Embedding will break indexing across the entire library. Save anyway?',
+      protocolMixConfirmBtn: 'Save Anyway',
       displayName: 'Display Name',
       displayNamePlaceholder: 'e.g. Local Ollama bge-m3',
       provider: 'Provider',

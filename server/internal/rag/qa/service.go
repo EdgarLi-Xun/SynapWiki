@@ -114,6 +114,8 @@ type MessageView struct {
 	CreatedAt time.Time `json:"created_at"`
 	// DebugTrace 检索阶段调试轨迹原始 JSON（仅在存在时输出）。
 	DebugTrace json.RawMessage `json:"debug_trace,omitempty"`
+	// DegradeReason 检索降级原因说明（从 rag_debug_trace 提升，与实时 SSE meta 保持一致）。
+	DegradeReason string `json:"degrade_reason,omitempty"`
 }
 
 // UsageDay 描述单日 Token 消耗与请求量。

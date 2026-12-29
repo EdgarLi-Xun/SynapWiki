@@ -175,6 +175,7 @@ const modals: typeof modalsZh = {
     errInvalidExpiry: 'Please select a valid custom expiration time',
     errCreateFailed: 'Failed to create share link',
     errRevokeFailed: 'Failed to revoke link',
+    errCopyFailed: 'Copy failed; please copy the link manually',
     msgCopied: 'Copied to clipboard',
   },
   // teamSync 分组文案

@@ -2,8 +2,10 @@
 package qa
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -73,5 +75,31 @@ func TestParseSubQueriesAndSynthesisPrompts(t *testing.T) {
 	msgs := BuildSynthesisPrompts("对比方案", []SynthesisDoc{{Index: 1, Title: "ADR-1", ContentMd: "内容", Stale: true}})
 	if len(msgs) != 2 || !strings.Contains(msgs[1].Content, "ADR-1") || !strings.Contains(msgs[1].Content, "已过期") {
 		t.Fatalf("unexpected synthesis prompt: %+v", msgs)
+	}
+}
+
+// TestLocalizeMessageTracesPromotesDegradeReason 验证历史消息会回填并翻译顶层 degrade_reason。
+func TestLocalizeMessageTracesPromotesDegradeReason(t *testing.T) {
+	rawTrace := json.RawMessage(`{"raw_query":"mysql","mode":"lexical","degraded":true,"degrade_reason":"查询向量化失败，已降级为词法检索"}`)
+	itemsZH := []MessageView{{DebugTrace: rawTrace}, {DebugTrace: json.RawMessage(`{invalid`)}, {}}
+	reqZH := httptest.NewRequest("GET", "/api/v1/qa/conversations/1/messages", nil)
+	reqZH.Header.Set("Accept-Language", "zh-CN")
+	localizeMessageTraces(reqZH, itemsZH)
+	if itemsZH[0].DegradeReason != "查询向量化失败，已降级为词法检索" {
+		t.Fatalf("zh degrade_reason = %q", itemsZH[0].DegradeReason)
+	}
+	if itemsZH[1].DegradeReason != "" || itemsZH[2].DegradeReason != "" {
+		t.Fatalf("expected empty degrade_reason for invalid/missing trace, got %+v", itemsZH)
+	}
+
+	itemsEN := []MessageView{{DebugTrace: rawTrace}}
+	reqEN := httptest.NewRequest("GET", "/api/v1/qa/conversations/1/messages", nil)
+	reqEN.Header.Set("Accept-Language", "en-US")
+	localizeMessageTraces(reqEN, itemsEN)
+	if itemsEN[0].DegradeReason == "" || strings.Contains(itemsEN[0].DegradeReason, "查询向量化失败") {
+		t.Fatalf("expected translated en degrade_reason, got %q", itemsEN[0].DegradeReason)
+	}
+	if !strings.Contains(string(itemsEN[0].DebugTrace), itemsEN[0].DegradeReason) {
+		t.Fatalf("expected trace json updated with translated reason, got %s", string(itemsEN[0].DebugTrace))
 	}
 }

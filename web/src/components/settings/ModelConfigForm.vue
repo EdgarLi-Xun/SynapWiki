@@ -7,6 +7,8 @@
 import { computed, ref, watch } from 'vue'
 // 引入国际化文案方法
 import { useI18n } from 'vue-i18n'
+// 引入全局警告确认弹窗
+import { confirmDialog } from '../ui/dialog'
 
 /**
  * 支持的模型能力类型枚举
@@ -129,6 +131,11 @@ const formModelTypes = ref<ModelType[]>(['chat'])
 const formDefaultFor = ref<ModelType[]>([])
 // 表单约束或校验内联提示文案
 const formHint = ref('')
+// 检测是否混选了生成类（chat/vlm）与向量/精排类（embedding/rerank），防止将对话模型误设为 Embedding 或 Rerank
+const hasProtocolMixWarning = computed(() => {
+  const types = formModelTypes.value
+  return (types.includes('embedding') || types.includes('rerank')) && (types.includes('chat') || types.includes('vlm'))
+})
 
 /**
  * 按标准顺序对能力类型列表进行过滤与排序
@@ -302,11 +309,21 @@ function applyPreset(preset: ModelPreset) {
 /**
  * 校验并组装提交载荷，通过 submit 事件抛出给父组件
  */
-function handleSubmit() {
+async function handleSubmit() {
   // 校验至少启用了一种模型能力
   if (formModelTypes.value.length === 0) {
     formHint.value = t('settings.models.form.minOneType')
     return
+  }
+  // 混选对话/视觉与向量/精排能力时弹出二次确认，避免将纯 Chat 模型误配为 Embedding 或 Rerank
+  if (hasProtocolMixWarning.value) {
+    const confirmed = await confirmDialog({
+      title: t('settings.models.form.protocolMixConfirmTitle'),
+      message: t('settings.models.form.protocolMixConfirmMsg'),
+      confirmText: t('settings.models.form.protocolMixConfirmBtn'),
+      tone: 'warning',
+    })
+    if (!confirmed) return
   }
   // 规范化已选能力及与之匹配的默认能力集合
   const selectedTypes = orderTypes(formModelTypes.value)
@@ -422,8 +439,11 @@ function handleSubmit() {
             </label>
           </div>
         </div>
-        <!-- 能力约束警告或多能力组合提示 -->
+        <!-- 能力约束警告、协议混选警告或多能力组合提示 -->
         <p v-if="formHint" class="hint-warn">{{ formHint }}</p>
+        <p v-else-if="hasProtocolMixWarning" class="hint-warn">
+          {{ t('settings.models.form.protocolMixWarning') }}
+        </p>
         <p v-else-if="formModelTypes.length > 1" class="hint-note">
           {{ t('settings.models.form.multiTypeHint', { count: formModelTypes.length }) }}
         </p>

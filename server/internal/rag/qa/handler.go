@@ -578,7 +578,7 @@ func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload
 	flusher.Flush()
 }
 
-// localizeMessageTraces 按请求语言翻译历史消息调试轨迹中的降级原因。
+// localizeMessageTraces 按请求语言翻译历史消息调试轨迹中的降级原因，并同步提升到顶层 DegradeReason。
 func localizeMessageTraces(r *http.Request, items []MessageView) {
 	for i := range items {
 		if len(items[i].DebugTrace) == 0 {
@@ -589,6 +589,9 @@ func localizeMessageTraces(r *http.Request, items []MessageView) {
 			continue
 		}
 		translated := httpx.TranslateUserMessage(r, trace.DegradeReason)
+		if translated != "" {
+			items[i].DegradeReason = translated
+		}
 		if translated == trace.DegradeReason {
 			continue
 		}

@@ -114,11 +114,31 @@ func isOllamaNative(ep Endpoint) bool {
 
 // postJSONWithRetry 发送 JSON POST 请求，并在网络错误、429 或 5xx 响应下按指数退避重试。
 func (c *Client) postJSONWithRetry(ctx context.Context, url, apiKey string, body any, out any) error {
-	// 将请求体序列化为 JSON 字节切片。
+	// 发送请求并获取原始响应体字节。
+	data, err := c.postJSONRawWithRetry(ctx, url, apiKey, body)
+	if err != nil {
+		return err
+	}
+	// 调用方不关心响应体时直接返回成功。
+	if out == nil {
+		return nil
+	}
+	// 将响应 JSON 解码到目标对象。
+	if err := json.Unmarshal(data, out); err != nil {
+		// 包装解码错误并返回，不重试。
+		return fmt.Errorf("decode model response: %w", err)
+	}
+	// 解码成功返回 nil。
+	return nil
+}
+
+// postJSONRawWithRetry 发送 JSON POST 请求并返回 2xx 原始响应体，网络错误、429 或 5xx 按指数退避重试。
+func (c *Client) postJSONRawWithRetry(ctx context.Context, url, apiKey string, body any) ([]byte, error) {
+	// 将请求体序列化为 JSON。
 	payload, err := json.Marshal(body)
 	if err != nil {
 		// 序列化失败属于不可重试错误，直接返回。
-		return err
+		return nil, err
 	}
 	// 保存最后一次失败原因，供重试耗尽后返回。
 	var lastErr error
@@ -132,7 +152,7 @@ func (c *Client) postJSONWithRetry(ctx context.Context, url, apiKey string, body
 			select {
 			case <-ctx.Done():
 				// 上下文已取消或超时，立即中止重试。
-				return ctx.Err()
+				return nil, ctx.Err()
 			case <-time.After(backoff):
 				// 等待结束，继续下一次尝试。
 			}
@@ -141,7 +161,7 @@ func (c *Client) postJSONWithRetry(ctx context.Context, url, apiKey string, body
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 		if err != nil {
 			// 请求构造失败（如 URL 非法），直接返回。
-			return err
+			return nil, err
 		}
 		// 设置 JSON 请求体内容类型头。
 		req.Header.Set("Content-Type", "application/json")
@@ -165,19 +185,9 @@ func (c *Client) postJSONWithRetry(ctx context.Context, url, apiKey string, body
 			lastErr = sanitizeErr(readErr, apiKey)
 			continue
 		}
-		// 处理 2xx 成功状态码。
+		// 处理 2xx 成功状态码并直接返回原始响应体。
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			// 调用方不关心响应体时直接返回成功。
-			if out == nil {
-				return nil
-			}
-			// 将响应 JSON 解码到目标对象。
-			if err := json.Unmarshal(data, out); err != nil {
-				// 包装解码错误并返回，不重试。
-				return fmt.Errorf("decode model response: %w", err)
-			}
-			// 解码成功返回 nil。
-			return nil
+			return data, nil
 		}
 		// 对非 2xx 响应体做脱敏、截断和单行化处理。
 		msg := sanitizeSnippet(string(data), apiKey)
@@ -185,11 +195,48 @@ func (c *Client) postJSONWithRetry(ctx context.Context, url, apiKey string, body
 		lastErr = fmt.Errorf("upstream status %d: %s", resp.StatusCode, msg)
 		// 非 5xx 且非 429 的客户端错误不重试，立即返回。
 		if resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
-			return lastErr
+			return nil, lastErr
 		}
 	}
 	// 所有重试均失败，返回最后一次错误。
-	return lastErr
+	return nil, lastErr
+}
+
+// extractUpstreamError 从 HTTP 200 JSON 响应体中提取常见业务错误字段（error 或 MiniMax base_resp）。
+func extractUpstreamError(raw []byte) string {
+	var payload struct {
+		// Error 兼容 OpenAI/Ollama/中转站常见的 error 字段。
+		Error json.RawMessage `json:"error"`
+		// BaseResp 兼容 MiniMax 等返回 HTTP 200 + base_resp.status_code 的接口。
+		BaseResp *struct {
+			// StatusCode 为 0 表示成功，非 0 表示业务错误码。
+			StatusCode int `json:"status_code"`
+			// StatusMsg 为可读错误描述。
+			StatusMsg string `json:"status_msg"`
+		} `json:"base_resp"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return ""
+	}
+	if errMsg := parseStreamError(payload.Error); errMsg != "" {
+		return errMsg
+	}
+	if payload.BaseResp != nil && payload.BaseResp.StatusCode != 0 {
+		msg := strings.TrimSpace(payload.BaseResp.StatusMsg)
+		if msg != "" {
+			return fmt.Sprintf("status_code=%d: %s", payload.BaseResp.StatusCode, msg)
+		}
+		return fmt.Sprintf("status_code=%d", payload.BaseResp.StatusCode)
+	}
+	return ""
+}
+
+// emptyEmbeddingError 构造向量接口返回 200 但无有效向量时的可读脱敏错误。
+func emptyEmbeddingError(want int, data []byte, apiKey string) error {
+	if errMsg := extractUpstreamError(data); errMsg != "" {
+		return fmt.Errorf("embedding upstream error: %s", sanitizeSnippet(errMsg, apiKey))
+	}
+	return fmt.Errorf("embedding count mismatch: got 0, want %d (response: %s)", want, sanitizeSnippet(string(data), apiKey))
 }
 
 // sanitizeSnippet 对上游错误文本进行去空白、密钥脱敏、长度截断与单行化。
@@ -270,14 +317,20 @@ func (c *Client) embedBatch(ctx context.Context, ep Endpoint, texts []string) ([
 			// Embeddings 为按输入顺序返回的二维向量数组。
 			Embeddings [][]float32 `json:"embeddings"`
 		}
-		// 调用 /api/embed 接口生成向量。
-		err := c.postJSONWithRetry(ctx, base+"/api/embed", ep.APIKey, map[string]any{
+		// 调用 /api/embed 接口生成向量并保留原始响应体以诊断空结果。
+		data, err := c.postJSONRawWithRetry(ctx, base+"/api/embed", ep.APIKey, map[string]any{
 			"model": ep.ModelIdentifier,
 			"input": texts,
-		}, &resp)
+		})
 		if err != nil {
 			// 请求失败直接返回错误。
 			return nil, err
+		}
+		if err := json.Unmarshal(data, &resp); err != nil {
+			return nil, fmt.Errorf("decode model response: %w", err)
+		}
+		if len(resp.Embeddings) == 0 {
+			return nil, emptyEmbeddingError(len(texts), data, ep.APIKey)
 		}
 		// 返回原生响应中的向量数组。
 		return resp.Embeddings, nil
@@ -299,14 +352,20 @@ func (c *Client) embedBatch(ctx context.Context, ep Endpoint, texts []string) ([
 			Embedding []float32 `json:"embedding"`
 		} `json:"data"`
 	}
-	// 调用向量化接口。
-	err := c.postJSONWithRetry(ctx, url, ep.APIKey, map[string]any{
+	// 调用向量化接口并保留原始响应体以诊断 HTTP 200 错误或空结果。
+	data, err := c.postJSONRawWithRetry(ctx, url, ep.APIKey, map[string]any{
 		"model": ep.ModelIdentifier,
 		"input": texts,
-	}, &resp)
+	})
 	if err != nil {
 		// 请求失败直接返回错误。
 		return nil, err
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("decode model response: %w", err)
+	}
+	if len(resp.Data) == 0 {
+		return nil, emptyEmbeddingError(len(texts), data, ep.APIKey)
 	}
 	// 预分配与返回条目等长的结果切片。
 	out := make([][]float32, len(resp.Data))
