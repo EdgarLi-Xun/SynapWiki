@@ -212,6 +212,32 @@ func IsStale(docStatus string, nextReviewAt *time.Time, now time.Time) bool {
 	return nextReviewAt != nil && nextReviewAt.Before(now)
 }
 
+// stripBreadcrumbPrefix 剥离分块顶部由 chunker 注入的 "[heading_path]\n" 前缀，避免摘要重复展示面包屑。
+func stripBreadcrumbPrefix(content, headingPath string) string {
+	// 缺少标题路径时直接返回原文。
+	if headingPath == "" {
+		return content
+	}
+	prefix := "[" + headingPath + "]"
+	// 仅在前缀完全匹配且紧跟换行符时剥离，避免误删正文开头方括号文本。
+	if !strings.HasPrefix(content, prefix) {
+		return content
+	}
+	rest := content[len(prefix):]
+	if strings.HasPrefix(rest, "\r\n") {
+		rest = strings.TrimLeft(rest[2:], " \t\r\n")
+	} else if strings.HasPrefix(rest, "\n") {
+		rest = strings.TrimLeft(rest[1:], " \t\r\n")
+	} else {
+		return content
+	}
+	// 剥离后若正文为空则回退原文，避免返回空摘要。
+	if rest == "" {
+		return content
+	}
+	return rest
+}
+
 // BuildSnippet 抽取围绕查询词的简短摘录，并在首尾截断处添加省略号。
 func BuildSnippet(content, query string, maxRunes int) string {
 	// 未传入合法最大字符数时回退到默认 180 个字符。
@@ -409,8 +435,8 @@ func (s *Service) Search(ctx context.Context, actorID uuid.UUID, input SearchInp
 	now := time.Now()
 	// 遍历候选分块补全摘录、过期警示与无精排时的回退综合分。
 	for i := range candidates {
-		// 围绕查询词生成最多 180 字符的摘录。
-		candidates[i].Snippet = BuildSnippet(candidates[i].Content, query, 180)
+		// 剥离分块顶部重复的面包屑前缀后，围绕查询词生成最多 180 字符的摘录。
+		candidates[i].Snippet = BuildSnippet(stripBreadcrumbPrefix(candidates[i].Content, candidates[i].HeadingPath), query, 180)
 		// 根据文档状态与复审期限标记是否需要保鲜预警。
 		candidates[i].StaleWarning = IsStale(candidates[i].DocStatus, candidates[i].DocNextReview, now)
 		if !usedReranker {

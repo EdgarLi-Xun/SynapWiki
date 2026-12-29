@@ -10,7 +10,7 @@
  */
 
 // Vue 核心组合式 API
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 // 国际化文案函数
 import { useI18n } from 'vue-i18n'
 // 默认会话标题本地化显示映射
@@ -21,6 +21,8 @@ import { RouterLink } from 'vue-router'
 import { Bot, Download, ExternalLink, FilePlus2, FileQuestion, Maximize2, MessageSquare, PanelLeft, PanelLeftClose, PanelRightClose, Plus, SearchCheck, Send, Sparkles, Square, ThumbsDown, ThumbsUp, Trash2, Users, X } from 'lucide-vue-next'
 // HTTP 请求封装与错误类型
 import { api, ApiClientError } from '../../lib/api'
+// RAG 路径与摘要展示清洗工具
+import { formatHeadingPath, formatSnippet } from '../../lib/ragDisplay'
 // SSE 流式 POST 工具
 import { postSSE } from '../../lib/sse'
 // 空间状态仓库
@@ -247,6 +249,18 @@ const convSidebarOpen = ref(true)
 const mobileConvOpen = ref(false)
 // 消息滚动容器 DOM 引用
 const msgListRef = ref<HTMLElement | null>(null)
+// 消息内容容器 DOM 引用，用于监听异步渲染导致的高度变化
+const msgInnerRef = ref<HTMLElement | null>(null)
+// 是否保持贴底：切换会话或发送后为 true，用户向上回看时为 false
+let stickToBottom = false
+// 监听消息内容高度变化的观察器，在贴底状态下随内容增长滚到底部
+const msgResizeObserver = typeof ResizeObserver === 'undefined'
+  ? null
+  : new ResizeObserver(() => {
+    const el = msgListRef.value
+    // 仅在贴底状态下跟随 Markdown、代码高亮、图表等异步渲染结果
+    if (el && stickToBottom) el.scrollTop = el.scrollHeight
+  })
 // 当前激活会话的标题
 const activeConvTitle = computed(() => {
   const raw = conversations.value.find((c) => c.id === activeConvId.value)?.title ?? ''
@@ -282,6 +296,8 @@ function closeConvSidebar() {
  * @param force 为 true 时强制滚到底部；否则仅在接近底部时自动跟随
  */
 function scrollToBottom(force = false) {
+  // 强制滚动时进入贴底状态，后续异步渲染撑高内容时继续保持在底部
+  if (force) stickToBottom = true
   // 等待本轮 DOM 更新完成后再读取滚动高度
   void nextTick(() => {
     const el = msgListRef.value
@@ -292,6 +308,16 @@ function scrollToBottom(force = false) {
       el.scrollTop = el.scrollHeight
     }
   })
+}
+/**
+ * 消息列表滚动时根据与底部的距离更新贴底状态
+ */
+function onMsgListScroll() {
+  const el = msgListRef.value
+  // 容器未挂载时直接退出
+  if (!el) return
+  // 距底部不足 140px 视为贴底，向上回看历史时退出贴底
+  stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140
 }
 // 倒序查找当前会话中最近一条包含检索追踪数据的消息
 const latestTrace = computed<DebugTrace | null>(() => {
@@ -759,8 +785,23 @@ watch(
   },
 )
 
+// 监听消息内容容器挂载变化（如从检查器切回对话），重新绑定高度观察并滚到最新消息
+watch(
+  msgInnerRef,
+  (el) => {
+    msgResizeObserver?.disconnect()
+    if (!el) return
+    msgResizeObserver?.observe(el)
+    scrollToBottom(true)
+  },
+  { flush: 'post' },
+)
+
 // 组件挂载后立即拉取历史会话列表
 onMounted(() => void loadConversations())
+
+// 组件卸载时断开高度观察器
+onBeforeUnmount(() => msgResizeObserver?.disconnect())
 </script>
 
 <template>
@@ -938,14 +979,14 @@ onMounted(() => void loadConversations())
                   <span>{{ cand.title }}</span>
                   <ExternalLink :size="12" />
                 </button>
-                <div class="muted-small">{{ cand.heading_path }}</div>
+                <div v-if="formatHeadingPath(cand.heading_path)" class="muted-small" :title="formatHeadingPath(cand.heading_path)">{{ formatHeadingPath(cand.heading_path) }}</div>
                 <!-- 各路得分可视化条形图 -->
                 <div class="score-bars">
                   <div class="sb"><span>Vec</span><div class="bar"><div :style="{ width: `${Math.min(100, Math.round(cand.vec_score * 100))}%` }" /></div><em>{{ cand.vec_score.toFixed(2) }}</em></div>
                   <div class="sb"><span>Lex</span><div class="bar"><div class="lex" :style="{ width: `${Math.min(100, Math.round(cand.lex_score * 100))}%` }" /></div><em>{{ cand.lex_score.toFixed(2) }}</em></div>
                   <div v-if="cand.rerank_score !== undefined" class="sb"><span>RRk</span><div class="bar"><div class="rrk" :style="{ width: `${Math.min(100, Math.round(cand.rerank_score * 100))}%` }" /></div><em>{{ cand.rerank_score.toFixed(2) }}</em></div>
                 </div>
-                <p class="insp-snip">{{ cand.snippet }}</p>
+                <p class="insp-snip">{{ formatSnippet(cand.snippet, cand.heading_path) }}</p>
               </div>
             </div>
           </template>
@@ -974,8 +1015,8 @@ onMounted(() => void loadConversations())
       </div>
 
       <!-- 对话消息滚动列表容器 -->
-      <div ref="msgListRef" class="msg-list">
-        <div class="msg-inner">
+      <div ref="msgListRef" class="msg-list" @scroll.passive="onMsgListScroll">
+        <div ref="msgInnerRef" class="msg-inner">
           <!-- 无消息空态：品牌图标、空间徽标、欢迎文案与场景化推荐提问 -->
           <div v-if="!messages.length" class="qa-empty">
             <div class="qa-empty-icon">
@@ -1051,7 +1092,10 @@ onMounted(() => void loadConversations())
                     <span v-if="cit.stale_warning" class="cit-stale">{{ t('qa.messages.staleShort') }}</span>
                     <ExternalLink :size="12" class="cit-ext" />
                   </div>
-                  <span class="cit-path">{{ cit.heading_path }} · {{ cit.score.toFixed(2) }}</span>
+                  <div class="cit-meta">
+                    <span class="cit-path" :title="formatHeadingPath(cit.heading_path) || cit.space_slug">{{ formatHeadingPath(cit.heading_path) || cit.space_slug }}</span>
+                    <span class="cit-score">{{ cit.score.toFixed(2) }}</span>
+                  </div>
                 </button>
               </div>
               <!-- 助手消息底部操作栏：点赞/点踩、另存 FAQ、同步团队、发起补文档需求 -->
@@ -1479,7 +1523,7 @@ onMounted(() => void loadConversations())
   cursor: pointer;
 }
 /* 检索元信息与候选卡片通用容器 */
-.insp-meta, .insp-card { background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 12px; display: grid; gap: 8px; font-size: 12px; }
+.insp-meta, .insp-card { background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 12px; display: grid; gap: 8px; font-size: 12px; min-width: 0; overflow: hidden; }
 .qa-shell.full .insp-meta,
 .qa-shell.full .insp-card {
   background: var(--bg-surface);
@@ -1487,7 +1531,8 @@ onMounted(() => void loadConversations())
   padding: 16px 18px;
   box-shadow: var(--shadow-xs);
 }
-.insp-query-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.insp-query-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.insp-query-row strong { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 /* 原始查询标签徽章 */
 .insp-query-label {
   font-size: 10.5px;
@@ -1513,12 +1558,14 @@ onMounted(() => void loadConversations())
 .insp-stat span { font-size: 11px; color: var(--text-muted); }
 .insp-stat strong { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--text-primary); }
 /* 候选分块网格（全屏自动多列） */
-.insp-grid { display: grid; gap: 9px; }
-.qa-shell.full .insp-grid { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
+.insp-grid { display: grid; gap: 9px; min-width: 0; }
+.qa-shell.full .insp-grid { grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 12px; }
 .insp-link {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
   border: 0;
   background: transparent;
   color: var(--accent-primary);
@@ -1528,17 +1575,19 @@ onMounted(() => void loadConversations())
   cursor: pointer;
   font-size: 12.5px;
 }
+.insp-link span { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.insp-link svg { flex-shrink: 0; }
 .insp-link:hover { text-decoration: underline; }
-.muted-small { font-size: 11px; color: var(--text-muted); }
+.muted-small { font-size: 11px; color: var(--text-muted); min-width: 0; line-height: 1.45; overflow-wrap: anywhere; word-break: break-word; }
 /* 向量/词法/重排三路得分进度条 */
-.score-bars { display: grid; gap: 4px; }
-.sb { display: grid; grid-template-columns: 30px minmax(0, 1fr) 34px; align-items: center; gap: 6px; font-size: 10.5px; color: var(--text-muted); }
+.score-bars { display: grid; gap: 4px; min-width: 0; }
+.sb { display: grid; grid-template-columns: 30px minmax(0, 1fr) 34px; align-items: center; gap: 6px; font-size: 10.5px; color: var(--text-muted); min-width: 0; }
 .sb .bar { height: 7px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 99px; overflow: hidden; }
 .sb .bar > div { height: 100%; background: var(--accent-primary); border-radius: 99px; }
 .sb .bar > div.lex { background: var(--accent-success); }
 .sb .bar > div.rrk { background: var(--accent-warning); }
 .sb em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
-.insp-snip { margin: 0; font-size: 11.5px; color: var(--text-secondary); line-height: 1.55; }
+.insp-snip { margin: 0; font-size: 11.5px; color: var(--text-secondary); line-height: 1.55; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 
 /* ==================== 检索范围切换栏 ==================== */
 .scope-bar { display: flex; align-items: center; gap: 6px; padding: 9px 12px; min-width: 0; overflow: hidden; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
@@ -1693,10 +1742,12 @@ onMounted(() => void loadConversations())
   cursor: pointer;
   display: grid;
   gap: 3px;
+  min-width: 0;
+  overflow: hidden;
   transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
 }
 .cit-card:hover { border-color: var(--accent-primary); background: var(--accent-soft); }
-.cit-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.cit-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; min-width: 0; }
 /* 引用序号角标 */
 .cit-index {
   display: inline-flex;
@@ -1715,7 +1766,9 @@ onMounted(() => void loadConversations())
 .cit-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cit-ext { flex-shrink: 0; color: var(--text-muted); }
 .cit-stale { color: var(--accent-warning); font-size: 10.5px; flex-shrink: 0; }
-.cit-path { font-size: 10.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cit-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cit-path { flex: 1; min-width: 0; font-size: 10.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cit-score { flex-shrink: 0; margin-left: auto; font-size: 10.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 /* 消息底部操作按钮栏 */
 .msg-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .qa-shell.full .msg-actions { padding-top: 10px; border-top: 1px solid var(--border-subtle); }

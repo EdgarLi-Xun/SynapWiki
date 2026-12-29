@@ -177,8 +177,8 @@ type docRow struct {
 	docStatus string
 	// nextReviewAt 为文档下次复核时间，可为空。
 	nextReviewAt *time.Time
-	// treePath 为文档在目录树中的路径文本。
-	treePath string
+	// dirPath 为文档祖先目录标题按层级拼接的可读路径。
+	dirPath string
 	// title 为文档标题。
 	title string
 	// contentMd 为文档 Markdown 正文内容。
@@ -303,10 +303,10 @@ func (w *IndexDocWorker) Work(ctx context.Context, job *river.Job[IndexDocArgs])
 	// 标记文档进入 indexing 状态并清除旧错误信息。
 	_, _ = pool.Exec(ctx, `UPDATE documents SET index_status = 'indexing', index_error = NULL WHERE id = $1`, docID)
 
-	// 携带空间名与目录路径上下文执行 Markdown AST 分块。
+	// 携带空间名与可读目录路径上下文执行 Markdown AST 分块。
 	parsed := chunker.ChunkMarkdown(chunker.Options{
 		SpaceName: row.spaceName,
-		DirPath:   row.treePath,
+		DirPath:   row.dirPath,
 	}, row.contentMd)
 
 	// 将 frontmatter 序列化为 JSON，空结果兜底为空对象。
@@ -437,11 +437,20 @@ func (w *IndexDocWorker) loadDoc(ctx context.Context, docID uuid.UUID) (docRow, 
 	// 接收查询结果的结构体与可空软删时间。
 	var r docRow
 	var deletedAt *time.Time
-	// 联表查询 documents 与 spaces，获取可见性、路径、正文及索引状态。
+	// 联表查询 documents 与 spaces，并将 ltree 祖先节点标题聚合为可读目录路径。
 	err := w.rt.Pool().QueryRow(ctx, `
 		SELECT d.id, d.space_id, s.name, s.space_type, s.visibility,
 		       d.visibility, d.owner_id, d.doc_type, d.status, d.next_review_at,
-		       d.tree_path::text, d.title, d.content_md, d.exclude_from_ai,
+		       COALESCE((
+		           SELECT string_agg(btrim(a.title), ' > ' ORDER BY nlevel(a.tree_path))
+		           FROM documents a
+		           WHERE a.space_id = d.space_id
+		             AND a.tree_path @> d.tree_path
+		             AND a.id <> d.id
+		             AND a.deleted_at IS NULL
+		             AND btrim(a.title) <> ''
+		       ), ''),
+		       d.title, d.content_md, d.exclude_from_ai,
 		       d.index_status, d.content_hash, d.is_folder, d.deleted_at
 		FROM documents d
 		JOIN spaces s ON s.id = d.space_id
@@ -449,7 +458,7 @@ func (w *IndexDocWorker) loadDoc(ctx context.Context, docID uuid.UUID) (docRow, 
 	`, docID).Scan(
 		&r.id, &r.spaceID, &r.spaceName, &r.spaceType, &r.spaceVis,
 		&r.docVis, &r.docOwnerID, &r.docType, &r.docStatus, &r.nextReviewAt,
-		&r.treePath, &r.title, &r.contentMd, &r.excludeFromAI,
+		&r.dirPath, &r.title, &r.contentMd, &r.excludeFromAI,
 		&r.indexStatus, &r.contentHash, &r.isFolder, &deletedAt,
 	)
 	// 根据 deleted_at 是否为空推导软删除布尔标记。

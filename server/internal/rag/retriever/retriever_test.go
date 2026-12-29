@@ -83,3 +83,28 @@ func TestFilterCandidatesAndStale(t *testing.T) {
 		t.Fatalf("snippet lost keyword: %q", snip)
 	}
 }
+
+// TestStripBreadcrumbPrefix 验证 Strip Breadcrumb Prefix 仅剥离匹配的分块顶部面包屑行。
+func TestStripBreadcrumbPrefix(t *testing.T) {
+	hp := "个人空间 > 运维 > Redis > Linux 下安装"
+	cases := []struct {
+		name    string
+		content string
+		hp      string
+		want    string
+	}{
+		{"lf prefix", "[" + hp + "]\n正文内容", hp, "正文内容"},
+		{"crlf prefix", "[" + hp + "]\r\n\r\n正文内容", hp, "正文内容"},
+		{"empty hp", "[" + hp + "]\n正文内容", "", "[" + hp + "]\n正文内容"},
+		{"mismatch hp", "[其他路径]\n正文内容", hp, "[其他路径]\n正文内容"},
+		{"inline bracket no newline", "[" + hp + "] 正文内容", hp, "[" + hp + "] 正文内容"},
+		{"empty body fallback", "[" + hp + "]\n   ", hp, "[" + hp + "]\n   "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stripBreadcrumbPrefix(tc.content, tc.hp); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

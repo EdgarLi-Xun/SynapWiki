@@ -7,6 +7,7 @@ import { nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Bot, FilePlus2, FileText, Loader2, Search, Sparkles, Terminal, X } from 'lucide-vue-next'
 import { api, ApiClientError } from '../../lib/api'
+import { formatHeadingPath, formatSnippet } from '../../lib/ragDisplay'
 import { postSSE } from '../../lib/sse'
 import { useEscapeLayer } from '../ui/dialog'
 
@@ -129,7 +130,7 @@ async function runAIOverview() {
     // 选取前 6 条命中拼装编号上下文，控制提示词长度
     const contextText = hits
       .slice(0, 6)
-      .map((h, i) => `[${i + 1}] ${h.title} (${h.heading_path}): ${h.snippet}`)
+      .map((h, i) => `[${i + 1}] ${h.title} (${formatHeadingPath(h.heading_path)}): ${formatSnippet(h.snippet, h.heading_path)}`)
       .join('\n')
     // 发起 SSE 流式 summarize 请求并将增量文本追加到 aiOverview
     await postSSE(
@@ -426,8 +427,8 @@ function copySnippetHit(s: SnippetHit) {
               <span class="hit-score">{{ item.score.toFixed(2) }}</span>
             </div>
             <!-- 命中章节路径与高亮摘要 -->
-            <p class="hit-path">{{ item.heading_path }}</p>
-            <p class="hit-snippet" v-html="highlightSnippet(item.snippet, query)" />
+            <p v-if="formatHeadingPath(item.heading_path)" class="hit-path">{{ formatHeadingPath(item.heading_path) }}</p>
+            <p class="hit-snippet" v-html="highlightSnippet(formatSnippet(item.snippet, item.heading_path), query)" />
           </button>
           <!-- 命令/代码片段命中分组 -->
           <template v-if="snippetHits.length">
@@ -492,15 +493,16 @@ function copySnippetHit(s: SnippetHit) {
 .palette-body { overflow: auto; padding: 8px; display: grid; gap: 4px; align-content: start; }
 .hint-empty { padding: 28px 16px; text-align: center; color: var(--text-muted); font-size: 13px; display: grid; gap: 10px; justify-items: center; }
 /* 检索命中行及其元信息样式 */
-.hit-row { width: 100%; border: 1px solid transparent; background: transparent; color: var(--text-primary); text-align: left; padding: 10px 12px; border-radius: 8px; cursor: pointer; display: grid; gap: 3px; }
+.hit-row { width: 100%; border: 1px solid transparent; background: transparent; color: var(--text-primary); text-align: left; padding: 10px 12px; border-radius: 8px; cursor: pointer; display: grid; gap: 3px; min-width: 0; overflow: hidden; }
 .hit-row.active { background: var(--bg-elevated); border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent); }
-.hit-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.hit-space { font-size: 11px; color: var(--text-muted); background: var(--bg-canvas); padding: 1px 6px; border-radius: 999px; }
-.hit-stale { font-size: 11px; color: var(--accent-warning); }
-.hit-score { margin-left: auto; font-size: 11px; color: var(--text-muted); font-family: monospace; }
-.hit-path { margin: 0; font-size: 11px; color: var(--text-muted); }
+.hit-head { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }
+.hit-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit-space { font-size: 11px; color: var(--text-muted); background: var(--bg-canvas); padding: 1px 6px; border-radius: 999px; flex-shrink: 0; }
+.hit-stale { font-size: 11px; color: var(--accent-warning); flex-shrink: 0; }
+.hit-score { margin-left: auto; font-size: 11px; color: var(--text-muted); font-family: monospace; flex-shrink: 0; }
+.hit-path { margin: 0; font-size: 11px; color: var(--text-muted); min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 /* 命中摘要与关键词高亮标记 */
-.hit-snippet { margin: 0; font-size: 12px; color: var(--text-primary); opacity: 0.88; line-height: 1.5; }
+.hit-snippet { margin: 0; font-size: 12px; color: var(--text-primary); opacity: 0.88; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .hit-snippet :deep(mark) { background: color-mix(in srgb, var(--accent-primary) 30%, transparent); color: var(--text-primary); border-radius: 3px; padding: 0 2px; }
 /* 底部栏与 AI 提问按钮 */
 .palette-foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-top: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-muted); }
