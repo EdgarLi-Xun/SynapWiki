@@ -48,6 +48,15 @@ export default {
     title: '模型管理',
     subtitle: '单条模型可同时启用 Chat / Embedding / Rerank / VLM，并按能力独立指定默认模型。API Key 使用 AES-256-GCM 加密存储且永不回显明文。',
     addModel: '新增模型',
+    reindexAll: '重建全库索引',
+    reindexingAll: '入队中…',
+    reindexAllTitle: '强制将所有未删除、非目录且未排除 AI 的文档重新入队生成向量',
+    reindexAllNeedEmbed: '请先配置至少一个支持 Embedding 的模型',
+    reindex: {
+      confirmTitle: '重建全库向量索引',
+      confirmMsg: '将强制把所有未删除、非目录且未排除 AI 的文档重新入队调用默认 Embedding 模型生成向量，可能会产生相应的 API 费用。确认继续吗？',
+      confirmBtn: '开始重建',
+    },
     readOnlyHint: '当前为只读视图，仅管理员可新增、编辑、删除或探活模型。',
     slotsAria: '默认能力槽位总览',
     // slotCount：含插值或特殊占位，翻译时需保留花括号内容
@@ -154,6 +163,10 @@ export default {
       // deleteMsgMulti：含插值或特殊占位，翻译时需保留花括号内容
       deleteMsgMulti: '确认删除模型「{name}」？该配置同时用于 {types}，删除后将从所有关联类型移除。',
       deleteFailed: '删除模型失败',
+      // reindexQueued：含插值或特殊占位，翻译时需保留花括号内容
+      reindexQueued: '已入队重建 {count} 篇文档向量，请稍候后台任务完成',
+      reindexEmpty: '没有需要重建索引的文档',
+      reindexFailed: '触发全库重建索引失败',
     },
     // form 分组文案
     form: {

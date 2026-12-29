@@ -548,6 +548,8 @@ func NewRouter(cfg config.Config, rt *runtime.Runtime, h Handlers) http.Handler 
 					r.Delete("/models/{id}", h.Model.Delete)
 					// 测试指定模型连通性。
 					r.Post("/models/{id}/test", h.Model.Test)
+					// 手动触发全库有效文档向量索引重建。
+					r.Post("/models/reindex", h.Model.ReindexAll)
 					// 新增或更新模型路由策略。
 					r.Put("/model-routes", h.Model.UpsertRoute)
 					// 删除指定模型路由策略。

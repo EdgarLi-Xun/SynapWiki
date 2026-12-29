@@ -10,7 +10,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 // 引入国际化翻译与当前语言状态
 import { useI18n } from 'vue-i18n'
 // 引入设置页导航与操作图标
-import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, FlaskConical, GitBranch, KeyRound, Loader2, Plus, Rss, ScrollText, ShieldCheck, Star, Trash2, User, UserCog, Users, XCircle, Zap } from 'lucide-vue-next'
+import { Activity, Archive, ArrowLeft, CheckCircle2, Cpu, FlaskConical, GitBranch, KeyRound, Loader2, Plus, RefreshCw, Rss, ScrollText, ShieldCheck, Star, Trash2, User, UserCog, Users, XCircle, Zap } from 'lucide-vue-next'
 // 引入统一 HTTP 请求封装与接口错误类
 import { api, ApiClientError } from '../lib/api'
 // 引入认证状态仓库用于管理员权限与版本标签判断
@@ -163,6 +163,10 @@ const togglingDefaultKey = ref<string | null>(null)
 
 // 正在执行连通性探测的模型 ID
 const testingId = ref<string | null>(null)
+// 当前是否正在触发全库向量索引重建
+const reindexing = ref(false)
+// 是否存在可用于向量化的 Embedding 模型
+const hasEmbeddingModel = computed(() => models.value.some((m) => m.model_types.includes('embedding')))
 // 按模型 ID 缓存的最近一次探测结果
 const testResults = ref<Record<string, TestResult>>({})
 
@@ -633,6 +637,37 @@ async function testModel(item: PublicModel) {
   }
 }
 
+/**
+ * 弹窗确认后手动触发全库有效文档向量索引强制重建（仅管理员可执行）。
+ */
+async function reindexAllDocs() {
+  if (!auth.isAdmin || reindexing.value) return
+  if (!hasEmbeddingModel.value) {
+    error.value = t('settings.models.reindexAllNeedEmbed')
+    return
+  }
+  const confirmed = await confirmDialog({
+    title: t('settings.models.reindex.confirmTitle'),
+    message: t('settings.models.reindex.confirmMsg'),
+    confirmText: t('settings.models.reindex.confirmBtn'),
+    tone: 'warning',
+  })
+  if (!confirmed) return
+  reindexing.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const res = await api<{ reindex_queued: number }>('/api/v1/models/reindex', { method: 'POST' })
+    notice.value = res.reindex_queued > 0
+      ? t('settings.models.notices.reindexQueued', { count: res.reindex_queued })
+      : t('settings.models.notices.reindexEmpty')
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : t('settings.models.notices.reindexFailed')
+  } finally {
+    reindexing.value = false
+  }
+}
+
 // 组件挂载时拉取模型、预设与路由初始数据
 onMounted(() => void loadAll())
 // 语言切换后重新获取对应语言的模型预设说明，忽略静默失败
@@ -742,11 +777,24 @@ watch(locale, () => {
               <h1>{{ t('settings.models.title') }}</h1>
               <p class="muted">{{ t('settings.models.subtitle') }}</p>
             </div>
-            <!-- 仅管理员可添加模型 -->
-            <button v-if="auth.isAdmin" type="button" class="primary" @click="openCreate">
-              <Plus :size="15" />
-              {{ t('settings.models.addModel') }}
-            </button>
+            <!-- 仅管理员可手动重建全库索引或添加模型 -->
+            <div v-if="auth.isAdmin" class="head-actions">
+              <button
+                type="button"
+                class="ghost"
+                :disabled="reindexing || !hasEmbeddingModel"
+                :title="hasEmbeddingModel ? t('settings.models.reindexAllTitle') : t('settings.models.reindexAllNeedEmbed')"
+                @click="reindexAllDocs"
+              >
+                <Loader2 v-if="reindexing" :size="15" class="spin" />
+                <RefreshCw v-else :size="15" />
+                {{ reindexing ? t('settings.models.reindexingAll') : t('settings.models.reindexAll') }}
+              </button>
+              <button type="button" class="primary" @click="openCreate">
+                <Plus :size="15" />
+                {{ t('settings.models.addModel') }}
+              </button>
+            </div>
           </div>
 
           <!-- 只读提示、错误提示与操作成功通知横幅 -->
@@ -973,6 +1021,7 @@ watch(locale, () => {
 /* 右侧设置主内容区与头部标题行 */
 .settings-main { padding: 24px 32px; max-width: 1000px; display: grid; align-content: start; gap: 16px; }
 .head-row { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 h1 { margin: 0 0 6px; font-size: 22px; }
 .muted { color: var(--text-muted); font-size: 13px; margin: 0; }
 /* 四列能力槽位总览卡片网格 */
@@ -1029,6 +1078,7 @@ h1 { margin: 0 0 6px; font-size: 22px; }
 .ok-banner { background: var(--accent-success-soft); color: var(--accent-success); border: 1px solid var(--accent-success); }
 /* 主按钮与幽灵按钮通用样式 */
 .primary, .ghost { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+.primary:disabled, .ghost:disabled { opacity: 0.6; cursor: not-allowed; }
 .primary { border: 0; background: var(--accent-primary); color: #fff; }
 .ghost { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); }
 .ghost.active { border-color: var(--border-strong); background: var(--bg-elevated); }

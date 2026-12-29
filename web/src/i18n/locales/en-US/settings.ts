@@ -50,6 +50,15 @@ const settings: typeof settingsZh = {
     title: 'Model Management',
     subtitle: 'A single model entry can enable Chat, Embedding, Rerank, and VLM simultaneously, with independent defaults per capability. API keys are encrypted with AES-256-GCM and never exposed in plaintext.',
     addModel: 'Add Model',
+    reindexAll: 'Rebuild All Indexes',
+    reindexingAll: 'Queueing…',
+    reindexAllTitle: 'Force re-queue all active, non-folder documents not excluded from AI for embedding',
+    reindexAllNeedEmbed: 'Configure at least one Embedding-capable model first',
+    reindex: {
+      confirmTitle: 'Rebuild All Vector Indexes',
+      confirmMsg: 'All active, non-folder documents not excluded from AI will be force re-queued to generate embeddings with the default Embedding model. This may incur API costs. Continue?',
+      confirmBtn: 'Start Rebuild',
+    },
     readOnlyHint: 'Read-only view. Only administrators can add, edit, delete, or probe models.',
     slotsAria: 'Default capability slots overview',
     // slotCount：含插值或特殊占位，翻译时需保留花括号内容
@@ -156,6 +165,10 @@ const settings: typeof settingsZh = {
       // deleteMsgMulti：含插值或特殊占位，翻译时需保留花括号内容
       deleteMsgMulti: 'Delete model "{name}"? It is enabled for {types} and will be removed from all associated capabilities.',
       deleteFailed: 'Failed to delete model',
+      // reindexQueued：含插值或特殊占位，翻译时需保留花括号内容
+      reindexQueued: 'Queued reindexing for {count} documents. Please wait for background jobs to finish.',
+      reindexEmpty: 'No documents need reindexing',
+      reindexFailed: 'Failed to trigger full reindex',
     },
     // form 分组文案
     form: {

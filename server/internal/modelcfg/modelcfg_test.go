@@ -3,6 +3,8 @@ package modelcfg
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -202,5 +204,16 @@ func TestParseEndpointExtra(t *testing.T) {
 		if _, _, err := parseEndpointExtra(json.RawMessage(bad)); err == nil {
 			t.Fatalf("expected invalid extra_config rejected: %s", bad)
 		}
+	}
+}
+
+// TestReindexAllUnavailable 验证未注入重建回调时返回 503。
+func TestReindexAllUnavailable(t *testing.T) {
+	h := NewHandler(nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/reindex", nil)
+	rec := httptest.NewRecorder()
+	h.ReindexAll(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusServiceUnavailable, rec.Body.String())
 	}
 }

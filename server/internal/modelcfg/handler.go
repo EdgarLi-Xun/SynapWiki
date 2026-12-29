@@ -210,6 +210,45 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	httpx.Data(w, http.StatusOK, localizePublicModel(r, item))
 }
 
+// ReindexAll 手动触发全库有效文档向量索引强制重建（Admin）。
+func (h *Handler) ReindexAll(w http.ResponseWriter, r *http.Request) {
+	// 未注入重建回调时返回 503。
+	if h.onEmbeddingChanged == nil {
+		httpx.Error(w, r, http.StatusServiceUnavailable, "REINDEX_UNAVAILABLE", "索引重建服务未就绪")
+		return
+	}
+	// 确认当前存在可用的默认 Embedding 模型。
+	_, hasEmbed, err := h.svc.DefaultEmbedding(r.Context())
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if !hasEmbed {
+		httpx.Error(w, r, http.StatusBadRequest, "NO_EMBEDDING_MODEL", "请先配置默认 Embedding 向量模型")
+		return
+	}
+	// 调用全库异步重建回调并获取成功入队的文档数。
+	queued, err := h.onEmbeddingChanged(r.Context())
+	if err != nil {
+		slog.Error("manual reindex all failed", "request_id", httpx.RequestIDFrom(r), "err", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "REINDEX_FAILED", "入队全库重建索引失败")
+		return
+	}
+	// 记录审计日志。
+	h.audit.RecordFromRequest(r, audit.Entry{
+		Category:     "model",
+		Action:       "model.reindex_all",
+		ResourceType: "document_index",
+		Outcome:      audit.OutcomeSuccess,
+		Summary:      "手动触发全库向量索引重建",
+		Details: map[string]any{
+			"reindex_queued": queued,
+		},
+	})
+	// 返回本次成功入队的文档数量。
+	httpx.Data(w, http.StatusOK, map[string]any{"reindex_queued": queued})
+}
+
 // Delete 删除模型配置（Admin）。
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	// 从路径参数解析待删除模型的 UUID。
