@@ -24,7 +24,7 @@ import MarkdownPreview from './MarkdownPreview.vue'
 import { createVimKeymap, type VimMode } from './vimKeymap'
 import { api, ApiClientError } from '../../lib/api'
 import { postSSE } from '../../lib/sse'
-import { joinFrontmatter, splitFrontmatter, type Frontmatter } from '../../lib/markdown'
+import { joinFrontmatter, slugify, splitFrontmatter, type Frontmatter } from '../../lib/markdown'
 import { useThemeStore } from '../../stores/theme'
 
 /** 组件入参定义 */
@@ -730,7 +730,30 @@ function closeAI() {
 }
 
 // 向父组件暴露编辑器控制与图片上传接口
-defineExpose({ toggleMode, switchMode, wrap, uploadImage, insertImage, uploadAttachment })
+/**
+ * 在源码/分屏模式下将 CodeMirror 滚动到指定标题行（按 slug 与出现序号匹配）
+ */
+function scrollToHeading(id: string, occurrence = 0): boolean {
+  if (!sourceView) return false
+  const doc = sourceView.state.doc
+  let seen = 0
+  for (let i = 1; i <= doc.lines; i += 1) {
+    const line = doc.line(i)
+    const match = /^(#{1,3})\s+(.+)$/.exec(line.text)
+    if (!match) continue
+    if (slugify(match[2].trim()) !== id) continue
+    if (seen === occurrence) {
+      sourceView.dispatch({
+        effects: EditorView.scrollIntoView(line.from, { y: 'start', yMargin: 24 }),
+      })
+      return true
+    }
+    seen += 1
+  }
+  return false
+}
+
+defineExpose({ toggleMode, switchMode, wrap, uploadImage, insertImage, uploadAttachment, scrollToHeading })
 
 // 切换文档 ID 时重新拆分 frontmatter 与正文并强制同步双编辑器
 watch(
@@ -911,8 +934,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 编辑器整体纵向布局 */
-.editor { display: grid; gap: 12px; }
+/* 编辑器整体纵向布局（minmax(0, 1fr) 防止宽代码块撑破父容器盖住右侧大纲） */
+.editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
 .attach-error { margin: 0; color: #f87171; font-size: 12px; }
 /* 顶部工具栏与分段模式切换按钮组 */
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 0; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
@@ -947,16 +970,16 @@ onBeforeUnmount(() => {
 /* 工具栏右侧快捷键提示 */
 .hint { color: var(--text-muted); font-size: 12px; margin-left: auto; }
 /* TipTap 可视化编辑区与自定义 Callout 块样式 */
-.visual-wrap { position: relative; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); padding: 16px; }
+.visual-wrap { position: relative; min-width: 0; overflow-x: auto; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); padding: 16px; }
 .visual :deep(.ProseMirror) { min-height: 460px; outline: none; line-height: 1.7; }
 .visual :deep(.callout) { border-left: 4px solid var(--accent-primary); background: var(--bg-elevated); padding: 8px 12px; border-radius: 8px; }
 .visual :deep(.callout-warning), .visual :deep(.callout-danger) { border-left-color: var(--accent-warning); }
 /* 分屏双栏容器与 CodeMirror 源码/预览面板 */
-.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-height: 460px; }
-.source-wrap { position: relative; min-height: 460px; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-height: 460px; min-width: 0; }
+.source-wrap { position: relative; min-height: 460px; min-width: 0; }
 .source { border: 1px solid var(--border-subtle); border-radius: 10px; overflow: hidden; background: var(--bg-surface); min-height: 460px; }
 .source :deep(.cm-editor) { height: 100%; min-height: 460px; font-family: var(--font-mono); font-size: 13px; }
-.preview-pane { border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); padding: 16px; overflow: auto; min-height: 460px; }
+.preview-pane { border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); padding: 16px; overflow: auto; min-height: 460px; min-width: 0; }
 /* 斜杠命令与双链补全浮层 */
 .slash { position: absolute; left: 16px; bottom: 16px; z-index: 5; display: grid; gap: 4px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 6px; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3); }
 .slash button { border: 0; background: transparent; color: var(--text-primary); text-align: left; padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }

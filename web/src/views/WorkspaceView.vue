@@ -26,7 +26,7 @@ import { PRESET_ACCENT, useThemeStore, type ThemePreset } from '../stores/theme'
 // 引入统一 HTTP 客户端与错误类型
 import { api, ApiClientError } from '../lib/api'
 // 引入 Markdown 目录提取与 frontmatter 拆分工具
-import { extractToc, splitFrontmatter } from '../lib/markdown'
+import { extractToc, slugify, splitFrontmatter } from '../lib/markdown'
 // 引入文档树组件及其类型定义
 import DocTree, { type MovePayload, type TreeNode } from '../components/tree/DocTree.vue'
 // 引入文档编辑器组件
@@ -271,6 +271,8 @@ function formatStorageBytes(bytes: number) {
 }
 // 主内容滚动容器引用
 const mainRef = ref<HTMLElement | null>(null)
+// 右侧文档大纲滚动容器引用
+const tocRef = ref<HTMLElement | null>(null)
 // 文档编辑器组件实例引用
 const editorRef = ref<InstanceType<typeof DocEditor> | null>(null)
 const attachBarRef = ref<InstanceType<typeof DocAttachmentBar> | null>(null)
@@ -301,8 +303,16 @@ const shareTargetId = computed(() => (shareTarget.value === 'document' ? current
 const shareTargetVisibility = computed(() =>
   shareTarget.value === 'document' ? current.value?.visibility : spaces.current?.visibility,
 )
-// 从草稿正文解析出的标题大纲目录项
-const toc = computed(() => extractToc(splitFrontmatter(draft.value).body))
+// 从草稿正文解析出的标题大纲目录项（为重名标题补充出现序号与唯一 key）
+const toc = computed(() => {
+  const counts: Record<string, number> = {}
+  return extractToc(splitFrontmatter(draft.value).body).map((item) => {
+    const occurrence = counts[item.id] ?? 0
+    counts[item.id] = occurrence + 1
+    const key = occurrence === 0 ? item.id : `${item.id}--${occurrence}`
+    return { ...item, occurrence, key }
+  })
+})
 // 从草稿 frontmatter 提取并过滤空值后的展示键值对
 const fmEntries = computed(() => {
   // 拆分出 frontmatter 对象
@@ -1321,30 +1331,70 @@ function onKey(event: KeyboardEvent) {
   }
 }
 
+// 收集当前正文编辑/预览区内的一至三级标题元素，兼容块级 Tiptap（无 id）与分屏预览（有 id）
+function collectArticleHeadings() {
+  const container = mainRef.value
+  if (!container) return []
+  const root =
+    container.querySelector('.doc-article .ProseMirror') ??
+    container.querySelector('.doc-article .preview-pane .markdown-body') ??
+    container.querySelector('.doc-article .markdown-body')
+  if (!root) return []
+  const counts: Record<string, number> = {}
+  const elements = Array.from(root.querySelectorAll('h1, h2, h3')) as HTMLElement[]
+  return elements.map((el) => {
+    const id = el.id || slugify((el.textContent || '').trim())
+    const occurrence = counts[id] ?? 0
+    counts[id] = occurrence + 1
+    const key = occurrence === 0 ? id : `${id}--${occurrence}`
+    return { el, id, occurrence, key }
+  })
+}
+
 // 监听主编辑区滚动位置，联动高亮右侧大纲当前所在标题
 function onMainScroll() {
   const container = mainRef.value
   if (!container) return
-  // 收集正文区域内带 id 属性的一至三级标题元素
-  const headings = Array.from(container.querySelectorAll('h1[id], h2[id], h3[id]')) as HTMLElement[]
+  const headings = collectArticleHeadings()
   if (!headings.length) return
   // 以容器顶部下移 96px 作为阅读锚点阈值
   const containerTop = container.getBoundingClientRect().top + 96
-  let matched = headings[0].id
+  let matched = headings[0].key
   // 顺序查找最后一个滚过阈值的标题
   for (const h of headings) {
-    if (h.getBoundingClientRect().top <= containerTop) matched = h.id
+    if (h.el.getBoundingClientRect().top <= containerTop) matched = h.key
     else break
   }
   activeHeadingId.value = matched
 }
 
-// 点击右侧大纲项后平滑滚动至对应标题锚点
-function jumpToHeading(id: string) {
-  activeHeadingId.value = id
-  // 对 id 进行 CSS 转义防止特殊字符破坏选择器
-  const target = mainRef.value?.querySelector(`[id="${CSS.escape(id)}"]`) as HTMLElement | null
-  target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+// 当前高亮标题变化时，让右侧大纲自身滚动使高亮项保持可见（仅滚动大纲容器，不影响正文）
+watch(activeHeadingId, async () => {
+  await nextTick()
+  const toc = tocRef.value
+  if (!toc || toc.scrollHeight <= toc.clientHeight) return
+  const link = toc.querySelector('a.active') as HTMLElement | null
+  if (!link) return
+  const tocRect = toc.getBoundingClientRect()
+  const linkRect = link.getBoundingClientRect()
+  // 高亮项已完整处于可见区内则不滚动
+  if (linkRect.top >= tocRect.top && linkRect.bottom <= tocRect.bottom) return
+  // 将高亮项滚动到大纲可见区中部
+  const offset = linkRect.top - tocRect.top - (toc.clientHeight - link.offsetHeight) / 2
+  // 使用瞬时滚动，避免与正文平滑滚动并发导致 Chrome 中断跳转
+  toc.scrollTop = toc.scrollTop + offset
+})
+
+// 点击右侧大纲项后平滑滚动至对应标题位置（兼容 Tiptap / 分屏预览 / 纯源码模式）
+function jumpToHeading(item: { id: string; key: string; occurrence: number }) {
+  activeHeadingId.value = item.key
+  const headings = collectArticleHeadings()
+  const matched = headings.find((h) => h.key === item.key) ?? headings.find((h) => h.id === item.id)
+  if (matched) {
+    matched.el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    return
+  }
+  editorRef.value?.scrollToHeading(item.id, item.occurrence)
 }
 
 // 切换明暗主题模式并在已登录时同步到服务端偏好
@@ -1546,7 +1596,14 @@ async function changePreset(preset: ThemePreset) {
           {{ t('workspace.crumb.publicOrShare') }}
         </button>
         <!-- 切换右侧文档大纲显隐按钮 -->
-        <button v-if="hasActiveDoc" type="button" class="ghost-btn" @click="tocOpen = !tocOpen">
+        <button
+          v-if="hasActiveDoc"
+          type="button"
+          class="ghost-btn"
+          :class="{ active: tocOpen }"
+          :aria-pressed="tocOpen"
+          @click="tocOpen = !tocOpen"
+        >
           <ListTree :size="13" />
           {{ t('workspace.crumb.outline') }}
         </button>
@@ -1784,14 +1841,14 @@ async function changePreset(preset: ThemePreset) {
             <DocCollabSection :doc-id="current.id" @open-doc="openDoc" />
           </article>
           <!-- 右侧吸顶文档大纲目录 -->
-          <aside v-if="showToc" class="doc-toc">
+          <aside v-if="showToc" ref="tocRef" class="doc-toc">
             <div class="doc-toc-title">{{ t('workspace.doc.tocTitle') }}</div>
             <a
               v-for="item in toc"
-              :key="item.id"
+              :key="item.key"
               :href="`#${item.id}`"
-              :class="{ active: activeHeadingId === item.id, sub: item.level > 2 }"
-              @click.prevent="jumpToHeading(item.id)"
+              :class="{ active: activeHeadingId === item.key, sub: item.level > 2 }"
+              @click.prevent="jumpToHeading(item)"
             >
               {{ item.text }}
             </a>
@@ -2244,6 +2301,7 @@ async function changePreset(preset: ThemePreset) {
 }
 .icon-ghost { width: 28px; padding: 0; }
 .icon-ghost:hover, .ghost-btn:hover, .icon-ghost.active { background: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary); }
+.ghost-btn.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent); color: var(--accent-primary); font-weight: 500; }
 /* 紧凑主操作按钮（发布） */
 .btn-primary-sm {
   height: 26px; padding: 0 10px; border-radius: var(--radius-xs); border: 1px solid var(--accent-primary);
@@ -2397,7 +2455,7 @@ async function changePreset(preset: ThemePreset) {
 }
 .doc-title-input { width: 100%; border: 0; background: transparent; color: var(--text-primary); font-size: 24px; font-weight: 700; letter-spacing: -0.02em; padding: 0 0 8px; outline: none; }
 /* 吸顶文档大纲导航 */
-.doc-toc { position: sticky; top: 0; border-left: 1px solid var(--border-subtle); padding-left: 12px; display: grid; gap: 2px; font-size: 11.5px; }
+.doc-toc { position: sticky; top: 0; border-left: 1px solid var(--border-subtle); padding-left: 12px; display: grid; gap: 2px; font-size: 11.5px; max-height: calc(100vh - 120px); overflow-y: auto; overscroll-behavior: contain; align-content: start; }
 .doc-toc-title { font-weight: 700; font-size: 10.5px; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
 .doc-toc a { display: block; color: var(--text-muted); padding: 3px 0; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-toc a:hover { color: var(--text-primary); }
