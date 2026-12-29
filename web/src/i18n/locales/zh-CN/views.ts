@@ -17,6 +17,8 @@ export default {
       tech_doc: '技术文档',
       faq: '排障 FAQ',
       blog: '技术博客',
+      mindmap: '思维导图',
+      flowchart: '流程图',
     },
     // 状态名称
     statuses: {

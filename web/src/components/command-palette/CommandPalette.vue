@@ -364,6 +364,8 @@ function copySnippetHit(s: SnippetHit) {
             <option value="tech_doc">{{ t('workspace.palette.typeTechDoc') }}</option>
             <option value="faq">{{ t('workspace.palette.typeFaq') }}</option>
             <option value="blog">{{ t('workspace.palette.typeBlog') }}</option>
+            <option value="mindmap">{{ t('workspace.palette.typeMindmap') }}</option>
+            <option value="flowchart">{{ t('workspace.palette.typeFlowchart') }}</option>
           </select>
           <button
             v-if="result?.items.length"

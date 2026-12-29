@@ -4,7 +4,7 @@
  * 将 Markdown 原文渲染为经过安全消毒的 HTML，并按需增强 Shiki 代码高亮卡片、
  * 代码组标签页、Mermaid 图表、KaTeX 数学公式、OpenAPI 接口概览、SVG 白板及双链按钮。
  */
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { createApp, nextTick, onBeforeUnmount, onMounted, ref, watch, type App } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { marked } from 'marked'
 import mermaid from 'mermaid'
@@ -13,12 +13,17 @@ import { codeToHtml } from 'shiki'
 import { parseCodeInfo, slugify } from '../../lib/markdown'
 import { sanitizeHtml } from '../../lib/sanitize'
 import { useThemeStore } from '../../stores/theme'
+import MindmapCanvas from '../diagram/MindmapCanvas.vue'
+import FlowchartCanvas from '../diagram/FlowchartCanvas.vue'
 import 'katex/dist/katex.min.css'
 
-/** 组件入参：待渲染的 Markdown 源文本。 */
-const props = defineProps<{ source: string }>()
-/** 组件事件：用户点击文档内双链按钮时向父级派发目标页面名。 */
-const emit = defineEmits<{ wikilink: [target: string] }>()
+/** 组件入参：待渲染的 Markdown 源文本与是否允许点击编辑图表。 */
+const props = withDefaults(defineProps<{ source: string; editable?: boolean }>(), { editable: false })
+/** 组件事件：双链点击与图表块编辑请求。 */
+const emit = defineEmits<{
+  wikilink: [target: string]
+  editDiagram: [payload: { kind: 'mindmap' | 'flowchart'; index: number; content: string }]
+}>()
 // 国际化翻译函数与当前语言响应式引用
 const { t, locale } = useI18n()
 // 主题仓库，用于读取当前明暗模式与 Shiki 高亮主题
@@ -57,13 +62,22 @@ function preprocessCodeGroups(source: string) {
  * 通过递增序号防止多次异步渲染乱序覆盖最终画面。
  */
 let previewCleanup: (() => void) | null = null
+let diagramApps: App[] = []
+
+function unmountDiagramApps() {
+  for (const app of diagramApps) {
+    try { app.unmount() } catch { /* ignore */ }
+  }
+  diagramApps = []
+}
 
 async function render() {
   // 分配本次渲染序号，用于后续异步节点后校验是否已被新渲染抢占
   const seq = ++renderSeq
-  // 重渲染前先卸载当前预览根节点上的附件子应用，避免泄漏
+  // 重渲染前先卸载当前预览根节点上的附件子应用与图表子应用，避免泄漏
   previewCleanup?.()
   previewCleanup = null
+  unmountDiagramApps()
   const preview = await import('../preview/enhanceAssets')
   if (seq !== renderSeq) return
   // 暂存 KaTeX 渲染结果，避免 sanitizeHtml 误删数学公式标签
@@ -103,6 +117,14 @@ async function render() {
     // Whiteboard 代码块输出占位节点等待后续解析为 SVG 白板
     if (info.lang === 'whiteboard') {
       return `<pre class="whiteboard-pending">${escapeHtml(text)}</pre>`
+    }
+    // Mindmap 代码块输出占位节点等待挂载交互式脑图画布
+    if (info.lang === 'mindmap') {
+      return `<pre class="mindmap-pending">${escapeHtml(text)}</pre>`
+    }
+    // Flowchart 代码块输出占位节点等待挂载交互式流程图画布
+    if (info.lang === 'flowchart') {
+      return `<pre class="flowchart-pending">${escapeHtml(text)}</pre>`
     }
     // 若配置了高亮行号则拼装 data-hl 属性
     const hlAttr = info.highlightLines.length ? ` data-hl="${escapeHtml(info.highlightLines.join(','))}"` : ''
@@ -149,6 +171,8 @@ async function render() {
   enhanceOpenAPIBlocks()
   // 将 Whiteboard 占位块增强为 SVG 矢量图形
   enhanceWhiteboardBlocks()
+  // 将 Mindmap 与 Flowchart 占位块增强为交互式图表画布
+  enhanceDiagramBlocks()
   // 为多卡片代码组注入切换标签栏
   enhanceCodeGroups()
   // 将正文中的 `[[目标|别名]]` 双链语法替换为可点击按钮
@@ -460,6 +484,58 @@ function enhanceWhiteboardBlocks() {
 }
 
 /**
+ * 扫描 `pre.mindmap-pending` 与 `pre.flowchart-pending` 节点，动态挂载交互式脑图/流程图卡片。
+ */
+function enhanceDiagramBlocks() {
+  const root = articleRef.value
+  if (!root) return
+  const dark = theme.resolvedMode !== 'light'
+
+  const mountKind = (selector: string, kind: 'mindmap' | 'flowchart') => {
+    const nodes = root.querySelectorAll(selector)
+    nodes.forEach((node, idx) => {
+      const raw = node.textContent || ''
+      const card = document.createElement('div')
+      card.className = 'diagram-card'
+
+      const head = document.createElement('div')
+      head.className = 'diagram-card-head'
+      const title = document.createElement('span')
+      title.className = 'diagram-card-title'
+      title.textContent = kind === 'mindmap' ? t('workspace.diagram.mindmapBadge') : t('workspace.diagram.flowchartBadge')
+      head.appendChild(title)
+
+      if (props.editable) {
+        const editBtn = document.createElement('button')
+        editBtn.type = 'button'
+        editBtn.className = 'diagram-edit-btn'
+        editBtn.textContent = t('workspace.diagram.editDiagram')
+        editBtn.addEventListener('click', () => {
+          emit('editDiagram', { kind, index: idx, content: raw })
+        })
+        head.appendChild(editBtn)
+      }
+
+      const host = document.createElement('div')
+      host.className = 'diagram-card-host'
+      card.append(head, host)
+      node.replaceWith(card)
+
+      const app = createApp(kind === 'mindmap' ? MindmapCanvas : FlowchartCanvas, {
+        source: raw,
+        dark,
+        height: kind === 'mindmap' ? '380px' : '420px',
+      })
+      app.mount(host)
+      diagramApps.push(app)
+    })
+  }
+
+  mountKind('pre.mindmap-pending', 'mindmap')
+  mountKind('pre.flowchart-pending', 'flowchart')
+}
+
+/**
  * 为包含两张及以上代码卡片的 `.code-group` 容器构建顶部标签页栏并绑定显隐切换逻辑。
  */
 function enhanceCodeGroups() {
@@ -579,10 +655,11 @@ watch(() => theme.resolvedMode, () => void render())
 watch([() => theme.shikiLight, () => theme.shikiDark], () => void render())
 // 监听界面语言切换以刷新复制按钮与卡片文案
 watch(locale, () => void render())
-// 卸载时清理动态挂载的附件预览组件
+// 卸载时清理动态挂载的附件与图表预览组件
 onBeforeUnmount(() => {
   previewCleanup?.()
   previewCleanup = null
+  unmountDiagramApps()
 })
 </script>
 
@@ -641,4 +718,11 @@ onBeforeUnmount(() => {
 .markdown-body :deep(.openapi-sum) { color: var(--text-muted); }
 /* SVG 白板最大高度约束与底色 */
 .markdown-body :deep(.whiteboard-card svg) { display: block; max-height: 420px; background: var(--bg-canvas); border-radius: 6px; }
+/* 嵌入式脑图/流程图卡片容器 */
+.markdown-body :deep(.diagram-card) { border: 1px solid var(--border-subtle); border-radius: 10px; overflow: hidden; margin: 14px 0; background: var(--bg-surface); }
+.markdown-body :deep(.diagram-card-head) { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-elevated); font-size: 12px; color: var(--text-muted); }
+.markdown-body :deep(.diagram-card-title) { font-weight: 600; color: var(--text-primary); }
+.markdown-body :deep(.diagram-edit-btn) { border: 1px solid var(--border-subtle); background: var(--bg-canvas); color: var(--text-primary); border-radius: 6px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.markdown-body :deep(.diagram-edit-btn:hover) { border-color: var(--accent-primary); color: var(--accent-primary); }
+.markdown-body :deep(.diagram-card-host) { padding: 8px; }
 </style>

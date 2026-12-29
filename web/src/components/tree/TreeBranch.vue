@@ -17,8 +17,10 @@ import {
   FolderOpen,
   HelpCircle,
   MoreHorizontal,
+  Network,
   Newspaper,
   Trash2,
+  Workflow,
 } from 'lucide-vue-next'
 // 引入父组件导出的节点移动载荷与树节点类型
 import type { MovePayload, TreeNode } from './DocTree.vue'
@@ -48,7 +50,7 @@ const emit = defineEmits<{
   /** 切换文件夹展开或折叠状态 */
   toggle: [id: string]
   /** 在指定父文件夹下新建文档或文件夹 */
-  create: [payload: { parent_id?: string; is_folder: boolean }]
+  create: [payload: { parent_id?: string; is_folder: boolean; doc_type?: 'mindmap' | 'flowchart' }]
   /** 请求重命名指定节点 */
   rename: [id: string]
   /** 请求删除指定节点 */
@@ -95,6 +97,10 @@ const iconComponent = computed(() => {
   if (props.node.doc_type === 'faq') return HelpCircle
   // Blog 文档图标
   if (props.node.doc_type === 'blog') return Newspaper
+  // 脑图文档图标
+  if (props.node.doc_type === 'mindmap') return Network
+  // 流程图文档图标
+  if (props.node.doc_type === 'flowchart') return Workflow
   // 其余文档类型统一使用默认文档图标
   return FileText
 })

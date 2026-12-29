@@ -19,6 +19,8 @@ const views: typeof viewsZh = {
       tech_doc: 'Tech Doc',
       faq: 'Troubleshooting FAQ',
       blog: 'Tech Blog',
+      mindmap: 'Mindmap',
+      flowchart: 'Flowchart',
     },
     // 状态名称
     statuses: {

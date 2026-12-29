@@ -14,7 +14,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 // 引入 VueUse 快捷键监听工具
 import { useMagicKeys, whenever } from '@vueuse/core'
 // 引入 Lucide 图标组件集合
-import { Activity, Bot, ChevronDown, Cpu, Download, FileCode2, FilePlus2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, KeyRound, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Newspaper, PanelRightClose, Plus, RefreshCw, Search, SearchCheck, Settings, Share2, ShieldAlert, Sparkles, Sun, Table2, Terminal, Trash2, Upload, User, UserCog, Users, X } from 'lucide-vue-next'
+import { Activity, Bot, ChevronDown, Cpu, Download, FileCode2, FilePlus2, FileQuestion, FolderPlus, FolderTree, HelpCircle, History, Inbox, KeyRound, ListTree, LogOut, Map, Menu, Moon, MoreVertical, Network, Newspaper, PanelRightClose, Plus, RefreshCw, Search, SearchCheck, Settings, Share2, ShieldAlert, Sparkles, Sun, Table2, Terminal, Trash2, Upload, User, UserCog, Users, Workflow, X } from 'lucide-vue-next'
 // 引入名称/日期本地化格式化工具
 import { displayNodeTitle, displaySpaceName, formatDate } from '../i18n'
 // 引入鉴权状态仓库
@@ -31,6 +31,9 @@ import { extractToc, slugify, splitFrontmatter } from '../lib/markdown'
 import DocTree, { type MovePayload, type TreeNode } from '../components/tree/DocTree.vue'
 // 引入文档编辑器组件
 import DocEditor from '../components/editor/DocEditor.vue'
+import MindmapEditor from '../components/diagram/MindmapEditor.vue'
+import FlowchartEditor from '../components/diagram/FlowchartEditor.vue'
+import { DEFAULT_FLOWCHART_JSON, DEFAULT_MINDMAP_MD } from '../lib/diagram'
 import DocAttachmentBar from '../components/preview/DocAttachmentBar.vue'
 // 引入命令面板组件及搜索命中类型
 import CommandPalette, { type SearchHit } from '../components/command-palette/CommandPalette.vue'
@@ -63,7 +66,7 @@ type DocumentDetail = {
   /** 文档标题 */
   title: string
   /** 文档所属知识视图类型 */
-  doc_type: 'rfc' | 'tech_doc' | 'faq' | 'blog'
+  doc_type: 'rfc' | 'tech_doc' | 'faq' | 'blog' | 'mindmap' | 'flowchart'
   /** Markdown 正文内容（含可选 frontmatter） */
   content_md: string
   /** 发布状态（如 draft/published/deprecated） */
@@ -285,6 +288,7 @@ const views = computed(() => [
   { id: 'tech_doc', label: t('workspace.views.tech_doc'), short: t('workspace.views.tech_docShort'), icon: FolderTree },
   { id: 'faq', label: t('workspace.views.faq'), short: t('workspace.views.faqShort'), icon: HelpCircle },
   { id: 'blog', label: t('workspace.views.blog'), short: t('workspace.views.blogShort'), icon: Newspaper },
+  { id: 'diagram', label: t('workspace.views.diagram'), short: t('workspace.views.diagramShort'), icon: Workflow },
   { id: 'roadmap', label: t('workspace.views.roadmap'), short: t('workspace.views.roadmapShort'), icon: Map },
 ])
 
@@ -296,7 +300,25 @@ const currentName = computed(() => spaces.current ? displaySpaceName(spaces.curr
 // 是否存在正在编辑的普通文档（非路线图且非文件夹）
 const hasActiveDoc = computed(() => view.value !== 'roadmap' && Boolean(current.value && !current.value.is_folder))
 // 是否显示右侧文档大纲目录
-const showToc = computed(() => tocOpen.value && hasActiveDoc.value && toc.value.length > 0)
+const isDiagramDoc = computed(() => current.value?.doc_type === 'mindmap' || current.value?.doc_type === 'flowchart')
+const showToc = computed(() => tocOpen.value && hasActiveDoc.value && !isDiagramDoc.value && toc.value.length > 0)
+// 图表视图下仅保留脑图/流程图及其祖先文件夹，避免其他视图的大量空文件夹遮挡图表节点
+const displayNodes = computed(() => {
+  if (view.value !== 'diagram') return nodes.value
+  const byId = new globalThis.Map(nodes.value.map((n) => [n.id, n]))
+  const keep = new Set<string>()
+  for (const n of nodes.value) {
+    if (!n.is_folder) {
+      keep.add(n.id)
+      let pid = n.parent_id
+      while (pid && !keep.has(pid)) {
+        keep.add(pid)
+        pid = byId.get(pid)?.parent_id ?? null
+      }
+    }
+  }
+  return nodes.value.filter((n) => keep.has(n.id))
+})
 // 分享弹窗当前操作对象 id（文档或空间）
 const shareTargetId = computed(() => (shareTarget.value === 'document' ? current.value?.id : spaces.currentId))
 // 分享弹窗当前操作对象的可见性
@@ -847,8 +869,10 @@ async function openDoc(id: string) {
       // 等待空间切换 watcher 清空旧状态后再写入新文档，避免跨空间打开时被清空
       await nextTick()
     }
-    // 同步左侧知识视图到目标文档所属类型（从路线图打开时回退到 tech_doc）
-    if (doc.doc_type && views.value.some((v) => v.id === doc.doc_type)) {
+    // 同步左侧知识视图到目标文档所属类型（图表类型归入 diagram 视图，从路线图打开时回退到 tech_doc）
+    if (doc.doc_type === 'mindmap' || doc.doc_type === 'flowchart') {
+      view.value = 'diagram'
+    } else if (doc.doc_type && views.value.some((v) => v.id === doc.doc_type)) {
       view.value = doc.doc_type
     } else if (view.value === 'roadmap') {
       view.value = 'tech_doc'
@@ -931,22 +955,41 @@ async function createTranslation() {
   }
 }
 
-// 在当前空间与视图下新建文件夹或空白文档
-async function createNode(payload: { parent_id?: string; is_folder: boolean }) {
+// 在当前空间与视图下新建文件夹、空白文档、独立脑图或独立流程图
+async function createNode(payload: { parent_id?: string; is_folder: boolean; doc_type?: 'mindmap' | 'flowchart' }) {
   if (!spaces.currentId) return
   actionError.value = ''
   try {
-    // 根据节点类型选取默认标题
-    const title = payload.is_folder ? t('workspace.defaults.newFolder') : t('workspace.defaults.untitledDoc')
-    // 调用新建文档/文件夹接口（路线图视图下默认落到 tech_doc）
+    const resolvedDocType = payload.doc_type
+      ? payload.doc_type
+      : view.value === 'diagram'
+        ? 'mindmap'
+        : view.value === 'roadmap'
+          ? 'tech_doc'
+          : view.value
+    // 根据节点类型选取默认标题与初始内容
+    const title = payload.is_folder
+      ? t('workspace.defaults.newFolder')
+      : resolvedDocType === 'mindmap'
+        ? t('workspace.defaults.untitledMindmap')
+        : resolvedDocType === 'flowchart'
+          ? t('workspace.defaults.untitledFlowchart')
+          : t('workspace.defaults.untitledDoc')
+    const initialContent = payload.is_folder
+      ? ''
+      : resolvedDocType === 'mindmap'
+        ? DEFAULT_MINDMAP_MD
+        : resolvedDocType === 'flowchart'
+          ? DEFAULT_FLOWCHART_JSON
+          : `# ${title}\n`
     const doc = await api<DocumentDetail>(`/api/v1/spaces/${spaces.currentId}/documents`, {
       method: 'POST',
       body: JSON.stringify({
         parent_id: payload.parent_id,
         is_folder: payload.is_folder,
         title,
-        doc_type: view.value === 'roadmap' ? 'tech_doc' : view.value,
-        content_md: payload.is_folder ? '' : `# ${title}\n`,
+        doc_type: resolvedDocType,
+        content_md: initialContent,
       }),
     })
     // 重载目录树；若为文档则自动打开编辑
@@ -1685,13 +1728,26 @@ async function changePreset(preset: ThemePreset) {
             <p class="section-label">{{ t('workspace.sidebar.docTree') }}</p>
             <div class="tree-mini-actions">
               <button type="button" class="icon-mini" :title="t('workspace.sidebar.trash')" :aria-label="t('workspace.sidebar.trash')" @click="trashOpen = true"><Trash2 :size="13" /></button>
+              <button type="button" class="icon-mini" :title="t('workspace.sidebar.newMindmap')" @click="createNode({ is_folder: false, doc_type: 'mindmap' })"><Network :size="13" /></button>
+              <button type="button" class="icon-mini" :title="t('workspace.sidebar.newFlowchart')" @click="createNode({ is_folder: false, doc_type: 'flowchart' })"><Workflow :size="13" /></button>
               <button type="button" class="icon-mini" :title="t('workspace.sidebar.newFolder')" @click="createNode({ is_folder: true })"><FolderPlus :size="13" /></button>
               <button type="button" class="icon-mini" :title="t('workspace.sidebar.newDoc')" @click="createNode({ is_folder: false })"><Plus :size="13" /></button>
             </div>
           </div>
+          <!-- 图表视图专属显眼双按钮：直接新建脑图 / 新建流程图 -->
+          <div v-if="view === 'diagram'" class="diagram-quick-create">
+            <button type="button" class="dqc-btn" :disabled="!spaces.currentId" @click="createNode({ is_folder: false, doc_type: 'mindmap' })">
+              <Network :size="14" />
+              <span>{{ t('workspace.sidebar.newMindmap') }}</span>
+            </button>
+            <button type="button" class="dqc-btn" :disabled="!spaces.currentId" @click="createNode({ is_folder: false, doc_type: 'flowchart' })">
+              <Workflow :size="14" />
+              <span>{{ t('workspace.sidebar.newFlowchart') }}</span>
+            </button>
+          </div>
           <!-- 递归文档目录树组件 -->
           <DocTree
-            :nodes="nodes"
+            :nodes="displayNodes"
             :current-id="current?.id"
             @select="openDoc"
             @create="createNode"
@@ -1826,8 +1882,20 @@ async function changePreset(preset: ThemePreset) {
             </details>
             <!-- AI 向量索引错误详情提示 -->
             <p v-if="current.index_error" class="index-error">{{ t('workspace.doc.indexHint', { error: current.index_error }) }}</p>
-            <!-- Markdown 富文本/源码编辑器组件 -->
-            <DocEditor ref="editorRef" v-model="draft" :doc-id="current.id" :space-id="current.space_id" @wikilink="openWikiLink" @attachments-changed="onAttachmentsChanged" />
+            <!-- 独立脑图 / 独立流程图 / Markdown 编辑器按 doc_type 自动分流 -->
+            <MindmapEditor
+              v-if="current.doc_type === 'mindmap'"
+              v-model="draft"
+              preserve-frontmatter
+              height="calc(100vh - 240px)"
+            />
+            <FlowchartEditor
+              v-else-if="current.doc_type === 'flowchart'"
+              v-model="draft"
+              preserve-frontmatter
+              height="calc(100vh - 240px)"
+            />
+            <DocEditor v-else ref="editorRef" v-model="draft" :doc-id="current.id" :space-id="current.space_id" @wikilink="openWikiLink" @attachments-changed="onAttachmentsChanged" />
             <DocAttachmentBar
               v-if="!current.is_folder"
               ref="attachBarRef"
@@ -1863,9 +1931,36 @@ async function changePreset(preset: ThemePreset) {
             <span class="welcome-eyebrow">{{ currentName }} · {{ currentViewMeta.short }}</span>
             <h2>{{ t('workspace.welcome.title') }}</h2>
             <p class="welcome-desc">{{ t('workspace.welcome.desc') }}</p>
-            <!-- 四个快捷起步卡片按钮：新建文档、从模板创建、导入 Markdown、混合检索 -->
+            <!-- 快捷起步卡片按钮：图表视图显示新建脑图与新建流程图，其余视图显示新建文档 -->
             <div class="welcome-actions">
+              <template v-if="view === 'diagram'">
+                <button
+                  type="button"
+                  class="wa-card primary"
+                  :disabled="!spaces.currentId"
+                  @click="createNode({ is_folder: false, doc_type: 'mindmap' })"
+                >
+                  <span class="wa-icon"><Network :size="17" /></span>
+                  <span class="wa-text">
+                    <strong>{{ t('workspace.sidebar.newMindmap') }}</strong>
+                    <small>{{ t('workspace.diagram.mindmapBadge') }}</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="wa-card primary"
+                  :disabled="!spaces.currentId"
+                  @click="createNode({ is_folder: false, doc_type: 'flowchart' })"
+                >
+                  <span class="wa-icon"><Workflow :size="17" /></span>
+                  <span class="wa-text">
+                    <strong>{{ t('workspace.sidebar.newFlowchart') }}</strong>
+                    <small>{{ t('workspace.diagram.flowchartBadge') }}</small>
+                  </span>
+                </button>
+              </template>
               <button
+                v-else
                 type="button"
                 class="wa-card primary"
                 :disabled="!spaces.currentId"
@@ -2216,7 +2311,7 @@ async function changePreset(preset: ThemePreset) {
       source-kind="document"
       :source-id="current?.id"
       :default-title="current?.title"
-      :default-doc-type="current?.doc_type"
+      :default-doc-type="current?.doc_type === 'mindmap' || current?.doc_type === 'flowchart' ? 'tech_doc' : current?.doc_type"
       @close="teamSyncOpen = false"
       @synced="onDocTeamSynced"
       @open-doc="teamSyncOpen = false; openDoc($event)"
@@ -2726,6 +2821,37 @@ async function changePreset(preset: ThemePreset) {
   .empty-workspace { min-height: auto; padding: 12px 0 24px; }
   .welcome-card { padding: 24px 18px 20px; }
   .welcome-actions { grid-template-columns: minmax(0, 1fr); }
+}
+/* 图表视图目录树顶部显眼双新建按钮 */
+.diagram-quick-create {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.dqc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 30%, var(--border-subtle));
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.dqc-btn:hover:not(:disabled) {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+.dqc-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 /* 超窄屏断点（<=420px）：继续压缩顶栏内边距与间距 */
 @media (max-width: 420px) {

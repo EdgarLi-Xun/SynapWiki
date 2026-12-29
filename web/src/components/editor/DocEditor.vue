@@ -21,9 +21,11 @@ import { markdown } from '@codemirror/lang-markdown'
 import { defaultKeymap } from '@codemirror/commands'
 import { oneDark } from '@codemirror/theme-one-dark'
 import MarkdownPreview from './MarkdownPreview.vue'
+import DiagramModal from '../diagram/DiagramModal.vue'
 import { createVimKeymap, type VimMode } from './vimKeymap'
 import { api, ApiClientError } from '../../lib/api'
 import { postSSE } from '../../lib/sse'
+import { DEFAULT_FLOWCHART_JSON, DEFAULT_MINDMAP_MD, replaceFencedDiagramBlock } from '../../lib/diagram'
 import { joinFrontmatter, slugify, splitFrontmatter, type Frontmatter } from '../../lib/markdown'
 import { useThemeStore } from '../../stores/theme'
 
@@ -141,8 +143,52 @@ const slashItems = computed(() => [
   { id: 'danger', label: t('workspace.editor.slash.danger') },
   { id: 'details', label: t('workspace.editor.slash.details') },
   { id: 'code', label: t('workspace.editor.slash.code') },
+  { id: 'mindmap', label: t('workspace.editor.slash.mindmap') },
+  { id: 'flowchart', label: t('workspace.editor.slash.flowchart') },
   { id: 'attach', label: t('workspace.editor.slash.attach') },
 ])
+
+// 嵌入式脑图/流程图可视化编辑弹窗状态
+const diagramModalOpen = ref(false)
+const diagramModalKind = ref<'mindmap' | 'flowchart'>('mindmap')
+const diagramModalIndex = ref<number>(-1)
+const diagramModalSource = ref('')
+
+function insertDiagramBlock(kind: 'mindmap' | 'flowchart') {
+  const sample = kind === 'mindmap' ? DEFAULT_MINDMAP_MD.trim() : DEFAULT_FLOWCHART_JSON
+  const block = `\n\n\`\`\`${kind}\n${sample}\n\`\`\`\n\n`
+  if (mode.value === 'visual' && editor.value) {
+    editor.value.chain().focus().insertContent({
+      type: 'codeBlock',
+      attrs: { language: kind },
+      content: [{ type: 'text', text: sample }],
+    }).run()
+  } else if (sourceView) {
+    const pos = sourceView.state.selection.main.to
+    sourceView.dispatch({ changes: { from: pos, to: pos, insert: block } })
+  } else {
+    body.value = `${body.value}${block}`
+    emitValue()
+  }
+  if (mode.value === 'visual') {
+    switchMode('split')
+  }
+}
+
+function openDiagramModal(payload: { kind: 'mindmap' | 'flowchart'; index: number; content: string }) {
+  diagramModalKind.value = payload.kind
+  diagramModalIndex.value = payload.index
+  diagramModalSource.value = payload.content
+  diagramModalOpen.value = true
+}
+
+function saveDiagramModal(nextContent: string) {
+  const updated = replaceFencedDiagramBlock(body.value, diagramModalKind.value, diagramModalIndex.value, nextContent)
+  body.value = updated
+  syncVisualFromBody()
+  syncSourceFromBody()
+  emitValue()
+}
 
 // 初始化时拆分传入文档的 Frontmatter 与正文
 const initial = splitFrontmatter(props.modelValue)
@@ -316,6 +362,8 @@ function applySlash(id: string) {
   if (id === 'task') current.chain().focus().toggleTaskList().run()
   if (id === 'table') current.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
   if (id === 'code') current.chain().focus().toggleCodeBlock().run()
+  if (id === 'mindmap') insertDiagramBlock('mindmap')
+  if (id === 'flowchart') insertDiagramBlock('flowchart')
   if (id === 'details') current.chain().focus().setDetails().run()
   if (id === 'note' || id === 'tip' || id === 'warning' || id === 'danger') {
     current.chain().focus().setCallout(id as CalloutKind).run()
@@ -821,6 +869,13 @@ onBeforeUnmount(() => {
       <button type="button" class="ghost" @click="fmOpen = !fmOpen">
         {{ fmOpen ? t('workspace.editor.collapseProps') : t('workspace.editor.yamlProps') }}
       </button>
+      <!-- 快捷插入嵌入式脑图与流程图 -->
+      <button type="button" class="ghost" :title="t('workspace.editor.insertMindmapTitle')" @click="insertDiagramBlock('mindmap')">
+        {{ t('workspace.editor.insertMindmap') }}
+      </button>
+      <button type="button" class="ghost" :title="t('workspace.editor.insertFlowchartTitle')" @click="insertDiagramBlock('flowchart')">
+        {{ t('workspace.editor.insertFlowchart') }}
+      </button>
       <!-- AI 写作辅助动作按钮组与图片 OCR 入口 -->
       <div class="ai-bar">
         <button type="button" class="ghost" :title="t('workspace.editor.polishTitle')" @click="runAssist('polish')">{{ t('workspace.editor.polish') }}</button>
@@ -919,7 +974,7 @@ onBeforeUnmount(() => {
       </div>
       <!-- 右侧实时 Markdown 预览区 -->
       <div class="preview-pane">
-        <MarkdownPreview :source="body" @wikilink="emit('wikilink', $event)" />
+        <MarkdownPreview :source="body" editable @wikilink="emit('wikilink', $event)" @edit-diagram="openDiagramModal" />
       </div>
     </div>
 
@@ -930,6 +985,14 @@ onBeforeUnmount(() => {
         <button v-for="d in filteredWikiDocs" :key="d.id" type="button" @click="applyWikiDoc(d.title)">[[{{ d.title }}]]</button>
       </div>
     </div>
+
+    <DiagramModal
+      :open="diagramModalOpen"
+      :kind="diagramModalKind"
+      :source="diagramModalSource"
+      @close="diagramModalOpen = false"
+      @save="saveDiagramModal"
+    />
   </div>
 </template>
 

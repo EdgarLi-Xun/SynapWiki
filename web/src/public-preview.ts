@@ -37,10 +37,45 @@ function mountAttachmentList() {
   })
 }
 
+async function mountPublicDiagrams(root: HTMLElement) {
+  const dark = document.documentElement.dataset.mode !== 'light'
+  const mindmapBlocks = Array.from(root.querySelectorAll<HTMLElement>('pre > code.language-mindmap, pre.mindmap-pending'))
+  const flowchartBlocks = Array.from(root.querySelectorAll<HTMLElement>('pre > code.language-flowchart, pre.flowchart-pending'))
+  if (mindmapBlocks.length > 0) {
+    const { default: MindmapCanvas } = await import('./components/diagram/MindmapCanvas.vue')
+    for (const block of mindmapBlocks) {
+      const target = block.tagName === 'CODE' && block.parentElement?.tagName === 'PRE' ? block.parentElement : block
+      if (target.dataset.diagramEnhanced === '1') continue
+      target.dataset.diagramEnhanced = '1'
+      const raw = block.textContent || ''
+      const host = document.createElement('div')
+      host.style.margin = '14px 0'
+      target.replaceWith(host)
+      createApp(MindmapCanvas, { source: raw, dark, height: '380px' }).mount(host)
+    }
+  }
+  if (flowchartBlocks.length > 0) {
+    const { default: FlowchartCanvas } = await import('./components/diagram/FlowchartCanvas.vue')
+    for (const block of flowchartBlocks) {
+      const target = block.tagName === 'CODE' && block.parentElement?.tagName === 'PRE' ? block.parentElement : block
+      if (target.dataset.diagramEnhanced === '1') continue
+      target.dataset.diagramEnhanced = '1'
+      const raw = block.textContent || ''
+      const host = document.createElement('div')
+      host.style.margin = '14px 0'
+      target.replaceWith(host)
+      createApp(FlowchartCanvas, { source: raw, dark, height: '420px' }).mount(host)
+    }
+  }
+}
+
 async function boot() {
   ensurePublicTokens()
   const article = document.querySelector('article') || document.querySelector('main')
-  if (article instanceof HTMLElement) await enhanceAssetLinks(article, true)
+  if (article instanceof HTMLElement) {
+    await enhanceAssetLinks(article, true)
+    await mountPublicDiagrams(article)
+  }
   mountAttachmentList()
 }
 

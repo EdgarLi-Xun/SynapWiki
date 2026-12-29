@@ -94,3 +94,24 @@ func TestHeadingStackResetsOnHigherLevel(t *testing.T) {
 		t.Fatalf("hp[2] = %q", res.Chunks[2].HeadingPath)
 	}
 }
+
+// TestFlowchartTextExtraction 验证独立流程图 JSON 与嵌入式 flowchart 代码块的文本提取。
+func TestFlowchartTextExtraction(t *testing.T) {
+	standalone := `{"version":1,"nodes":[{"id":"n1","data":{"label":"提交订单"}},{"id":"n2","data":{"label":"库存扣减"}}],"edges":[{"source":"n1","target":"n2","label":"校验通过"}]}`
+	res := ChunkMarkdown(Options{SpaceName: "Shop"}, standalone)
+	if len(res.Chunks) != 1 {
+		t.Fatalf("standalone chunks = %d, want 1", len(res.Chunks))
+	}
+	if !strings.Contains(res.Chunks[0].Content, "提交订单") || !strings.Contains(res.Chunks[0].Content, "提交订单 --(校验通过)--> 库存扣减") {
+		t.Fatalf("unexpected standalone content: %q", res.Chunks[0].Content)
+	}
+
+	embedded := "# 订单流程\n\n```flowchart\n" + standalone + "\n```\n"
+	res2 := ChunkMarkdown(Options{SpaceName: "Shop"}, embedded)
+	if len(res2.Chunks) != 1 {
+		t.Fatalf("embedded chunks = %d, want 1", len(res2.Chunks))
+	}
+	if res2.Chunks[0].ChunkKind != "text" || !strings.Contains(res2.Chunks[0].Content, "库存扣减") {
+		t.Fatalf("unexpected embedded chunk: %+v", res2.Chunks[0])
+	}
+}

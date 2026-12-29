@@ -162,3 +162,17 @@ func TestCreateDocumentWithRetry(t *testing.T) {
 		}
 	})
 }
+
+// TestIsValidDocType 验证文档类型白名单包含脑图与流程图。
+func TestIsValidDocType(t *testing.T) {
+	for _, valid := range []string{"rfc", "tech_doc", "faq", "blog", "mindmap", "flowchart"} {
+		if !isValidDocType(valid) {
+			t.Fatalf("expected %q to be valid doc type", valid)
+		}
+	}
+	for _, invalid := range []string{"", "diagram", "unknown"} {
+		if isValidDocType(invalid) {
+			t.Fatalf("expected %q to be invalid doc type", invalid)
+		}
+	}
+}

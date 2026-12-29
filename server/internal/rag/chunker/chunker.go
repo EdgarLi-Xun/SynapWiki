@@ -4,6 +4,7 @@ package chunker
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"unicode/utf8"
 
@@ -233,6 +234,11 @@ func ChunkMarkdown(opts Options, markdown string) Result {
 		return Result{Frontmatter: meta, Tags: tags, Chunks: []Chunk{}}
 	}
 
+	// 若正文整体为独立流程图 JSON，提取节点与连线可读文本参与检索。
+	if extracted, ok := extractFlowchartText(body); ok {
+		body = extracted
+	}
+
 	// 将正文转为字节切片供 Goldmark 读取器切片访问。
 	src := []byte(body)
 	// 创建启用 GFM 表格扩展的 Goldmark 解析器。
@@ -276,6 +282,18 @@ func ChunkMarkdown(opts Options, markdown string) Result {
 			// 跳过空白围栏代码块。
 			if strings.TrimSpace(code) == "" {
 				continue
+			}
+			// 嵌入式流程图代码块提取节点与连线可读文本参与检索。
+			if strings.EqualFold(strings.TrimSpace(lang), "flowchart") {
+				if extracted, ok := extractFlowchartText(code); ok {
+					blocks = append(blocks, block{
+						text:        extracted,
+						kind:        "text",
+						headingPath: hp,
+						tokens:      EstimateTokens(extracted),
+					})
+					continue
+				}
 			}
 			// 重新包裹标准 Markdown 代码围栏并去掉尾部多余换行。
 			fenced := "```" + lang + "\n" + strings.TrimRight(code, "\n") + "\n```"
@@ -667,4 +685,75 @@ func renderTableMarkdown(tbl *extast.Table, src []byte) string {
 	}
 	// 用换行符拼接所有表格行并返回。
 	return strings.Join(lines, "\n")
+}
+
+type flowchartNodePayload struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Data  struct {
+		Label string `json:"label"`
+	} `json:"data"`
+}
+
+type flowchartEdgePayload struct {
+	Source string `json:"source"`
+	Target string `json:"target"`
+	Label  string `json:"label"`
+}
+
+type flowchartPayload struct {
+	Nodes []flowchartNodePayload `json:"nodes"`
+	Edges []flowchartEdgePayload `json:"edges"`
+}
+
+// extractFlowchartText 尝试将流程图 JSON 解析为可供检索的自然语言摘要（节点列表与连线关系）。
+func extractFlowchartText(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return "", false
+	}
+	var payload flowchartPayload
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return "", false
+	}
+	if len(payload.Nodes) == 0 && len(payload.Edges) == 0 {
+		return "", false
+	}
+	labels := make(map[string]string, len(payload.Nodes))
+	var lines []string
+	for _, node := range payload.Nodes {
+		lbl := strings.TrimSpace(node.Data.Label)
+		if lbl == "" {
+			lbl = strings.TrimSpace(node.Label)
+		}
+		if node.ID != "" && lbl != "" {
+			labels[node.ID] = lbl
+		}
+		if lbl != "" {
+			lines = append(lines, "- "+lbl)
+		}
+	}
+	for _, edge := range payload.Edges {
+		src := labels[edge.Source]
+		if src == "" {
+			src = edge.Source
+		}
+		dst := labels[edge.Target]
+		if dst == "" {
+			dst = edge.Target
+		}
+		if src == "" && dst == "" {
+			continue
+		}
+		edgeLabel := strings.TrimSpace(edge.Label)
+		if edgeLabel != "" {
+			lines = append(lines, src+" --("+edgeLabel+")--> "+dst)
+		} else {
+			lines = append(lines, src+" --> "+dst)
+		}
+	}
+	if len(lines) == 0 {
+		return "", false
+	}
+	return strings.Join(lines, "\n"), true
 }

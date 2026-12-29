@@ -5,7 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 // 引入国际化 composable
 import { useI18n } from 'vue-i18n'
 // 引入操作与空态图标
-import { FilePlus2, FolderOpen, FolderPlus, PencilLine, Trash2 } from 'lucide-vue-next'
+import { FilePlus2, FolderOpen, FolderPlus, Network, PencilLine, Trash2, Workflow } from 'lucide-vue-next'
 // 引入当前区域设置读取函数，用于本地化标题排序
 import { getCurrentLocale } from '../../i18n'
 // 引入递归树分支组件
@@ -53,8 +53,8 @@ const props = defineProps<{ nodes: TreeNode[]; currentId?: string }>()
 const emit = defineEmits<{
   /** 选中某个文档节点，载荷为节点 ID */
   select: [id: string]
-  /** 请求新建节点，载荷包含可选父节点 ID 与是否文件夹标志 */
-  create: [payload: { parent_id?: string; is_folder: boolean }]
+  /** 请求新建节点，载荷包含可选父节点 ID、是否文件夹标志及可选图表类型 */
+  create: [payload: { parent_id?: string; is_folder: boolean; doc_type?: 'mindmap' | 'flowchart' }]
   /** 请求重命名指定节点，载荷为节点 ID */
   rename: [id: string]
   /** 请求删除指定节点，载荷为节点 ID */
@@ -160,7 +160,7 @@ const menuStyle = computed(() => {
   // 菜单预估宽度（px）
   const estWidth = 160
   // 菜单预估高度（px）：文件夹比文档多出新建子项，高度更高
-  const estHeight = menuState.value.node.is_folder ? 164 : 92
+  const estHeight = menuState.value.node.is_folder ? 232 : 92
   // 计算允许的最大 left 与 top，避免小视口下出现负偏移
   const maxX = Math.max(margin, window.innerWidth - estWidth - margin)
   const maxY = Math.max(margin, window.innerHeight - estHeight - margin)
@@ -191,26 +191,25 @@ function onRootDrop(event: DragEvent) {
 /**
  * 执行右键上下文菜单中的具体动作（新建子文档、新建子文件夹、重命名、删除）。
  */
-function menuAction(action: 'doc' | 'folder' | 'rename' | 'remove') {
+function menuAction(action: 'doc' | 'mindmap' | 'flowchart' | 'folder' | 'rename' | 'remove') {
   // 在关闭菜单前先缓存目标节点引用
   const target = menuState.value?.node
   // 立即关闭菜单避免 UI 残留
   closeMenu()
   // 目标节点缺失时直接退出
   if (!target) return
-  // 新建子文档：先确保目标文件夹处于展开态，再派发 create 事件
-  if (action === 'doc') {
+  // 新建子文档/子脑图/子流程图/子文件夹：先确保目标文件夹处于展开态，再派发 create 事件
+  if (action === 'doc' || action === 'mindmap' || action === 'flowchart' || action === 'folder') {
     const next = new Set(expandedIds.value)
     next.add(target.id)
     expandedIds.value = next
-    emit('create', { parent_id: target.id, is_folder: false })
-  }
-  // 新建子文件夹：先确保目标文件夹处于展开态，再派发 create 事件
-  if (action === 'folder') {
-    const next = new Set(expandedIds.value)
-    next.add(target.id)
-    expandedIds.value = next
-    emit('create', { parent_id: target.id, is_folder: true })
+    if (action === 'folder') {
+      emit('create', { parent_id: target.id, is_folder: true })
+    } else if (action === 'mindmap' || action === 'flowchart') {
+      emit('create', { parent_id: target.id, is_folder: false, doc_type: action })
+    } else {
+      emit('create', { parent_id: target.id, is_folder: false })
+    }
   }
   // 重命名目标节点
   if (action === 'rename') emit('rename', target.id)
@@ -284,6 +283,16 @@ onBeforeUnmount(() => {
         <button v-if="menuState.node.is_folder" type="button" role="menuitem" @click="menuAction('doc')">
           <FilePlus2 :size="14" />
           {{ t('workspace.tree.newChildDoc') }}
+        </button>
+        <!-- 文件夹专属菜单项：新建脑图 -->
+        <button v-if="menuState.node.is_folder" type="button" role="menuitem" @click="menuAction('mindmap')">
+          <Network :size="14" />
+          {{ t('workspace.tree.newChildMindmap') }}
+        </button>
+        <!-- 文件夹专属菜单项：新建流程图 -->
+        <button v-if="menuState.node.is_folder" type="button" role="menuitem" @click="menuAction('flowchart')">
+          <Workflow :size="14" />
+          {{ t('workspace.tree.newChildFlowchart') }}
         </button>
         <!-- 文件夹专属菜单项：新建子文件夹 -->
         <button v-if="menuState.node.is_folder" type="button" role="menuitem" @click="menuAction('folder')">

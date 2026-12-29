@@ -267,8 +267,13 @@ func (s *Service) Tree(ctx context.Context, actor space.Actor, spaceID uuid.UUID
 	out := make([]TreeNode, 0, len(rows))
 	// 遍历空间节点并按 docType 过滤（保留所有文件夹以维持树形结构）。
 	for _, row := range rows {
-		// 指定了具体 docType（且非 roadmap 聚合视图）时，跳过类型不匹配的普通文档。
-		if docType != "" && docType != "roadmap" && !row.IsFolder && row.DocType != docType {
+		// diagram 聚合视图仅保留 mindmap 与 flowchart 文档及文件夹。
+		if docType == "diagram" {
+			if !row.IsFolder && row.DocType != "mindmap" && row.DocType != "flowchart" {
+				continue
+			}
+		} else if docType != "" && docType != "roadmap" && !row.IsFolder && row.DocType != docType {
+			// 指定了具体 docType（且非 roadmap 聚合视图）时，跳过类型不匹配的普通文档。
 			continue
 		}
 		// 转换为轻量目录树节点并追加到结果切片。
@@ -297,8 +302,8 @@ func (s *Service) Tree(ctx context.Context, actor space.Actor, spaceID uuid.UUID
 
 // isValidDocType 判断文档类型是否为系统支持的类型枚举。
 func isValidDocType(v string) bool {
-	// 仅允许 rfc、tech_doc、faq、blog 四种文档类型。
-	return v == "rfc" || v == "tech_doc" || v == "faq" || v == "blog"
+	// 允许 rfc、tech_doc、faq、blog、mindmap、flowchart 六种文档类型。
+	return v == "rfc" || v == "tech_doc" || v == "faq" || v == "blog" || v == "mindmap" || v == "flowchart"
 }
 
 // isValidVisibility 判断文档可见性取值是否为系统支持的范围枚举。

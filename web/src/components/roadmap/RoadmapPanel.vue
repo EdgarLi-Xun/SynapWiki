@@ -24,6 +24,7 @@ import {
   Lock,
   Map as MapIcon,
   Maximize2,
+  Pencil,
   Plus,
   RotateCw,
   Search,
@@ -522,6 +523,40 @@ const createInputRef = ref<HTMLInputElement | null>(null)
 const stageFormOpen = ref(false)
 // 新建节点表单开关
 const nodeFormOpen = ref(false)
+// 编辑路线图信息表单开关
+const roadmapEditOpen = ref(false)
+// 路线图信息保存中
+const roadmapEditSaving = ref(false)
+// 编辑中的路线图标题
+const editRoadmapTitle = ref('')
+// 编辑中的路线图简介
+const editRoadmapDesc = ref('')
+// 当前正在编辑的阶段 ID
+const editingStageId = ref<string | null>(null)
+// 阶段编辑保存中
+const stageEditSaving = ref(false)
+// 编辑中的阶段标题
+const editStageTitle = ref('')
+// 编辑中的阶段说明
+const editStageDesc = ref('')
+// 编辑中的阶段预估学时
+const editStageHours = ref<number | string>('')
+// 当前正在编辑的节点 ID
+const editingNodeId = ref<string | null>(null)
+// 节点编辑保存中
+const nodeEditSaving = ref(false)
+// 编辑中的节点标题
+const editNodeTitle = ref('')
+// 编辑中的节点所属阶段 ID（空表示未分阶段）
+const editNodeStage = ref('')
+// 编辑中的节点难度
+const editNodeDiff = ref<'required' | 'advanced' | 'project' | 'source_code'>('required')
+// 编辑中的节点预估学时
+const editNodeHours = ref<number | string>('')
+// 编辑中的节点学习目标 Markdown
+const editNodeGoal = ref('')
+// 编辑中的节点外部参考链接列表
+const editNodeResources = ref<{ title: string; url: string }[]>([])
 // 各阶段折叠状态
 const collapsedStages = ref<Record<string, boolean>>({})
 
@@ -1006,24 +1041,131 @@ function openNodeFormForStage(stageId: string) {
   newNodeStage.value = stageId === '__unstaged__' ? '' : stageId
   nodeFormOpen.value = true
   stageFormOpen.value = false
+  roadmapEditOpen.value = false
 }
 
 /**
- * 切换新建阶段表单，打开时关闭节点表单
+ * 切换新建阶段表单，打开时关闭节点与路线图编辑表单
  * @returns void
  */
 function toggleStageForm() {
   stageFormOpen.value = !stageFormOpen.value
-  if (stageFormOpen.value) nodeFormOpen.value = false
+  if (stageFormOpen.value) {
+    nodeFormOpen.value = false
+    roadmapEditOpen.value = false
+  }
 }
 
 /**
- * 切换新建节点表单，打开时关闭阶段表单
+ * 切换新建节点表单，打开时关闭阶段与路线图编辑表单
  * @returns void
  */
 function toggleNodeForm() {
   nodeFormOpen.value = !nodeFormOpen.value
-  if (nodeFormOpen.value) stageFormOpen.value = false
+  if (nodeFormOpen.value) {
+    stageFormOpen.value = false
+    roadmapEditOpen.value = false
+  }
+}
+
+/**
+ * 切换路线图信息编辑表单，打开时回填当前标题与简介
+ * @returns void
+ */
+function toggleRoadmapEdit() {
+  if (!detail.value) return
+  if (roadmapEditOpen.value) {
+    roadmapEditOpen.value = false
+    return
+  }
+  editRoadmapTitle.value = detail.value.title
+  editRoadmapDesc.value = detail.value.description ?? ''
+  roadmapEditOpen.value = true
+  stageFormOpen.value = false
+  nodeFormOpen.value = false
+}
+
+/**
+ * 打开指定阶段的内联编辑表单
+ * @param sec 阶段分组数据
+ * @returns void
+ */
+function openStageEdit(sec: NodeSectionGroup) {
+  if (sec.isUnstaged) return
+  if (editingStageId.value === sec.id) {
+    closeStageEdit()
+    return
+  }
+  editingStageId.value = sec.id
+  editStageTitle.value = sec.title
+  editStageDesc.value = sec.description ?? ''
+  editStageHours.value = sec.estimated_hours ?? ''
+  editingNodeId.value = null
+}
+
+/**
+ * 关闭阶段编辑表单
+ * @returns void
+ */
+function closeStageEdit() {
+  editingStageId.value = null
+  editStageTitle.value = ''
+  editStageDesc.value = ''
+  editStageHours.value = ''
+}
+
+/**
+ * 打开指定节点的内联编辑表单
+ * @param node 节点数据
+ * @returns void
+ */
+function openNodeEdit(node: NodeView) {
+  if (editingNodeId.value === node.id) {
+    closeNodeEdit()
+    return
+  }
+  editingNodeId.value = node.id
+  editNodeTitle.value = node.title
+  editNodeStage.value = node.stage_id ?? ''
+  editNodeDiff.value = node.difficulty
+  editNodeHours.value = node.estimated_hours ?? ''
+  editNodeGoal.value = node.goal_md ?? ''
+  editNodeResources.value = (node.external_resources ?? []).map((r) => ({
+    title: r.title ?? '',
+    url: r.url ?? '',
+  }))
+  editingStageId.value = null
+}
+
+/**
+ * 关闭节点编辑表单
+ * @returns void
+ */
+function closeNodeEdit() {
+  editingNodeId.value = null
+  editNodeTitle.value = ''
+  editNodeStage.value = ''
+  editNodeDiff.value = 'required'
+  editNodeHours.value = ''
+  editNodeGoal.value = ''
+  editNodeResources.value = []
+}
+
+/**
+ * 在节点编辑表单中新增一条空外部链接输入行
+ * @returns void
+ */
+function addEditNodeResource() {
+  editNodeResources.value.push({ title: '', url: '' })
+}
+
+/**
+ * 从节点编辑表单中移除指定索引的外部链接行
+ * @param index 链接行索引
+ * @returns void
+ */
+function removeEditNodeResource(index: number) {
+  editNodeResources.value.splice(index, 1)
 }
 
 /**
@@ -1039,6 +1181,9 @@ function resetDetailState() {
   displayMode.value = 'list'
   stageFormOpen.value = false
   nodeFormOpen.value = false
+  roadmapEditOpen.value = false
+  closeStageEdit()
+  closeNodeEdit()
   collapsedStages.value = {}
   closeNodePanel()
   notesModalOpen.value = false
@@ -1098,6 +1243,9 @@ async function openRoadmap(id: string) {
     displayMode.value = 'list'
     stageFormOpen.value = false
     nodeFormOpen.value = false
+    roadmapEditOpen.value = false
+    closeStageEdit()
+    closeNodeEdit()
     collapsedStages.value = {}
     closeNodePanel()
     checkinOpen.value = false
@@ -1207,6 +1355,32 @@ async function deleteRoadmap(id: string) {
 }
 
 /**
+ * 保存当前路线图标题与简介修改
+ * @returns Promise<void>
+ */
+async function saveRoadmapEdit() {
+  if (!activeId.value || !editRoadmapTitle.value.trim() || roadmapEditSaving.value) return
+  roadmapEditSaving.value = true
+  error.value = ''
+  try {
+    await api(`/api/v1/roadmaps/${activeId.value}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        title: editRoadmapTitle.value.trim(),
+        description: editRoadmapDesc.value.trim(),
+      }),
+    })
+    roadmapEditOpen.value = false
+    await openRoadmap(activeId.value)
+    await loadList()
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.update')
+  } finally {
+    roadmapEditSaving.value = false
+  }
+}
+
+/**
  * 在当前路线图下新建阶段
  * @returns Promise<void>
  */
@@ -1223,6 +1397,61 @@ async function createStage() {
     await openRoadmap(activeId.value)
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.createStage')
+  }
+}
+
+/**
+ * 保存阶段标题、说明与预估学时修改
+ * @returns Promise<void>
+ */
+async function saveStageEdit() {
+  if (!activeId.value || !editingStageId.value || !editStageTitle.value.trim() || stageEditSaving.value) return
+  stageEditSaving.value = true
+  error.value = ''
+  try {
+    const payload: Record<string, unknown> = {
+      title: editStageTitle.value.trim(),
+      description: editStageDesc.value.trim(),
+    }
+    const parsedHours = Number(editStageHours.value)
+    if (editStageHours.value !== '' && Number.isFinite(parsedHours) && parsedHours >= 0) {
+      payload.estimated_hours = parsedHours
+    }
+    await api(`/api/v1/roadmaps/${activeId.value}/stages/${editingStageId.value}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+    closeStageEdit()
+    await openRoadmap(activeId.value)
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.updateStage')
+  } finally {
+    stageEditSaving.value = false
+  }
+}
+
+/**
+ * 确认后删除指定阶段，阶段下节点将保留并移入未分阶段
+ * @param sec 阶段分组数据
+ * @returns Promise<void>
+ */
+async function deleteStage(sec: NodeSectionGroup) {
+  if (!activeId.value || sec.isUnstaged) return
+  const confirmed = await confirmDialog({
+    title: t('roadmap.node.deleteStageDialogTitle'),
+    message: t('roadmap.node.deleteStageDialogMessage', { title: sec.title }),
+    detail: t('roadmap.node.deleteStageDialogDetail'),
+    confirmText: t('common.actions.confirmDelete'),
+    tone: 'danger',
+  })
+  if (!confirmed) return
+  error.value = ''
+  try {
+    await api(`/api/v1/roadmaps/${activeId.value}/stages/${sec.id}`, { method: 'DELETE' })
+    if (editingStageId.value === sec.id) closeStageEdit()
+    await openRoadmap(activeId.value)
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.deleteStage')
   }
 }
 
@@ -1252,6 +1481,48 @@ async function createNode() {
     await loadList()
   } catch (err) {
     error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.createNode')
+  }
+}
+
+/**
+ * 保存节点标题、所属阶段、难度、预估学时、学习目标与外部链接修改
+ * @returns Promise<void>
+ */
+async function saveNodeEdit() {
+  if (!activeId.value || !editingNodeId.value || !editNodeTitle.value.trim() || nodeEditSaving.value) return
+  nodeEditSaving.value = true
+  error.value = ''
+  try {
+    const ext = editNodeResources.value
+      .map((r) => ({ title: r.title.trim(), url: r.url.trim() }))
+      .filter((r) => r.url.length > 0)
+      .map((r) => ({ title: r.title || t('roadmap.node.refLinkDefault'), url: r.url }))
+    const payload: Record<string, unknown> = {
+      title: editNodeTitle.value.trim(),
+      goal_md: editNodeGoal.value.trim(),
+      difficulty: editNodeDiff.value,
+      external_resources: ext,
+    }
+    if (editNodeStage.value) {
+      payload.stage_id = editNodeStage.value
+    } else {
+      payload.clear_stage_id = true
+    }
+    const parsedHours = Number(editNodeHours.value)
+    if (editNodeHours.value !== '' && Number.isFinite(parsedHours) && parsedHours >= 0) {
+      payload.estimated_hours = parsedHours
+    }
+    await api(`/api/v1/roadmaps/${activeId.value}/nodes/${editingNodeId.value}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+    closeNodeEdit()
+    await openRoadmap(activeId.value)
+    await loadList()
+  } catch (err) {
+    error.value = err instanceof ApiClientError ? err.message : t('roadmap.panel.errors.updateNode')
+  } finally {
+    nodeEditSaving.value = false
   }
 }
 
@@ -2305,7 +2576,7 @@ onMounted(() => {
             />
           </div>
 
-          <!-- 详情操作工具栏：新建阶段、新建节点、查看笔记 -->
+          <!-- 详情操作工具栏：新建阶段、新建节点、编辑路线图、查看笔记 -->
           <div class="rm-hero-toolbar">
             <button type="button" class="ghost" :class="{ active: stageFormOpen }" @click="toggleStageForm">
               <Layers :size="14" />
@@ -2315,9 +2586,45 @@ onMounted(() => {
               <Plus :size="14" />
               {{ nodeFormOpen ? t('roadmap.panel.collapseNodeForm') : t('roadmap.panel.addNode') }}
             </button>
+            <button type="button" class="ghost" :class="{ active: roadmapEditOpen }" @click="toggleRoadmapEdit">
+              <Pencil :size="14" />
+              {{ roadmapEditOpen ? t('roadmap.panel.collapseEditRoadmapForm') : t('roadmap.panel.editRoadmapBtn') }}
+            </button>
             <button type="button" class="ghost" @click="openNotesModal(null)">
               <FileText :size="14" />
               <span>{{ detail.note_count ? t('roadmap.panel.notesBtnCount', { count: detail.note_count }) : t('roadmap.panel.notesBtn') }}</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 内联编辑路线图标题与简介表单 -->
+        <section v-if="roadmapEditOpen" class="rm-inline-form">
+          <div class="rm-inline-form-head">
+            <strong>{{ t('roadmap.panel.editRoadmapFormTitle') }}</strong>
+            <button type="button" class="rm-icon-btn" :aria-label="t('common.actions.close')" @click="roadmapEditOpen = false"><X :size="14" /></button>
+          </div>
+          <label class="rm-field">
+            <span>{{ t('roadmap.panel.roadmapTitleLabel') }}</span>
+            <input
+              v-model="editRoadmapTitle"
+              :placeholder="t('roadmap.panel.roadmapTitlePlaceholder')"
+              @keydown.enter="saveRoadmapEdit"
+              @keydown.escape="roadmapEditOpen = false"
+            />
+          </label>
+          <label class="rm-field">
+            <span>{{ t('roadmap.panel.roadmapDescLabel') }}</span>
+            <textarea
+              v-model="editRoadmapDesc"
+              rows="4"
+              :placeholder="t('roadmap.panel.roadmapDescPlaceholder')"
+              @keydown.escape="roadmapEditOpen = false"
+            />
+          </label>
+          <div class="rm-form-actions">
+            <button type="button" class="ghost" :disabled="roadmapEditSaving" @click="roadmapEditOpen = false">{{ t('common.actions.cancel') }}</button>
+            <button type="button" class="primary" :disabled="!editRoadmapTitle.trim() || roadmapEditSaving" @click="saveRoadmapEdit">
+              {{ roadmapEditSaving ? t('common.actions.saving') : t('common.actions.save') }}
             </button>
           </div>
         </section>
@@ -2449,7 +2756,7 @@ onMounted(() => {
                     <div v-if="sec.description" class="rm-md rm-stage-desc" v-html="renderMarkdown(sec.description)" />
                   </div>
                 </button>
-                <!-- 阶段完成进度条、百分比及添加节点入口 -->
+                <!-- 阶段完成进度条、百分比、添加节点及编辑/删除阶段入口 -->
                 <div class="rm-stage-meta">
                   <div class="rm-stage-bar" :title="t('roadmap.node.stageProgressTitle', { pct: sectionProgress(sec.nodes).pct })">
                     <div class="rm-stage-bar-fill" :style="{ width: `${sectionProgress(sec.nodes).pct}%` }" />
@@ -2466,6 +2773,65 @@ onMounted(() => {
                   >
                     <Plus :size="14" />
                   </button>
+                  <button
+                    v-if="!sec.isUnstaged"
+                    type="button"
+                    class="rm-icon-btn"
+                    :class="{ active: editingStageId === sec.id }"
+                    :title="t('roadmap.node.editStageTitle')"
+                    :aria-label="t('roadmap.node.editStageTitle')"
+                    @click="openStageEdit(sec)"
+                  >
+                    <Pencil :size="13" />
+                  </button>
+                  <button
+                    v-if="!sec.isUnstaged"
+                    type="button"
+                    class="rm-icon-btn danger"
+                    :title="t('roadmap.node.deleteStageTitle')"
+                    :aria-label="t('roadmap.node.deleteStageTitle')"
+                    @click="deleteStage(sec)"
+                  >
+                    <Trash2 :size="13" />
+                  </button>
+                </div>
+              </div>
+
+              <!-- 阶段内联编辑表单 -->
+              <div v-if="!sec.isUnstaged && editingStageId === sec.id" class="rm-stage-edit-form">
+                <div class="rm-inline-form-head">
+                  <strong>{{ t('roadmap.panel.editStageFormTitle') }}</strong>
+                  <button type="button" class="rm-icon-btn" :aria-label="t('common.actions.close')" @click="closeStageEdit"><X :size="14" /></button>
+                </div>
+                <div class="rm-node-form-grid">
+                  <label class="rm-field rm-field-url">
+                    <span>{{ t('roadmap.panel.stageTitleLabel') }}</span>
+                    <input
+                      v-model="editStageTitle"
+                      :placeholder="t('roadmap.panel.stageTitlePlaceholder')"
+                      @keydown.enter="saveStageEdit"
+                      @keydown.escape="closeStageEdit"
+                    />
+                  </label>
+                  <label class="rm-field">
+                    <span>{{ t('roadmap.panel.stageHoursLabel') }}</span>
+                    <input v-model="editStageHours" type="number" min="0" step="0.5" placeholder="20" />
+                  </label>
+                  <label class="rm-field rm-field-full">
+                    <span>{{ t('roadmap.panel.stageDescLabel') }}</span>
+                    <textarea
+                      v-model="editStageDesc"
+                      rows="2"
+                      :placeholder="t('roadmap.panel.stageDescPlaceholder')"
+                      @keydown.escape="closeStageEdit"
+                    />
+                  </label>
+                </div>
+                <div class="rm-form-actions">
+                  <button type="button" class="ghost" :disabled="stageEditSaving" @click="closeStageEdit">{{ t('common.actions.cancel') }}</button>
+                  <button type="button" class="primary" :disabled="!editStageTitle.trim() || stageEditSaving" @click="saveStageEdit">
+                    {{ stageEditSaving ? t('common.actions.saving') : t('common.actions.save') }}
+                  </button>
                 </div>
               </div>
 
@@ -2474,17 +2840,98 @@ onMounted(() => {
                 <!-- 当前阶段暂无节点的空态提示 -->
                 <p v-if="!sec.nodes.length" class="rm-stage-empty">{{ t('roadmap.node.stageEmpty') }}</p>
                 <!-- 单个学习节点条目 -->
-                <div
-                  v-for="node in sec.nodes"
-                  :key="node.id"
-                  class="rm-node-item"
-                  :class="[`st-${node.progress_status}`, { 'is-selected': selectedNodeId === node.id }]"
-                  tabindex="0"
-                  :aria-current="selectedNodeId === node.id ? 'true' : undefined"
-                  @click="selectNode(node)"
-                  @keydown.enter.self="selectNode(node)"
-                  @keydown.space.prevent.self="selectNode(node)"
-                >
+                <template v-for="node in sec.nodes" :key="node.id">
+                  <div
+                    v-if="editingNodeId === node.id"
+                    class="rm-node-edit-form"
+                    @click.stop
+                  >
+                    <div class="rm-inline-form-head">
+                      <strong>{{ t('roadmap.panel.editNodeFormTitle') }}</strong>
+                      <button type="button" class="rm-icon-btn" :aria-label="t('common.actions.close')" @click="closeNodeEdit"><X :size="14" /></button>
+                    </div>
+                    <div class="rm-node-form-grid">
+                      <label class="rm-field rm-field-wide">
+                        <span>{{ t('roadmap.panel.nodeTitleLabel') }}</span>
+                        <input
+                          v-model="editNodeTitle"
+                          :placeholder="t('roadmap.panel.nodeTitlePlaceholder')"
+                          @keydown.enter="saveNodeEdit"
+                          @keydown.escape="closeNodeEdit"
+                        />
+                      </label>
+                      <label class="rm-field">
+                        <span>{{ t('roadmap.panel.nodeStageLabel') }}</span>
+                        <select v-model="editNodeStage">
+                          <option value="">{{ t('roadmap.panel.nodeStageUnstaged') }}</option>
+                          <option v-for="st in detail.stages" :key="st.id" :value="st.id">{{ st.title }}</option>
+                        </select>
+                      </label>
+                      <label class="rm-field">
+                        <span>{{ t('roadmap.panel.nodeDiffLabel') }}</span>
+                        <select v-model="editNodeDiff">
+                          <option value="required">{{ t('roadmap.difficulty.required') }}</option>
+                          <option value="advanced">{{ t('roadmap.difficulty.advanced') }}</option>
+                          <option value="project">{{ t('roadmap.difficulty.project') }}</option>
+                          <option value="source_code">{{ t('roadmap.difficulty.source_code') }}</option>
+                        </select>
+                      </label>
+                      <label class="rm-field">
+                        <span>{{ t('roadmap.panel.nodeHoursLabel') }}</span>
+                        <input v-model="editNodeHours" type="number" min="0" step="0.5" placeholder="2" />
+                      </label>
+                      <label class="rm-field rm-field-full">
+                        <span>{{ t('roadmap.panel.nodeGoalLabel') }}</span>
+                        <textarea
+                          v-model="editNodeGoal"
+                          rows="3"
+                          :placeholder="t('roadmap.panel.nodeGoalPlaceholder')"
+                          @keydown.escape="closeNodeEdit"
+                        />
+                      </label>
+                    </div>
+                    <!-- 节点外部参考链接编辑列表 -->
+                    <div class="rm-field">
+                      <div class="rm-resource-head">
+                        <span>{{ t('roadmap.panel.nodeResourcesLabel') }}</span>
+                        <button type="button" class="rm-mini-btn" @click="addEditNodeResource">
+                          <Plus :size="11" />
+                          <span>{{ t('roadmap.panel.addResourceLink') }}</span>
+                        </button>
+                      </div>
+                      <div v-if="editNodeResources.length" class="rm-resource-list">
+                        <div v-for="(res, idx) in editNodeResources" :key="idx" class="rm-resource-row">
+                          <input v-model="res.title" :placeholder="t('roadmap.panel.nodeResourceTitlePlaceholder')" />
+                          <input v-model="res.url" :placeholder="t('roadmap.panel.nodeResourceUrlPlaceholder')" />
+                          <button
+                            type="button"
+                            class="rm-icon-btn danger"
+                            :aria-label="t('roadmap.panel.removeResourceLinkAria')"
+                            @click="removeEditNodeResource(idx)"
+                          >
+                            <Trash2 :size="13" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="rm-form-actions">
+                      <button type="button" class="ghost" :disabled="nodeEditSaving" @click="closeNodeEdit">{{ t('common.actions.cancel') }}</button>
+                      <button type="button" class="primary" :disabled="!editNodeTitle.trim() || nodeEditSaving" @click="saveNodeEdit">
+                        {{ nodeEditSaving ? t('common.actions.saving') : t('common.actions.save') }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    v-else
+                    class="rm-node-item"
+                    :class="[`st-${node.progress_status}`, { 'is-selected': selectedNodeId === node.id }]"
+                    tabindex="0"
+                    :aria-current="selectedNodeId === node.id ? 'true' : undefined"
+                    @click="selectNode(node)"
+                    @keydown.enter.self="selectNode(node)"
+                    @keydown.space.prevent.self="selectNode(node)"
+                  >
                   <div class="rm-node-content">
                     <!-- 节点顶行：状态下拉框、难度徽章与节点标题 -->
                     <div class="rm-node-topline">
@@ -2583,6 +3030,15 @@ onMounted(() => {
                     <button type="button" class="rm-mini-btn" @click="openCheckin(node.id)">{{ t('roadmap.node.checkinBtn') }}</button>
                     <button
                       type="button"
+                      class="rm-mini-btn icon"
+                      :title="t('roadmap.node.editAria')"
+                      :aria-label="t('roadmap.node.editAria')"
+                      @click="openNodeEdit(node)"
+                    >
+                      <Pencil :size="12" />
+                    </button>
+                    <button
+                      type="button"
                       class="rm-mini-btn icon danger"
                       :title="t('roadmap.node.deleteAria')"
                       :aria-label="t('roadmap.node.deleteAria')"
@@ -2592,6 +3048,7 @@ onMounted(() => {
                     </button>
                   </div>
                 </div>
+                </template>
               </div>
             </section>
           </div>
@@ -3182,6 +3639,53 @@ onMounted(() => {
 /* 占三列的链接字段（外部资料 URL） */
 .rm-field-url {
   grid-column: span 3;
+}
+
+/* 占满整行的字段（如说明与学习目标） */
+.rm-field-full {
+  grid-column: 1 / -1;
+}
+
+/* 阶段卡片内部内联编辑表单 */
+.rm-stage-edit-form {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, var(--border-subtle));
+  background: var(--bg-canvas);
+  display: grid;
+  gap: 10px;
+}
+
+/* 节点卡片内联编辑表单 */
+.rm-node-edit-form {
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 45%, var(--border-subtle));
+  background: var(--bg-surface);
+  display: grid;
+  gap: 10px;
+  box-shadow: var(--shadow-xs);
+}
+
+/* 节点外部参考链接标题栏与列表 */
+.rm-resource-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rm-resource-list {
+  display: grid;
+  gap: 6px;
+}
+
+.rm-resource-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(160px, 2fr) auto;
+  gap: 6px;
+  align-items: center;
 }
 
 /* 表单底部右对齐操作按钮组 */
@@ -5188,6 +5692,9 @@ textarea {
   .rm-field-wide,
   .rm-field-url {
     grid-column: span 1;
+  }
+  .rm-resource-row {
+    grid-template-columns: minmax(0, 1fr);
   }
   .rm-node-item {
     flex-direction: column;

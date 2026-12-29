@@ -277,6 +277,8 @@ const docTypeLabels = computed<Record<string, string>>(() => ({
   tech_doc: t('views.database.docTypes.tech_doc'),
   faq: t('views.database.docTypes.faq'),
   blog: t('views.database.docTypes.blog'),
+  mindmap: t('views.database.docTypes.mindmap'),
+  flowchart: t('views.database.docTypes.flowchart'),
 }))
 
 // 文档状态枚举值到本地化展示文案的映射表
@@ -636,6 +638,8 @@ watch([statusFilter, docTypeFilter], () => void load())
           <option value="tech_doc">{{ t('views.database.docTypes.tech_doc') }}</option>
           <option value="faq">{{ t('views.database.docTypes.faq') }}</option>
           <option value="blog">{{ t('views.database.docTypes.blog') }}</option>
+          <option value="mindmap">{{ t('views.database.docTypes.mindmap') }}</option>
+          <option value="flowchart">{{ t('views.database.docTypes.flowchart') }}</option>
         </select>
         <!-- 文档状态筛选下拉框 -->
         <select v-model="statusFilter">
